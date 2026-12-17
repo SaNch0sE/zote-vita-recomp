@@ -1,0 +1,9 @@
+ps2rc_vita:
+  attributes: 0
+  process_image: true
+  imagemodule: false
+  version:
+    major: 1
+    minor: 1
+  main:
+    start: _start

@@ -1,0 +1,26 @@
+// gxv3d v1.8 UNLIT_DN vertex shader (own): building day/night prelight blended on the GPU. As v3d_unlit_v.cg, but the
+// vertex colour = aCol (day) + (aCol2 (night) - aCol) x uSc.w (balance 0..1) - hle_w3d.c bake_col CF_V4_16 without the
+// CPU re-bake; then colour = saturate(vcol * uCMul + uCAdd) (light 0 / building light 1), uv, fog as v3d_unlit_v.
+void main(
+	float3 aPos,
+	float4 aCol,
+	float4 aCol2,
+	float2 aUV,
+	uniform float4x4 uMvp,
+	uniform float4 uSc,
+	uniform float4 uFogv,
+	uniform float4 uUv,
+	uniform float4 uCMul,
+	uniform float4 uCAdd,
+	float4 out vPosition : POSITION,
+	float4 out vColor : COLOR,
+	float2 out vTexcoord : TEXCOORD0,
+	float out vFog : TEXCOORD1)
+{
+	float4 p = float4(aPos * uSc.x, 1.f);
+	vPosition = mul(p, uMvp);
+	float4 c = lerp(aCol, aCol2, uSc.w);
+	vColor = saturate(c * uCMul + uCAdd);
+	vTexcoord = aUV * uUv.xy + uUv.zw;
+	vFog = saturate(dot(p, uFogv));
+}

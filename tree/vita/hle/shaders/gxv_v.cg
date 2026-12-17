@@ -1,0 +1,19 @@
+// gxv vertex shader v1 (own). aPosition = (x, y, z, w): x, y in the draw's space (guest pixels or NDC, chosen by the
+// wvp uniform), z 0..1, w = clip w (1/q of the HLE vertex; 1 for 2D). Output = clip * w so that the GPU does
+// perspective-correct interpolation of colour/uv/fog for CPU-projected 3D triangles.
+void main(
+	float4 aPosition,
+	float4 aColor,
+	float2 aTexcoord,
+	float aFog,
+	uniform float4x4 wvp,
+	float4 out vPosition : POSITION,
+	float4 out vColor : COLOR,
+	float2 out vTexcoord : TEXCOORD0,
+	float out vFog : TEXCOORD1)
+{
+	vPosition = mul(float4(aPosition.xyz, 1.f), wvp) * aPosition.w;
+	vColor = aColor;
+	vTexcoord = aTexcoord;
+	vFog = aFog;
+}

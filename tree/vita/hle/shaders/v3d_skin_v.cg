@@ -1,0 +1,58 @@
+// gxv3d skinned vertex shader (own). GE skinning (hle_w3d_host.c load): p' = sum_b w_b * (p x B_b), n' = sum_b w_b *
+// (n x B_b 3x3), weights NOT normalised, then exactly as v3d_lit_v. Raw weights aW0 (0..3), aW1 (4..7); the weight scale
+// is folded into the bones by the CPU, and bones at or beyond min(weight count, bone count) are zero.
+// uBone[3b + c] = (B[c], B[3 + c], B[6 + c], B[9 + c]) * w_scale  (column c of bone b, translation in w).
+void main(
+	float3 aPos,
+	float3 aNrm,
+	float2 aUV,
+	float4 aW0,
+	float4 aW1,
+	uniform float4x4 uMvp,
+	uniform float4 uSc,
+	uniform float4 uFogv,
+	uniform float4 uUv,
+	uniform float4 uCAdd,
+	uniform float4 uNrm[3],
+	uniform float4 uLDir[4],
+	uniform float4 uLCol[4],
+	uniform float4 uBone[24],
+	float4 out vPosition : POSITION,
+	float4 out vColor : COLOR,
+	float2 out vTexcoord : TEXCOORD0,
+	float out vFog : TEXCOORD1)
+{
+	float4 p0 = float4(aPos * uSc.x, 1.f);
+	float3 n0 = aNrm * uSc.y + float3(0.f, 0.f, uSc.z);   /* no normal in the vtype: (0, 0, 1) as the oracle */
+	float3 ps = float3(0.f, 0.f, 0.f);
+	float3 ns = float3(0.f, 0.f, 0.f);
+	ps += aW0.x * float3(dot(p0, uBone[0]), dot(p0, uBone[1]), dot(p0, uBone[2]));
+	ns += aW0.x * float3(dot(n0, uBone[0].xyz), dot(n0, uBone[1].xyz), dot(n0, uBone[2].xyz));
+	ps += aW0.y * float3(dot(p0, uBone[3]), dot(p0, uBone[4]), dot(p0, uBone[5]));
+	ns += aW0.y * float3(dot(n0, uBone[3].xyz), dot(n0, uBone[4].xyz), dot(n0, uBone[5].xyz));
+	ps += aW0.z * float3(dot(p0, uBone[6]), dot(p0, uBone[7]), dot(p0, uBone[8]));
+	ns += aW0.z * float3(dot(n0, uBone[6].xyz), dot(n0, uBone[7].xyz), dot(n0, uBone[8].xyz));
+	ps += aW0.w * float3(dot(p0, uBone[9]), dot(p0, uBone[10]), dot(p0, uBone[11]));
+	ns += aW0.w * float3(dot(n0, uBone[9].xyz), dot(n0, uBone[10].xyz), dot(n0, uBone[11].xyz));
+	ps += aW1.x * float3(dot(p0, uBone[12]), dot(p0, uBone[13]), dot(p0, uBone[14]));
+	ns += aW1.x * float3(dot(n0, uBone[12].xyz), dot(n0, uBone[13].xyz), dot(n0, uBone[14].xyz));
+	ps += aW1.y * float3(dot(p0, uBone[15]), dot(p0, uBone[16]), dot(p0, uBone[17]));
+	ns += aW1.y * float3(dot(n0, uBone[15].xyz), dot(n0, uBone[16].xyz), dot(n0, uBone[17].xyz));
+	ps += aW1.z * float3(dot(p0, uBone[18]), dot(p0, uBone[19]), dot(p0, uBone[20]));
+	ns += aW1.z * float3(dot(n0, uBone[18].xyz), dot(n0, uBone[19].xyz), dot(n0, uBone[20].xyz));
+	ps += aW1.w * float3(dot(p0, uBone[21]), dot(p0, uBone[22]), dot(p0, uBone[23]));
+	ns += aW1.w * float3(dot(n0, uBone[21].xyz), dot(n0, uBone[22].xyz), dot(n0, uBone[23].xyz));
+	float4 p = float4(ps, 1.f);
+	vPosition = mul(p, uMvp);
+	float3 n = float3(dot(ns, uNrm[0].xyz), dot(ns, uNrm[1].xyz), dot(ns, uNrm[2].xyz));
+	float len = length(n);
+	float inv = len > 0.f ? 1.f / len : 0.f;
+	float3 c = uCAdd.rgb;
+	c += uLCol[0].rgb * max(dot(n, uLDir[0].xyz) * inv, 0.f);
+	c += uLCol[1].rgb * max(dot(n, uLDir[1].xyz) * inv, 0.f);
+	c += uLCol[2].rgb * max(dot(n, uLDir[2].xyz) * inv, 0.f);
+	c += uLCol[3].rgb * max(dot(n, uLDir[3].xyz) * inv, 0.f);
+	vColor = float4(saturate(c), uCAdd.a);
+	vTexcoord = aUV * uUv.xy + uUv.zw;
+	vFog = saturate(dot(p, uFogv));
+}

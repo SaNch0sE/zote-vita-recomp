@@ -1,0 +1,127 @@
+# PS2RC-Vita: the Vita side of game pack SLUS-20946_v3.00 (facts + build choices; no game data).
+# {lists} = <tree>/vita/packs/SLUS-20946_v3.00 (the Vita profile lists: function names and addresses from
+# our own host profiles). Developer profiles live in SLUS-20946_v3.00.private.toml (never published).
+
+[app]
+title_id = "PS2RCC001"
+title = "PS2RC-Vita SLUS-20946"        # LiveArea bubble title: no game name (the player may set his own)
+stitle = "PS2RC-Vita"
+app_ver = "01.00"
+version = "01.00"
+category = "gd"
+content_id = "EP9000-PS2RCC001_00-PS2RCVITA0000000"
+data_root = "ux0:data/PS2RCC001"              # the runtime's data root (hle_vita.c VITA_ROOT)
+
+[base]
+pack_profile = "public"                # hooks / sources / generators of the pack's [profile.public]
+audio = true
+
+[profile.vita-release]
+# what a player's conversion builds: no hand-written natives, shaders compiled on the player's Vita at first
+# run (no compiled GXP anywhere), data root ux0:data/PS2RCC001/. No private inputs.
+private = false
+data_root = "ux0:data/PS2RCC001"
+libs_pre = ["-lSceShaccCg_stub_weak", "-lSceKernelModulemgr_stub"]
+variant = "v5s4y3rxml"
+translate = ["--mbsel", "{lists}/mbsel_list_v1.txt", "--vcd", "vu0d:0x20,0x68,0x3a0",
+             "--linl", "{lists}/linl_pairs_v3.txt", "--fidst"]
+zones = "{lists}/zones_y001_dmac.def"
+natives = ""
+cold = "{lists}/cold_vita_v1.txt"
+order = "{lists}/order_vita_c3_zones.ld"
+gen_y = "mb,be,cv,mbn"
+hle_y = "mb,be"
+fidst_bind = true
+gen_cflags = ["-O2", "-ffunction-sections", "-std=gnu11", "-mcpu=cortex-a9", "-mfpu=neon", "-mfloat-abi=hard",
+              "-mthumb", "-frounding-math", "-ffp-contract=off", "-fno-fast-math", "-fno-strict-aliasing", "-Wall",
+              "-Wno-unused-function", "-Wno-unused-variable", "-Wno-unused-label", "-Wno-unused-but-set-variable",
+              "-fno-math-errno"]
+hle_cflags = ["-O2", "-g", "-std=gnu11", "-mcpu=cortex-a9", "-mfpu=neon", "-mfloat-abi=hard", "-mthumb",
+              "-frounding-math", "-ffp-contract=off", "-fno-fast-math", "-fno-math-errno", "-fno-strict-aliasing",
+              "-Wall", "-Wno-unused-function", "-Wno-unused-variable", "-Wno-format-truncation"]
+hle_defines = ["HLE_VITA", "HLE_BUILD_NUM=1", "HLE_HAVE_VU0_MICRO", "HLE_CRT0_DATA", "HLE_HAVE_AUDIO_MODEL",
+               "HLE_GEN_SNDDRV", "HLE_GEN_VU0PROG0",
+               'HLE_TRANSLATION="v5s4y3rxml,functions_v2.pkl,alias=call,layout=vita_v1,y=mb+be+cv+mbn,vita-release"',
+               "VITA_GXV_V14", "VITA_GXV_V15", "VITA_GXV_V16", "VITA_GXV_V17", "VITA_GXV_V110", "VITA_RELEASE", "VITA_CDASYNC",
+               "VITA_AUDIO", "VITA_GXV_RT_SHADERS"]
+private_hle = []
+args = "release"
+
+[link]
+libs = ["-lz", "-lm", "-lpthread", "-lSceIofilemgr_stub", "-lSceLibKernel_stub", "-lSceKernelThreadMgr_stub",
+        "-lSceProcessmgr_stub", "-lSceSysmem_stub", "-lSceRtc_stub", "-lSceFiber_stub", "-lSceSysmodule_stub",
+        "-lSceDisplay_stub", "-lSceGxm_stub", "-lSceCtrl_stub", "-lSceTouch_stub", "-lSceAudio_stub",
+        "-lSceAppMgr_stub", "-lScePower_stub"]
+arch = ["-mcpu=cortex-a9", "-mfpu=neon", "-mfloat-abi=hard", "-mthumb"]
+
+# runtime arguments (args.txt next to the boot program; one option per line). {root} = [app] data_root
+[args]
+# release: + the lines of [settings] arg_keys (msaa, show_fps, audio) from the player's settings
+# one line = one or two runtime arguments ("--opt value" on one line = two; hle_vita.c load_args)
+release = [
+    "--elf {root}/SLUS_209.46",
+    "--disc {root}/disc",
+    "--discmap {root}/discmap.txt",
+    "--log {root}/session.log",
+    "--vcallms hle",
+    "--audio model",
+    "--verbose 0",
+    "--max-seconds 1000000000",
+    "--stuck-seconds 300",
+    "--ctx fiber",
+    "--stack memalign",
+    "--selftest-ctx 3",
+    "--frames {root}/frames",
+    "--frame-max 0",
+    "--screen gxv",
+    "--shot-every 0",
+    "--shot-max 6",
+    "--pad-live",
+    "--memcard ux0:data/PS2RCC001-saves/mc0",          # saves outside the data folder: it can be replaced
+    "--gx-arena-mb 1",
+    "--g3d-ring-mb 1",
+    "--paced-main",
+    "--audio-opt missing_streams=zero",
+    "--env",
+    "HLE_W3D_GPUCLIP=1",
+    "--env",
+    "HLE_W3D_ME=0",
+    "--env",
+    "HLE_W3D_KB=6144",
+    "--env",
+    "HLE_W3D_MAXENT=2048",
+]
+
+# ps2rc.cfg: the template of [settings] + the player's choices (release profiles); the dev profile writes
+# SLUS-20946_v3.00.dev.cfg (if present) as it is
+[cfg]
+
+# the player's settings page: the template (cfgform format, ps2rc.cfg as written), keys that are run options
+# (written into args.txt instead; {v} = the value) and keys the window does not show (timing)
+[settings]
+template = { en = "SLUS-20946_v3.00.player_en.cfg", ru = "SLUS-20946_v3.00.player_ru.cfg" }
+arg_keys = { msaa = ["--msaa {v}"], show_fps = ["--show-fps {v}"], audio_latency_ms = ["--audio-opt", "latency_ms={v}"], audio_voices = ["--audio-opt", "voices={v}"] }
+hidden = ["show_fps", "fps_cap", "game_fps", "script_clock", "x_pace", "x_bootpace", "pace_boot"]   # show_fps: SELECT + L in the game
+controls = ["pad_layout", "touch_x_margin", "front_touch_triggers", "pad_touch_l3r3", "pad_deadzone", "pad_combo_block"]
+
+[livearea_art]
+# Pictures for the LiveArea read from the player's own disc image on the player's PC (ps2rc_vita/disc_art.py), by
+# default; the window's checkbox or --no-disc-art keeps the converter's own look. Facts only: texture dictionary files on the disc, category, the size a full-screen
+# picture is shown at (stored squeezed into 512 x 512 / 512 x 256, shown 4:3), 0 x 0 = as stored.
+min_side = 128
+sources = [
+    ["MODELS/TXD/LOADSCS.TXD", "loading", 640, 480],
+    ["MODELS/TXD/INTRO1.TXD", "title", 640, 480],
+    ["MODELS/TXD/INTRO2.TXD", "title", 640, 480],
+    ["MODELS/TXD/INTRO3.TXD", "title", 640, 480],
+    ["MODELS/TXD/INTRO4.TXD", "title", 640, 480],
+    ["MODELS/TXD/SPLASH1.TXD", "title", 640, 480],
+    ["MODELS/TXD/SPLASH2.TXD", "title", 640, 480],
+    ["MODELS/FRONTEN2.TXD", "background", 0, 0],
+]
+
+[livearea_art.suggest]
+# one click "use pictures from my disc": slot = [picture name, crop box x0, y0, x1, y1 in the 640 x 480 picture]
+icon0 = ["loadsc2", 40, 250, 240, 450]
+bg = ["loadsc2", 0, 24, 640, 405]
+startup = ["loadsc2", 20, 100, 620, 438]

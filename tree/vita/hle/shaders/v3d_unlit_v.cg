@@ -1,0 +1,28 @@
+// gxv3d unlit vertex shader (own). GE-equivalent transform of a mesh vertex fetched RAW (S8/S16/F32 position, U8N colour,
+// U8/U16/F32 uv), scales applied here (hle_w3d_host.c ge_xform / load / light_c):
+//   p = aPos * uSc.x;  clip = (p, 1) * uMvp  (uMvp = world(4x3) * camera projection, row vectors);
+//   colour = saturate(aCol * uCMul + uCAdd)  (light 0: mul 1 add 0; no colour: mul 0 add 1; building light 1:
+//            mul = lamb, add = (lemis.rgb, 0));  uv = aUV * uUv.xy + uUv.zw;  fog = saturate((p, 1) . uFogv)
+//   (uFogv = fog2 * world column z + (0, 0, 0, fog1 * fog2), or (0, 0, 0, 1) when fog is off).
+// Outputs match gxv_v (COLOR, TEXCOORD0, TEXCOORD1) so the shared gxv_f fragment program applies.
+void main(
+	float3 aPos,
+	float4 aCol,
+	float2 aUV,
+	uniform float4x4 uMvp,
+	uniform float4 uSc,
+	uniform float4 uFogv,
+	uniform float4 uUv,
+	uniform float4 uCMul,
+	uniform float4 uCAdd,
+	float4 out vPosition : POSITION,
+	float4 out vColor : COLOR,
+	float2 out vTexcoord : TEXCOORD0,
+	float out vFog : TEXCOORD1)
+{
+	float4 p = float4(aPos * uSc.x, 1.f);
+	vPosition = mul(p, uMvp);
+	vColor = saturate(aCol * uCMul + uCAdd);
+	vTexcoord = aUV * uUv.xy + uUv.zw;
+	vFog = saturate(dot(p, uFogv));
+}

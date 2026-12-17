@@ -1,0 +1,53 @@
+# Game data and anything made from a game never belongs in this repository:
+# users translate and build their own copy on their own machine.
+*.iso
+*.ISO
+*.cso
+*.bin.game
+/work/
+/build/
+/out/
+/analysis/
+games/*/disc/
+games/*/work/
+
+# local configuration (paths of your machine)
+local.toml
+*.local.toml
+
+# PS Vita build products (made on the player's PC, never committed)
+*.vpk
+*.VPK
+eboot.bin
+*.self
+*.velf
+*.elf
+*.sfo
+*.SFO
+*.suprx
+*.skprx
+*.gxp
+# shader cache written by the runtime on the memory card
+shader_cache/
+
+# other build products
+*.o
+*.a
+*.obj
+*.prx
+*.PBP
+*.pbp
+*.pmf
+*.pss
+*.wav
+*.bmp
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# logs, crash dumps and profiler output from runs
+*.log
+*.psp2dmp
+*.psp2core
+prof*.bin
+heartbeat.txt

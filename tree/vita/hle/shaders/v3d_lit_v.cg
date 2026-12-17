@@ -1,0 +1,37 @@
+// gxv3d lit vertex shader (own). As v3d_unlit_v plus GE lighting with the game's lights (hle_w3d_host.c lit_colour):
+//   n = (aNrm * uSc.y) through the world 3x3 (uNrm[c] = world column c), not normalised;
+//   colour.rgb = uCAdd.rgb + sum_i uLCol[i].rgb * max(n . uLDir[i].xyz, 0) / |n|   (|n| = 0 -> no diffuse)
+//   (uCAdd.rgb = lemit + MAC x amb, uLCol[i] = MDC x light colour, unused lights 0; colour.a = uCAdd.a = lamb.a;
+//    no lights at all -> uCAdd = 1 and uLCol = 0 -> white, as the oracle's 0xFFFFFFFF).
+void main(
+	float3 aPos,
+	float3 aNrm,
+	float2 aUV,
+	uniform float4x4 uMvp,
+	uniform float4 uSc,
+	uniform float4 uFogv,
+	uniform float4 uUv,
+	uniform float4 uCAdd,
+	uniform float4 uNrm[3],
+	uniform float4 uLDir[4],
+	uniform float4 uLCol[4],
+	float4 out vPosition : POSITION,
+	float4 out vColor : COLOR,
+	float2 out vTexcoord : TEXCOORD0,
+	float out vFog : TEXCOORD1)
+{
+	float4 p = float4(aPos * uSc.x, 1.f);
+	vPosition = mul(p, uMvp);
+	float3 nr = aNrm * uSc.y + float3(0.f, 0.f, uSc.z);   /* no normal in the vtype: (0, 0, 1) as the oracle */
+	float3 n = float3(dot(nr, uNrm[0].xyz), dot(nr, uNrm[1].xyz), dot(nr, uNrm[2].xyz));
+	float len = length(n);
+	float inv = len > 0.f ? 1.f / len : 0.f;
+	float3 c = uCAdd.rgb;
+	c += uLCol[0].rgb * max(dot(n, uLDir[0].xyz) * inv, 0.f);
+	c += uLCol[1].rgb * max(dot(n, uLDir[1].xyz) * inv, 0.f);
+	c += uLCol[2].rgb * max(dot(n, uLDir[2].xyz) * inv, 0.f);
+	c += uLCol[3].rgb * max(dot(n, uLDir[3].xyz) * inv, 0.f);
+	vColor = float4(saturate(c), uCAdd.a);
+	vTexcoord = aUV * uUv.xy + uUv.zw;
+	vFog = saturate(dot(p, uFogv));
+}

@@ -1,0 +1,19 @@
+// gxv fragment shader (own). Modulate: c = tex * vertex colour (untextured draws bind a 1x1 white texture).
+// Alpha test as interval on alpha 0..255: inside = lo <= a < hi; pass = (inside != invert); uAT = (lo, hi, invert, 0).
+// Fog: rgb = lerp(uFog.rgb, c.rgb, vFog), vFog 1 = no fog.
+float4 main(
+	float4 vColor : COLOR,
+	float2 vTexcoord : TEXCOORD0,
+	float vFog : TEXCOORD1,
+	uniform sampler2D tex,
+	uniform float4 uAT,
+	uniform float4 uFog)
+{
+	float4 c = tex2D(tex, vTexcoord) * vColor;
+	float a255 = c.a * 255.f;
+	float inside = (a255 >= uAT.x && a255 < uAT.y) ? 1.f : 0.f;
+	if (inside == uAT.z)
+		discard;
+	c.rgb = lerp(uFog.rgb, c.rgb, vFog);
+	return c;
+}

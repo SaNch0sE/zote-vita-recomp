@@ -1,0 +1,13 @@
+// gxv opaque fragment shader v1.5 (own): gxv_f.cg without the alpha test (no discard) for draws whose alpha test always
+// passes - keeps the GPU's hidden-surface removal / early depth. Modulate + fog as gxv_f.cg.
+float4 main(
+	float4 vColor : COLOR,
+	float2 vTexcoord : TEXCOORD0,
+	float vFog : TEXCOORD1,
+	uniform sampler2D tex,
+	uniform float4 uFog)
+{
+	float4 c = tex2D(tex, vTexcoord) * vColor;
+	c.rgb = lerp(uFog.rgb, c.rgb, vFog);
+	return c;
+}
