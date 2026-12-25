@@ -114,7 +114,7 @@ if [ "$TARGET" = psp ]; then
   cp -pu "$SRC/psp_exc/exc_user.c" "$SRC/psp_exc/ps2rc_exc.h" "$B/hle/"   # the user side of the kernel PRX
   rm -f "$B/hle/rmb_check.c"
 else
-  cp -pu "$SRC/hle/host/hle_host.c" "$SRC/hle/host/hle_mcfs_host.c" "$B/hle/"
+  cp -pu "$SRC"/hle/host/{hle_host.c,hle_mcfs_host.c,gs_ref.c,gs_ref.h} "$B/hle/"
   # a maskbase (v5s4) host build counts base+offset accesses that would leave the window (0 expected)
   if [ -n "$MASKBASE" ]; then cp -pu "$SRC/hle/host/rmb_check.c" "$B/hle/"; else rm -f "$B/hle/rmb_check.c"; fi
 fi

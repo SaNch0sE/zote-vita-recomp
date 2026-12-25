@@ -237,6 +237,7 @@ const char *hle_syscall_name(int n);
 /* ------------------------------------------------------------------ MMIO / devices (hle_mmio.c) */
 void hle_mmio_init(void);
 void hle_dma_kick(R5900Ctx *c, int ch);   /* a channel's CHCR.STR was set */
+extern void (*hle_gfx_dma)(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr);   /* VIF1 or GIF started */
 void hle_dma_from_spr(R5900Ctx *c, uint32_t sadr, uint32_t madr, uint32_t qwc);   /* channel 8 set up and started */
 extern uint32_t hle_gs_csr;
 

@@ -25,7 +25,7 @@ FP = ["-std=gnu11", "-frounding-math", "-ffp-contract=off", "-fno-fast-math", "-
 LIBS = ["-lz", "-lm", "-lpthread"] + ["-l%s_stub" % s for s in (
     "SceIofilemgr", "SceLibKernel", "SceKernelThreadMgr", "SceProcessmgr", "SceSysmem", "SceRtc", "SceFiber",
     "SceSysmodule", "SceDisplay", "SceCtrl", "SceAppMgr", "ScePower")]
-HOST_ONLY = {"hle_host.c", "rmb_check.c", "r5900_rt.h"}
+HOST_ONLY = {"hle_host.c", "gs_ref.c", "gs_ref.h", "zoe_ref.c", "rmb_check.c", "r5900_rt.h"}
 
 
 def sync(src, dst):

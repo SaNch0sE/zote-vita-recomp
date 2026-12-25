@@ -2,4 +2,6 @@
 #ifndef ZOE_H
 #define ZOE_H
 void zoe_actor_report(void);
+int zoe_ref_arg(int argc, char **argv, int *i) __attribute__((weak));   /* PC: host/zoe_ref.c */
+void zoe_ref_tick(void) __attribute__((weak));
 #endif

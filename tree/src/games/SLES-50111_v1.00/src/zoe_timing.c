@@ -18,6 +18,7 @@ static const char *dump_to;
 
 int hle_pack_host_arg(int argc, char **argv, int *i)
 {
+    if (zoe_ref_arg && zoe_ref_arg(argc, argv, i)) return 1;
     if (!strcmp(argv[*i], "--timing") && *i + 1 < argc) {
         window = (unsigned)atoi(argv[++*i]);
         if (window > MAX_WINDOW) window = MAX_WINDOW;
@@ -47,6 +48,7 @@ static int by_value(const void *a, const void *b)
 
 void hle_pack_frame_tick(void)
 {
+    if (zoe_ref_tick) zoe_ref_tick();
     if (dump_to && hle_mainloop_iters == dump_at) {
         FILE *f = fopen(dump_to, "wb");
         if (f) { fwrite(hle_ram, 1, HLE_RAM_SIZE, f); fclose(f); }

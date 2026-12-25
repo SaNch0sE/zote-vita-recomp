@@ -167,6 +167,8 @@ static uint64_t tagword(uint32_t a)
     return v;
 }
 
+void (*hle_gfx_dma)(int, uint32_t, uint32_t, uint32_t, uint32_t);
+
 void hle_dma_kick(R5900Ctx *c, int ch)
 {
     PZ_SCOPE(dma);
@@ -259,6 +261,7 @@ void hle_dma_kick(R5900Ctx *c, int ch)
         }
     } else {
         /* VIF0/VIF1/GIF/IPU/SIF: graphics/MPEG/IOP data is dropped; the transfer completes immediately */
+        if (hle_gfx_dma && (ch == 1 || ch == 2)) hle_gfx_dma(ch, chcr, madr, qwc, tadr);
         dma_qwords[ch] += qwc;
         madr += 16 * qwc;
         if (ch == 2 && path3_masked) gif_fifo_parked = 1;
