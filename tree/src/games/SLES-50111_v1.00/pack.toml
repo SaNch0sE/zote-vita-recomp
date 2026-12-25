@@ -27,6 +27,9 @@ psp_module = "PS2RC"
 
 [symbols]
 actor_lists = 0x004AAD50                   # 9 lists of 12 bytes (src/zoe_debug.c)
+spr_index = 0x004DBAFC                     # which of the two scratchpad buffers is being filled (src/zoe_spr.c)
+spr_buffers = 0x004DBB00                   # their addresses
+packet_end = 0x004A70A0                    # where the next flushed packet goes in RAM
 
 [translate]
 variant = "v0"                             # exact everywhere, until the game boots

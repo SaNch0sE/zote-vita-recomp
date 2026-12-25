@@ -8,6 +8,10 @@ HOOK(00468560, sceGsResetPath)
 HOOK(00468b28, sceGsSyncV)
 HOOK(00468bc0, sceGsSyncPath)
 
+/* ---- packets built in the scratchpad (src/zoe_spr.c) */
+HOOK(0044ed98, zoeSprFlush)
+HOOK(0044ee80, zoeSprBuffer)
+
 /* ---- disc */
 HOOK(0046c500, sceCdCallback)
 HOOK(0046cff8, sceCdNcmdDiskReady)

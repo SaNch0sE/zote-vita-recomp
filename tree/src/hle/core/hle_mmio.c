@@ -271,6 +271,17 @@ void hle_dma_kick(R5900Ctx *c, int ch)
     hle_dmac_raise(ch);
 }
 
+/* what a game's scratchpad flush does with registers: D_STAT.CIS8 cleared, SADR, MADR, QWC, CHCR.STR */
+void hle_dma_from_spr(R5900Ctx *c, uint32_t sadr, uint32_t madr, uint32_t qwc)
+{
+    hle_dmac_stat &= ~0x100u;
+    R(0xD080) = sadr;
+    R(0xD010) = madr;
+    R(0xD020) = qwc;
+    R(0xD000) |= 0x100u;
+    hle_dma_kick(c, 8);
+}
+
 /* ------------------------------------------------------------------ EE register file */
 static uint32_t eereg_read(uint32_t off)
 {
