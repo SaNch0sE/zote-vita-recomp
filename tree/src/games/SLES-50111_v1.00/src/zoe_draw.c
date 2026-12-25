@@ -338,6 +338,7 @@ typedef struct { uint64_t regs; uint32_t loop, nreg, i, flg, eop, active; } Gif;
 static Gif gif2, gif3;
 static void gif(Gif *g, const uint8_t *p, uint32_t n)
 {
+    zd_at = ZD_AT_GIF;
     for (; n; n--, p += 16) {
         uint64_t q[2];
         memcpy(q, p, 16);
@@ -545,6 +546,7 @@ static void batch(uint32_t top, int bones, uint32_t b0, uint32_t b1, int morph)
 
 static void again(uint32_t top, int kind)                /* the previous batch with a texture position made from something else */
 {
+    zd_at = ZD_AT_AGAIN;
     uint32_t n = vum[top + 2].w[0] & 0x7FFF;
     const Q *tag = packets(top);
     if (!last_n || n > last_n || last.is_float) return;
@@ -672,12 +674,12 @@ static void command(uint32_t w, const uint32_t *p)
     case 0x02: vif.ofst = imm & 0x3FF; vif.dbf = 0; vif.tops = vif.base; break;
     case 0x03: vif.base = imm & 0x3FF; break;
     case 0x05: vif.mode = imm & 3; break;
-    case 0x14: case 0x15: start(imm, 0); break;
+    case 0x14: case 0x15: zd_at = ZD_AT_START; start(imm, 0); zd_at = ZD_AT_LISTS; break;
     case 0x17: start(0, 1); break;
     case 0x20: vif.mask = p[0]; break;
     case 0x30: memcpy(vif.row, p, 16); break;
     case 0x31: memcpy(vif.col, p, 16); break;
-    default: if (cmd >= 0x60) unpack(w, (const uint8_t *)p);
+    default: if (cmd >= 0x60) { zd_at = ZD_AT_UNPACK; unpack(w, (const uint8_t *)p); zd_at = ZD_AT_LISTS; }
     }
 }
 static void vif_words(const uint32_t *p, uint32_t n)
@@ -717,8 +719,10 @@ static void send(int ch, uint32_t a, uint32_t n)
 {
     const uint32_t *p = qmem(a);
     if (!p || !n) return;
+    zd_at = ZD_AT_LISTS;
     if (ch == 1) vif_words(p, 4 * n);
     else gif(&gif3, (const uint8_t *)p, n);
+    zd_at = ZD_AT_TAGS;
 }
 void zd_kick(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)
 {

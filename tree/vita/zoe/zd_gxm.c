@@ -746,7 +746,7 @@ static void report(void)
     zb = zd_stats.batches; zv = zd_stats.verts;
     if (with_sampler) {
         if (S.draws - d0 > 1000 * f) zd_bench = us_now;
-        static const char *const N[ZD_AT_N] = {"lists", "uploads", "batches", "draws", "textures", "palettes", "state", "uniforms", "copy", "gpu", "frame", "wait", "convert", "indices"};
+        static const char *const N[ZD_AT_N] = {"lists", "uploads", "batches", "draws", "textures", "palettes", "state", "uniforms", "copy", "gpu", "frame", "wait", "convert", "indices", "tags", "unpack", "start", "gif", "again"};
         static unsigned was[ZD_AT_N];
         char b[320];
         unsigned sum = 0, at = 0;
