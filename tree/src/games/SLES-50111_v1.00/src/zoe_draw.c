@@ -61,6 +61,61 @@ static uint32_t hash(const void *p, uint32_t n)          /* n: a multiple of 16 
     return r;
 }
 
+/* ---- "The same as before?" is asked of every model and texture in every frame, by a hash of all its bytes. Once per frame is enough, and
+ * another thread can do it: when a frame starts it goes through what the frame before used, in that order, and is soon ahead
+ * of the drawing. What it has not reached is hashed here; the answer is the same. */
+typedef struct { uint32_t done, ahead, h, h_ahead; } Check;     /* frames in which it was hashed: here, by the other thread */
+typedef struct { const uint8_t *p; uint32_t n; Check c; } Sent;
+static struct { uint32_t (*of)(const void *); const void *what; Check *c; } jobs[2][8192];
+static uint32_t njobs[2];
+static volatile uint32_t frame_no = 1;
+static volatile int ahead_busy, ahead_stop;
+static uint32_t sent_hash(const void *s) { return hash(((const Sent *)s)->p, ((const Sent *)s)->n); }
+static uint32_t check(Check *c, uint32_t (*of)(const void *), const void *what)
+{
+    uint32_t f = frame_no;
+    if (c->done == f) return c->h;
+    if (c->ahead == f) { __sync_synchronize(); c->h = c->h_ahead; zd_stats.ahead++; }
+    else { c->done = f; c->h = of(what); zd_stats.self++; }
+    c->done = f;
+    uint32_t k = f & 1;
+    if (njobs[k] < 8192) { jobs[k][njobs[k]].of = of; jobs[k][njobs[k]].what = what; jobs[k][njobs[k]++].c = c; }
+    return c->h;
+}
+void zd_check_ahead(void)
+{
+    uint32_t f = frame_no, k = ~f & 1;
+    for (uint32_t i = 0; i < njobs[k] && !ahead_stop; i++) {
+        Check *c = jobs[k][i].c;
+        if (c->done == f) continue;                      /* the drawing was faster */
+        c->h_ahead = jobs[k][i].of(jobs[k][i].what);
+        __sync_synchronize();
+        c->ahead = f;
+    }
+    __sync_synchronize();
+    ahead_busy = 0;
+}
+static void ahead_end(void) { ahead_stop = 1; while (ahead_busy) { if (zd_be_yield) zd_be_yield(); } ahead_stop = 0; }
+static void ahead_begin(void)                            /* a new frame */
+{
+    ahead_end();
+    frame_no++;
+    njobs[frame_no & 1] = 0;
+    if (zd_be_check) { ahead_busy = 1; __sync_synchronize(); zd_be_check(); }
+}
+void zd_check_none(void) { ahead_busy = 0; }
+static Sent sent[1024];
+static int of_frame;                                     /* the list is one of a frame's; others send buffers that are filled again at once */
+static uint32_t sent_check(const uint8_t *p, uint32_t n)
+{
+    Sent *s = &sent[((uint32_t)(uintptr_t)p >> 4 ^ n >> 6) * 0x9E3779B1u >> 22];
+    if (s->p != p || s->n != n) {
+        if (s->c.done == frame_no || s->c.done + 1 == frame_no) return hash(p, n);     /* another one has the place, and may be read by the other thread */
+        s->p = p; s->n = n; s->c.done = s->c.ahead = 0;
+    }
+    return check(&s->c, sent_hash, s);
+}
+
 /* A block stays line by line, as it was sent, until something needs it in the GS's order: textures are nearly always read
  * in the format they were sent in, and both ways are then plain copies. */
 static uint8_t lines_of[16384];                          /* 0: the GS's order; else 1 + the format */
@@ -115,7 +170,7 @@ static int image_blocks(const uint8_t *p, uint32_t n)
     const Block *b = layout(psm);
     uint32_t bytes = tx.w * tx.h * (uint32_t)bits / 8;
     if (tx.x || tx.y || tx.nrest || n < bytes || (bytes & 15) || (tx.w * (uint32_t)bits & 7) || tx.x0 % b->w || tx.y0 % b->h) return 0;
-    uint32_t ver = hash(p, bytes) ^ (uint32_t)psm * 0x10001u ^ tx.w << 8, row = tx.w * (uint32_t)bits / 8, k = 0, line = b->w * (uint32_t)bits / 8;
+    uint32_t ver = (of_frame && p >= hle_ram && p + bytes <= hle_ram + hle_ram_end ? sent_check(p, bytes) : hash(p, bytes)) ^ (uint32_t)psm * 0x10001u ^ tx.w << 8, row = tx.w * (uint32_t)bits / 8, k = 0, line = b->w * (uint32_t)bits / 8;
     zd_uploads++;
     for (uint32_t y = 0; y < tx.h; y += b->h) for (uint32_t x = 0; x < tx.w; x += b->w, k++) {
         uint32_t at = block_at(psm, b, tx.bp, tx.bw, tx.x0 + x, tx.y0 + y), v = (ver + k) * 0x9E3779B1u;
@@ -310,7 +365,7 @@ static int models_full;
 static void gsreg(uint32_t r, uint64_t v)
 {
     if (recording) rec_reg(r & 0xFF);
-    if (r == 0x4C && (v & 0x1FF) != shown) { shown = v & 0x1FF; if (zd_be_flip) zd_be_flip(); if (models_full) models_forget(); }       /* the other one: a new frame */
+    if (r == 0x4C && (v & 0x1FF) != shown) { shown = v & 0x1FF; if (zd_be_flip) zd_be_flip(); if (models_full) models_forget(); ahead_begin(); }       /* the other one: a new frame */
     float *uv = pv.cur.uv;
     switch (r & 0xFF) {
     case 0x00: gr[0] = v; pv.n = 0; return;
@@ -759,6 +814,7 @@ typedef struct {
     uint32_t ref, nref;                                  /* the list and what it points to: vertices, the materials' colours */
     uint32_t con, ncon, mask;
     uint8_t mask_set;
+    Check c;
 } Model;
 enum { NMODEL = 4096, NGROUP = 12288, NREF = 65536, LREF = 1024, NCON = 4096, RC = 64, RV = 24000, RI = 60000, RB = 2048 };
 static Model models[NMODEL];
@@ -826,8 +882,9 @@ static void rec_begin(void)
     rec.tops = vif.tops; rec.dbf = vif.dbf;
     if (vif.mode || vif.cl != 1 || vif.wl != 1) rec.bad = 4;
 }
-static uint32_t contents(const Model *m)
+static uint32_t contents(const void *what)
 {
+    const Model *m = what;
     uint32_t h = 0;
     for (const struct Range *t = refs + m->ref, *e = t + m->nref; t < e; t++) h = (h << 7 | h >> 25) ^ hash(qmem(t->a), t->n);
     return h;
@@ -846,7 +903,7 @@ static int leave_out(Model *m)                           /* the constants read a
         }
         m->ref = nrefs; m->nref = o - nrefs; nrefs = o;
     }
-    m->h = contents(m);
+    m->h = m->c.h = contents(m); m->c.done = frame_no;
     return 1;
 }
 static void rec_end(Model *m)
@@ -978,17 +1035,19 @@ static Model *model(uint32_t a, int *draw)               /* the called list at a
     }
     if (m->tries > 20) return NULL;                      /* it changes all the time */
     if (m->state) {
-        if (contents(m) == m->h) { *draw = m->state == 1; return *draw ? m : NULL; }
+        if (check(&m->c, contents, m) == m->h) { *draw = m->state == 1; return *draw ? m : NULL; }
         m->tries++;
     }
     m->state = 0;
     m->len = list_len(a, m);
     if (!m->len) { m->tries = 255; return NULL; }
-    m->h = contents(m);
+    m->h = m->c.h = contents(m); m->c.done = frame_no;
     return m;
 }
 static void models_forget(void)
 {
+    ahead_end();
+    njobs[0] = njobs[1] = 0;
     memset(models, 0, sizeof models);
     nmodels = ngroups = nrefs = nconsts = 0; models_full = 0;
     zd_be_alloc_reset();
@@ -1008,6 +1067,8 @@ void zd_kick(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)
     int asp = 0;
     Model *m = NULL;                                     /* being recorded */
     if (ch == 1 && !(chcr & 1)) return;
+    uint32_t half = (chcr >> 2 & 3 ? tadr : madr) >> 20 & 31;
+    of_frame = half == 0x1E || half == 0x1F;
     send(ch, madr, qwc);
     if ((chcr >> 2 & 3) != 1) return;
     for (int guard = 0; guard < 200000; guard++) {

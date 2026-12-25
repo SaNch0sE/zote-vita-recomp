@@ -644,6 +644,19 @@ static struct { int ch; uint32_t chcr, madr, qwc, tadr, pass; } q[NQ];
 static volatile uint32_t q_in, q_out;
 static SceUID q_sema, q_thread;
 static volatile int quit;
+static SceUID ck_sema, ck_thread;
+static int ck_on = 1;
+void zd_be_yield(void) { sceKernelDelayThread(50); }
+void zd_be_check(void) { if (ck_thread > 0) sceKernelSignalSema(ck_sema, 1); else zd_check_none(); }
+static int check_thread(SceSize n, void *a)             /* core 2: models and textures looked at ahead of the drawing */
+{
+    (void)n; (void)a;
+    for (;;) {
+        sceKernelWaitSema(ck_sema, 1, NULL);
+        if (quit) { zd_check_none(); return 0; }
+        zd_check_ahead();
+    }
+}
 static int only_gpu;                                     /* --draw 3: the GPU's time by itself */
 
 static void barrier(void) { __asm__ volatile("dmb ish" : : : "memory"); }
@@ -707,6 +720,7 @@ void bare_gfx_stop(void)
     quit = 1;
     sceKernelSignalSema(q_sema, 1);
     SceUInt timeout = 2000000;
+    if (ck_thread > 0) { sceKernelSignalSema(ck_sema, 1); sceKernelWaitThreadEnd(ck_thread, NULL, &timeout); }
     sceKernelWaitThreadEnd(q_thread, NULL, &timeout);
 }
 
@@ -746,6 +760,11 @@ static void start(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t t
     if (t < 0 || sceKernelStartThread(t, 0, NULL) < 0) { LOG("zd_gxm: no thread %08x\n", (unsigned)t); return; }
     while (!alive) sceKernelDelayThread(1000);
     if (alive < 0) return;
+    if (ck_on) {
+        ck_sema = sceKernelCreateSema("zoe_check", 0, 0, 1000, NULL);
+        ck_thread = sceKernelCreateThread("zoe_check", check_thread, 0x10000100 + 8, 0x4000, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
+        if (ck_thread > 0) sceKernelStartThread(ck_thread, 0, NULL);
+    }
     if (with_sampler) {
         SceUID s = sceKernelCreateThread("zoe_draw_at", sampler, 0x10000100 - 32, 0x4000, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
         if (s >= 0) sceKernelStartThread(s, 0, NULL);
@@ -768,7 +787,9 @@ static void report(void)
     static unsigned t0;
 #define PER(x) ((float)(g.x - o.x) / 1000.f / (float)f)
     LOG("DRAW   of core 1, ms per frame: new textures %.2f, gxv: begin %.2f fence %.2f end %.2f queue %.2f\n", (float)(S.us_tex - t0) / 1000.f / (float)f, PER(us_begin), PER(us_wait), PER(us_end), PER(us_dq));
-    static uint32_t zm, zg;
+    static uint32_t zm, zg, za, zs;
+    LOG("DRAW   contents checked per frame: on core 2 %u, on core 1 %u\n", (zd_stats.ahead - za) / f, (zd_stats.self - zs) / f);
+    za = zd_stats.ahead; zs = zd_stats.self;
     LOG("DRAW   per frame: batches %u, vertices %u; models %u in %u groups; so far recorded %u, refused %u, %u KB\n", (zd_stats.batches - zb) / f, (zd_stats.verts - zv) / f,
         (zd_stats.models - zm) / f, (zd_stats.groups - zg) / f, zd_stats.recorded, zd_stats.refused, kept_n >> 10);
     zm = zd_stats.models; zg = zd_stats.groups;
@@ -794,6 +815,7 @@ int zoe_ref_arg(int argc, char **argv, int *i)
 {
     if (*i + 1 >= argc) return 0;
     if (!strcmp(argv[*i], "--draw")) { int m = atoi(argv[++*i]); with_sampler = m == 2; only_gpu = m == 3; if (m) hle_gfx_dma = start; return 1; }
+    if (!strcmp(argv[*i], "--ahead")) { ck_on = atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--models")) { zd_no_models = !atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--shots")) { zd_gxm_shots(argv[++*i]); return 1; }
     return 0;
