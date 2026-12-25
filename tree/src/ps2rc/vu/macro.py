@@ -7,8 +7,9 @@ references: the "VU0 macro mode" section of r5900_rt.h.
 
 Supported: FMAC add/sub/mul/madd/msub in every form (lane-wise, x/y/z/w broadcast, I, Q; Fd and ACC destinations),
 VMOVE, VMR32, VABS, VNOP, VWAITQ, VRINIT/VRGET/VRNEXT/VRXOR, VCALLMS/VCALLMSR (rt_vu0_callms hook), LQC2, SQC2,
-QMTC2, QMFC2, CFC2, CTC2 (+ .I/.NI). Everything else (MAX/MINI, OPMULA/OPMSUB, CLIP, FTOI/ITOF, DIV/SQRT/RSQRT,
-integer and VU-memory instructions, BC2x, CTC2 to CMSAR1) is reported unsupported (stmt returns None).
+QMTC2, QMFC2, CFC2, CTC2 (+ .I/.NI), OPMULA/OPMSUB, MAX/MINI, FTOI/ITOF, DIV/SQRT/RSQRT, LQI/SQI on VU0 data memory
+(rt_vu0_mem), CTC2 to CMSAR1 (rt_vu1_start hook). Everything else (CLIP, the integer and the other VU-memory
+instructions, BC2x) is reported unsupported (stmt returns None).
 """
 FIELDS = "xyzw"
 _FAMILIES = ("vmadd", "vmsub", "vmul", "vadd", "vsub")          # longest prefixes first
@@ -86,8 +87,8 @@ def stmt(insn, st, R, W, mem_addr):
     if base == "cfc2":
         return W(o[0][1], "vu0_cfc2(c, %d)" % o[1][1]) or ";"
     if base == "ctc2":
-        if o[1][1] == 31:                          # CMSAR1: starts a VU1 micro program (not modelled)
-            return None
+        if o[1][1] == 31:                          # CMSAR1: starts a VU1 micro program (HLE hook, fatal without one)
+            return "rt_vu1_start(c, 0x%08xu, (uint32_t)%s);" % (insn.pc, R(o[0][1]))
         return "vu0_ctc2(c, %d, (uint32_t)%s);" % (o[1][1], R(o[0][1]))
     # ---- macro instructions
     f = fmac(base)
@@ -148,7 +149,68 @@ def stmt(insn, st, R, W, mem_addr):
     if base == "vcallmsr":
         return ("{ /*FLUSH@i%08x|vcm*/ rt_vu0_callms(c, 0x%08xu, (c->vu0.vi[27] & 0xFFFFu) * 8u); }"
                 % (insn.pc, insn.pc))
+    return _ext(insn, lambda n, i: "c->vu0.acc.w[%d]" % i if n == ACC else "vu0_lane(c, %d, %d)" % (n, i),
+                lambda n, i, v: "c->vu0.%s.w[%d] = %s;" % ("acc" if n == ACC else "vf[%d]" % n, i, v))
+
+
+_CONV = {"vftoi0": 0, "vftoi4": 4, "vftoi12": 12, "vftoi15": 15, "vitof0": 0, "vitof4": 4, "vitof12": 12, "vitof15": 15}
+_FDIV = {"vdiv", "vsqrt", "vrsqrt"}
+_OPM = {"vopmula", "vopmsub"}
+
+
+def minmax(base):
+    """(helper, kind) of a MAX / MINI mnemonic base, else None. kind: '' lane-wise, 'x'..'w' broadcast, 'i'."""
+    for p, fn in (("vmax", "fpu_max"), ("vmini", "fpu_min")):
+        if base.startswith(p) and base[len(p):] in ("", "x", "y", "z", "w", "i"):
+            return fn, base[len(p):]
     return None
+
+
+def _ext(insn, rd, wr):
+    """The instructions of _CONV, _FDIV, _OPM, MAX / MINI and LQI / SQI, or None. rd(n, i): C expression of lane i of
+    VF[n] (ACC = 32); wr(n, i, value): the C assignment to it. All results are computed before the first write."""
+    m, o = insn.mnem, insn.ops
+    base = base_mnem(m)
+
+    def lanes(d, exprs):
+        if d == 0:
+            return ";"                             # VF00 is read-only
+        return "{ uint32_t %s; %s }" % (", ".join("x%d_ = %s" % (i, e) for i, e in exprs),
+                                       " ".join(wr(d, i, "x%d_" % i) for i, _e in exprs))
+    if base in _CONV:
+        fn = "vu0_ftoi" if base.startswith("vf") else "vu0_itof"
+        return lanes(o[0][1], [(i, "%s(%s, %d)" % (fn, rd(o[1][1], i), _CONV[base])) for i in _lanes(o[0][2])])
+    if base in _OPM:                               # outer product: x = s.y * t.z, y = s.z * t.x, z = s.x * t.y
+        d = ACC if o[0][0] == "acc" else o[0][1]
+        s, t = o[1][1], o[2][1]
+        op = "VU0_MUL" if base == "vopmula" else "VU0_MSUB"
+        return lanes(d, [(i, "vu0_fmac1(%s, %s, %s, %s, 0, 0)" % (
+            op, "0u" if op == "VU0_MUL" else rd(ACC, i), rd(s, (i + 1) % 3), rd(t, (i + 2) % 3))) for i in range(3)])
+    mm = minmax(base)
+    if mm is not None:
+        fn, kind = mm
+        return lanes(o[0][1], [(i, "%s(%s, %s)" % (fn, rd(o[1][1], i), "c->vu0.vi[21]" if kind == "i" else
+                                                  rd(o[2][1], FIELDS.index(kind) if kind else i)))
+                               for i in _lanes(o[0][2])])
+    if base in _FDIV:
+        return "c->vu0.vi[22] = vu0_%s(%s);" % (base[1:], ", ".join(rd(x[1], FIELDS.index(x[2])) for x in o[1:]))
+    if base == "vlqi":
+        t, a = o[0][1], o[1][1]
+        body = " ".join(wr(t, i, "q_->w[%d]" % i) for i in _lanes(o[0][2])) if t else ""
+        return "{ const R5900Reg128 *q_ = vu0_mem(c, 0x%08xu, %d); %s vu0_viinc(c, %d); }" % (insn.pc, a, body, a)
+    if base == "vsqi":
+        s, a = o[0][1], o[1][1]
+        return "{ R5900Reg128 *q_ = vu0_mem(c, 0x%08xu, %d); %s vu0_viinc(c, %d); }" % (
+            insn.pc, a, " ".join("q_->w[%d] = %s;" % (i, rd(s, i)) for i in _lanes(o[0][2])), a)
+    return None
+
+
+def _ext_dest(insn):
+    """VF register (32 = ACC) an instruction of _ext writes, 0 when none."""
+    o, base = insn.ops, base_mnem(insn.mnem)
+    if base in _CONV or base in _OPM or base == "vlqi" or minmax(base) is not None:
+        return ACC if o[0][0] == "acc" else o[0][1]
+    return 0
 
 
 # ---------------------------------------------------------------- lever vfloc
@@ -178,7 +240,7 @@ def vf_writes(insn):
         return {ACC if o[0][0] == "acc" else o[0][1]} - {0}
     if base in ("vmove", "vmr32", "vabs", "vrget", "vrnext"):
         return {o[0][1]} - {0}
-    return set()
+    return {_ext_dest(insn)} - {0}
 
 
 def stmt_loc(insn, st, R, W, mem_addr):
@@ -265,7 +327,8 @@ def stmt_loc(insn, st, R, W, mem_addr):
         if t == 0:
             return "(void)vu0_rnext(c);"
         return "{ uint32_t r_ = vu0_rnext(c); %s }" % " ".join("v%d_%d = r_;" % (t, i) for i in _lanes(o[0][2]))
-    return None
+    return _ext(insn, lambda n, i: "va_%d" % i if n == ACC else _lv(n, i),
+                lambda n, i, v: "%s = %s;" % ("va_%d" % i if n == ACC else "v%d_%d" % (n, i), v))
 
 
 def fmac_lanes(insn, st):
@@ -347,6 +410,10 @@ def transfer(insn, st):
         return new
     if base in ("vrget", "vrnext") and o[0][1]:
         return st | sum(1 << (4 * o[0][1] + i) for i in _lanes(o[0][2]))
+    n = _ext_dest(insn)
+    if n:
+        bits = sum(1 << (4 * n + i) for i in (range(3) if base in _OPM else _lanes(o[0][2])))
+        return st | bits if base in _OPM or base.startswith("vitof") else st & ~bits
     return st
 
 

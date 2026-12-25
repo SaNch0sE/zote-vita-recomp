@@ -31,6 +31,18 @@ __attribute__((weak)) void rt_vu0_callms(R5900Ctx *c, uint32_t pc, uint32_t addr
     rt_fatal(c, "vcallms", pc, addr);
 }
 
+/* VU1 micro program start (CTC2 to CMSAR1): HLE hook, else fatal */
+rt_vu0_callms_fn rt_vu1_start_hook;
+
+void rt_vu1_start(R5900Ctx *c, uint32_t pc, uint32_t v)
+{
+    if (rt_vu1_start_hook) rt_vu1_start_hook(c, pc, (v & 0xFFFFu) * 8u);
+    else rt_fatal(c, "vu1 start", pc, v);
+}
+
+static R5900Reg128 vu0_mem_default[256];
+R5900Reg128 *rt_vu0_mem = vu0_mem_default;
+
 /* CPCOND0 for BC0F/BC0T (DMA completion polling): HLE hook, default "complete" */
 rt_cpcond0_fn rt_cpcond0_hook;
 

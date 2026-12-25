@@ -50,6 +50,7 @@ void hle_mmio_init(void)
         eereg = hle_plat_big_alloc(0x10000);
         vumem = hle_plat_big_alloc(0x10000);
         gspriv = hle_plat_big_alloc(0x2000);
+        rt_vu0_mem = (R5900Reg128 *)(vumem + 0x4000);   /* VU0 data memory, for LQI / SQI */
     }
     rt_cpcond0_hook = cpcond0;
     R(0xF520) = 0x1201;                              /* D_ENABLER: DMA enabled (ps2sdk default value) */

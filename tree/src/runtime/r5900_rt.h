@@ -294,6 +294,11 @@ void rt_fatal(R5900Ctx *c, const char *what, uint32_t pc, uint32_t value);
 typedef void (*rt_vu0_callms_fn)(R5900Ctx *c, uint32_t pc, uint32_t addr);
 extern rt_vu0_callms_fn rt_vu0_callms_hook;
 void rt_vu0_callms(R5900Ctx *c, uint32_t pc, uint32_t addr);
+/* CTC2 to CMSAR1 starts the VU1 micro program at v * 8 (VU1 micro memory, bytes): HLE hook, fatal without one */
+extern rt_vu0_callms_fn rt_vu1_start_hook;
+void rt_vu1_start(R5900Ctx *c, uint32_t pc, uint32_t v);
+/* VU0 data memory, 256 quadwords: LQI / SQI, and the EE's window at 0x11004000 (hle_mmio.c points it there) */
+extern R5900Reg128 *rt_vu0_mem;
 /* COP0 condition CPCOND0 (BC0F/BC0T/BC0FL/BC0TL; Sony libs poll it for DMA completion: PCSX2 COP0.cpp CPCOND0 =
    ((D_STAT.CIS | ~D_PCR.CPC) & 0x3FF) == 0x3FF). DMA is HLE: rt_cpcond0_hook, default 1 = "transfers complete" so the
    polling loops terminate. */
@@ -595,6 +600,7 @@ static inline R5900Reg128 mmi_pextub(R5900Reg128 s, R5900Reg128 t) {
 }
 static inline R5900Reg128 mmi_psllh(R5900Reg128 t, int sa) { for (int i = 0; i < 8; i++) t.h[i] = (uint16_t)(t.h[i] << (sa & 15)); return t; }
 static inline R5900Reg128 mmi_psrlh(R5900Reg128 t, int sa) { for (int i = 0; i < 8; i++) t.h[i] = (uint16_t)(t.h[i] >> (sa & 15)); return t; }
+static inline R5900Reg128 mmi_psraw(R5900Reg128 t, int sa) { for (int i = 0; i < 4; i++) t.sw[i] >>= sa; return t; }
 static inline R5900Reg128 mmi_psrah(R5900Reg128 t, int sa) { for (int i = 0; i < 8; i++) t.sh[i] = (int16_t)(t.sh[i] >> (sa & 15)); return t; }
 
 /* ------------------------------------------------------------------ VU0 macro mode (COP2)
@@ -705,6 +711,39 @@ VU0_INLINE uint32_t vu0_rnext(R5900Ctx *c)
     c->vu0.vi[20] = r;
     return r;
 }
+/* FDIV unit, results into Q. A divisor with exponent 0 is +-0: the largest value, with the sign of s ^ t; RSQRT of 0 / 0
+   gives a signed 0; SQRT takes |t| (the rules of vu/micro_gen.py). The status flags are not modelled. */
+VU0_INLINE uint32_t vu0_div(uint32_t s, uint32_t t)
+{
+    if ((t & 0x7F800000u) == 0) return ((s ^ t) & 0x80000000u) | F_FMAX;
+    return vu0_clamp(f2u(u2f(vu0_clamp(s)) / u2f(vu0_clamp(t))));
+}
+VU0_INLINE uint32_t vu0_sqrt(uint32_t t) { return f2u(__builtin_sqrtf(u2f(vu0_clamp(t) & 0x7FFFFFFFu))); }
+VU0_INLINE uint32_t vu0_rsqrt(uint32_t s, uint32_t t)
+{
+    if ((t & 0x7F800000u) == 0) return ((s ^ t) & 0x80000000u) | ((s & 0x7F800000u) ? F_FMAX : 0u);
+    return vu0_clamp(f2u(u2f(vu0_clamp(s)) / u2f(vu0_sqrt(t))));
+}
+/* FTOI: toward zero, saturating; ITOF: the FPU's rounding mode. n = fraction bits (the scaling is exact) */
+VU0_INLINE uint32_t vu0_ftoi(uint32_t x, int n)
+{
+    uint32_t m = vu0_clamp(x);
+    int e = (int)((m >> 23) & 0xFFu) - 127 + n;
+    if (e < 0) return 0;
+    if (e > 30) return (m >> 31) ? 0x80000000u : 0x7FFFFFFFu;
+    uint32_t f = (m & 0x7FFFFFu) | 0x800000u;
+    f = e >= 23 ? f << (e - 23) : f >> (23 - e);
+    return (m >> 31) ? 0u - f : f;
+}
+VU0_INLINE uint32_t vu0_itof(uint32_t x, int n) { return f2u((float)(int32_t)x * (1.0f / (float)(1 << n))); }
+/* LQI / SQI address: VI[n] in quadwords, 4 KB; bit 10 selects VU1's registers (not modelled) */
+static inline R5900Reg128 *vu0_mem(R5900Ctx *c, uint32_t pc, int n)
+{
+    uint32_t a = n ? c->vu0.vi[n] & 0xFFFFu : 0;
+    if (a & 0x400u) rt_fatal(c, "vu0 access to vu1 registers", pc, a);
+    return rt_vu0_mem + (a & 0xFFu);
+}
+VU0_INLINE void vu0_viinc(R5900Ctx *c, int n) { if (n) c->vu0.vi[n] = (c->vu0.vi[n] + 1u) & 0xFFFFu; }
 /* CFC2 (PCSX2 microVU_Macro.inl recCFC2): VI01-VI15 zero-extended 16 bits, R its 23 bits, the
    other control registers sign-extended 32 bits */
 VU0_INLINE uint64_t vu0_cfc2(const R5900Ctx *c, int n)

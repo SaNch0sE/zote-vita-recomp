@@ -380,7 +380,7 @@ _ALU3 = {"addu": "SX32((uint32_t){a} + (uint32_t){b})", "add": "SX32((uint32_t){
 _MMI3 = {"paddw", "psubw", "psubb", "paddub", "padduw", "psubsw", "pand", "por", "pxor", "pnor", "pcpyld", "pcpyud",
          "pextlw", "pextuw", "pextlh", "pextlb", "ppacw", "pinteh", "pcgtw", "pceqw", "pmaxw", "pminw",
          "paddh", "pcgth", "pmaxh", "pminh", "ppacb", "pextub"}
-_MMI_SHIFT = {"psllw", "psrlw", "psllh", "psrlh", "psrah"}
+_MMI_SHIFT = {"psllw", "psrlw", "psllh", "psrlh", "psrah", "psraw"}
 _MMI1 = {"ppac5", "pexew", "prot3w", "pcpyh"}
 _LOADS = {"lb": "SX8", "lbu": "ZX8", "lh": "SX16", "lhu": "ZX16", "lw": "SXW", "lwu": "ZXW", "ld": "D"}
 
