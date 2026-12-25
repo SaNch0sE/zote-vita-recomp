@@ -27,6 +27,7 @@ How (all decided at translation time, nothing interpreted at run time):
 The output is code translated from the microcode it was generated from: generate it on the user's machine.
 """
 import io
+import re
 from dataclasses import dataclass, field
 
 from .micro_gen_isa import decode_program, text, LOADS, STORES, XYZW
@@ -408,7 +409,7 @@ def _v(r, i):
 
 
 class Emit:
-    def __init__(self, prog, sym, code, mode="memory", ext=False, hoist=False, words=False):
+    def __init__(self, prog, sym, code, mode="memory", ext=False, hoist=False, words=False, guard=None):
         if mode not in ("memory", "locals"):
             raise ValueError("mode is 'memory' or 'locals'")
         self.ext = ext                                 # 2026-12 lever vcd: entry functions with external linkage
@@ -427,6 +428,11 @@ class Emit:
         #  register-file lane is needed as bits (operand clamp, ITOF, ABS, CLIP, MTIR) it is read as the u32 word of
         #  the context (vfNx_w) instead of B(float lane): the same bits without the VFP load + VFP->core transfer.
         self.words = bool(words) and mode == "memory"
+        # lever guard (None = off; "memory" / "locals" = the mode of the fast body): operand clamps only change values
+        #  with exponent 255 - the FPU's flush-to-zero already takes denormal operands as +-0, and with rounding
+        #  toward zero no result of finite operands is infinite. An entry whose clamps all apply to registers of its
+        #  caller gets a second body without them, taken when those registers hold no exponent 255 (one check).
+        self.guard = guard
         self.p = prog
         self.sym = sym
         self.code = code
@@ -632,6 +638,26 @@ class Emit:
         w("\n")
         return fn, out.getvalue(), len(order)
 
+    def guarded(self, entry, name, src):
+        """lever guard: the source of an entry as wrapper + fast body + the given body, or src where it cannot apply"""
+        lanes = re.compile(r"CLF\(vf(\d+)[xyzw]\)")
+        if "CLF(" not in src or "mg_mem(" in src or "CLF(acc" in src or self.hoist or self.words:
+            return src
+        body = "\n".join(l for l in src.split("\n") if not l.startswith("#"))
+        if len(lanes.findall(body)) != body.count("CLF(") or re.search(r"\bvf\d+[xyzw] = [^;]*\bvi\d", body):
+            return src                                 # a clamp of something else, or a register written from an integer
+        # the registers read anywhere (raw copies carry a value of the caller to another register)
+        read = {int(r) for r in re.findall(r"\bvf(\d+)[xyzw]\b(?! = )", body)}
+        fast = Emit(self.p, self.sym, self.code, self.guard).entry_fn(entry)[1]
+        head = "static void %s(R5900Ctx *c)" % name
+        assert head in src and head in fast
+        fast = fast.replace(head, "MG_INLINE void %s__fin(R5900Ctx *c)" % name).replace("CLF(", "(")
+        slow = src.replace(head, "static __attribute__((noinline, cold)) void %s__any(R5900Ctx *c)" % name)
+        test = "".join("    MG_FIN(m, c->vu0.vf[%d].w);\n" % r for r in sorted(read))
+        return (slow + fast + "%s\n{\n    MG_FIN_T m = MG_FIN_0;\n%s"
+                "    if (__builtin_expect(MG_FIN_OK(m), 1)) %s__fin(c);\n    else %s__any(c);\n}\n\n"
+                % (head, test, name, name))
+
     # one instruction instance
     def node(self, n, clean, w):
         m, u, lo = n.m, n.m.up, n.m.lo
@@ -829,12 +855,16 @@ class Emit:
           % (self.sym, len(self.code), h))
         w("#include <string.h>\n#include \"r5900_rt.h\"\n\n")
         w(PRELUDE)
+        if self.guard:
+            w(PRELUDE_GUARD)
         if any(m.lo is not None and (m.lo.name in LOADS or m.lo.name in STORES) for m in self.p):
             w(PRELUDE_MEM)
         fns = []
         stats = []
         for e in entries:
             name, src, n = self.entry_fn(e)
+            if self.guard:
+                src = self.guarded(e, name, src)
             fns.append((e, name))
             stats.append((e, n))
             w(src)
@@ -887,6 +917,26 @@ MG_INLINE u32 macl(u32 r, int lane)
 
 """
 
+PRELUDE_GUARD = r"""/* lever guard: does any of these registers hold an exponent of 255? (x << 1 >= 0xFF000000) */
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#define MG_FIN_T uint32x4_t
+#define MG_FIN_0 vdupq_n_u32(0)
+#define MG_FIN(m, p) ((m) = vmaxq_u32((m), vshlq_n_u32(vld1q_u32((const uint32_t *)(p)), 1)))
+MG_INLINE int MG_FIN_OK(uint32x4_t m)
+{
+    uint32x2_t a = vpmax_u32(vget_low_u32(m), vget_high_u32(m));
+    return vget_lane_u32(vpmax_u32(a, a), 0) < 0xFF000000u;
+}
+#else
+#define MG_FIN_T u32
+#define MG_FIN_0 0u
+#define MG_FIN(m, p) do { for (int k_ = 0; k_ < 4; k_++) (m) |= ((p)[k_] << 1) >= 0xFF000000u; } while (0)
+#define MG_FIN_OK(m) (!(m))
+#endif
+
+"""
+
 PRELUDE_MEM = r"""MG_INLINE R5900Reg128 *mg_mem(R5900Ctx *c, u32 pc, u32 a)             /* VU0 data memory: 256 quadwords */
 {
     if (a & 0x400u) rt_fatal(c, "vu0 micro access to vu1 registers", pc, a);
@@ -896,13 +946,13 @@ PRELUDE_MEM = r"""MG_INLINE R5900Reg128 *mg_mem(R5900Ctx *c, u32 pc, u32 a)     
 """
 
 
-def translate(code, entries, sym, mode="memory", ext=False, hoist=False, words=False):
+def translate(code, entries, sym, mode="memory", ext=False, hoist=False, words=False, guard=None):
     """microcode bytes, entry instruction indices, C name -> (C source, [(entry, instances)]).
     mode "memory": the VU0 register file stays in R5900Ctx (each lane read / written there, like the EE runtime's
     macro mode - cheap on the Allegrex's D-cache); "locals": every lane in a C local (loaded at the start, stored at
     the exits) - fewer memory operations, more live values."""
     prog = decode_program(code)
-    return Emit(prog, sym, code, mode, ext, hoist, words).file(entries)
+    return Emit(prog, sym, code, mode, ext, hoist, words, guard).file(entries)
 
 
 # ---------------------------------------------------------------------------------------------- VIF0 chain
@@ -970,10 +1020,11 @@ def extract_mpg(read, chain, limit=4096):
 
 
 # ---------------------------------------------------------------------------------------------- converter entry point
-def generate(input_path, out_path, log=print, chain=None, entries=None, sym="vu0p", mode="memory", code_fnv64=None):
+def generate(input_path, out_path, log=print, chain=None, entries=None, sym="vu0p", mode="memory", code_fnv64=None,
+             guard=None):
     """ps2rc.convert "python" generator: input = the game's EE ELF (with `chain`, the VIF0 DMA chain address) or a raw
     microcode file (no chain); entries = VCALLMS byte addresses; writes the C file to out_path. code_fnv64 (hex
-    string): refuse microcode with another FNV-1a 64 (another game version)."""
+    string): refuse microcode with another FNV-1a 64 (another game version). guard: the lever of that name (Emit)."""
     if chain is not None:
         from ..image import load_elf
         code = extract_mpg(load_elf(input_path).read, int(chain, 0) if isinstance(chain, str) else chain)
@@ -993,7 +1044,7 @@ def generate(input_path, out_path, log=print, chain=None, entries=None, sym="vu0
         ents.append(v // 8)
     if not ents:
         raise Unsupported("no entries given")
-    src, stats = translate(code, ents, sym, mode)
+    src, stats = translate(code, ents, sym, mode, guard=guard)
     with open(out_path, "w", newline=chr(10)) as f:
         f.write(src)
     log("micro_gen: %d bytes of microcode, %s -> %s" % (len(code), ", ".join("entry 0x%x: %d instances" % (8 * e, n)
