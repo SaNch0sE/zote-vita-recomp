@@ -20,7 +20,7 @@ bss_end = 0x004EB5CC
 ram_end_psp = 0x02000000                   # all 32 MB: the Vita has room for it
 
 [runtime]
-main_loop = ""
+main_loop = "zoeFrame"
 cfg = "ps2rc.cfg"
 psp_module = "PS2RC"
 

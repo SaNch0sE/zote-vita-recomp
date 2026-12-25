@@ -105,3 +105,12 @@ HOOK(0048a558, _sceIDC)
 HOOK(0048aa48, InitThread)
 HOOK(0048ab10, iWakeupThread)
 HOOK(0048ab88, iRotateThreadReadyQueue)
+
+/* ---- Konami's IOP messaging (src/zoe_jsif.c) */
+HOOK(00467950, jsifNotice)
+HOOK(00467d10, jsifSendCmd)
+HOOK(00467e40, jsifSendCmdIntr)
+HOOK(0048bb78, sceSifGetSreg)
+
+/* ---- the game */
+TRACE(00460be0, zoeFrame, 0)
