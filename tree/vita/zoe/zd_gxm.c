@@ -321,6 +321,21 @@ static Tx *texture(uint64_t tex0, ZdRect r, int tiled)       /* tiled: r.h is al
 static uint8_t *arena;
 static uint32_t at_v, at_i, end_v, end_i;
 #define ARENA_I (1u << 20)
+#define KEPT (16u << 20)                                 /* models, drawn from where they are */
+static uint8_t *kept;
+static uint32_t kept_n;
+void *zd_be_alloc(uint32_t size)
+{
+    size = (size + 15) & ~15u;
+    if (!kept || kept_n + size > KEPT) return NULL;
+    kept_n += size;
+    return kept + kept_n - size;
+}
+void zd_be_alloc_reset(void)                             /* the frame's scene is closed: none of what the GPU still has may use it */
+{
+    sceGxmFinish(gxvi_ctx());
+    kept_n = 0;
+}
 
 static struct {                                          /* the draw being put together, and what the GPU has been told */
     int open, lines, flat;
@@ -424,9 +439,9 @@ static void one_pass(const ZdDraw *d, Vs *v, unsigned vkey, const Tx *t, const P
         UK.bone[0] == d->bone[0] && UK.bone[1] == d->bone[1] && UK.ofs == (uint32_t)(d->xyoffset ^ d->xyoffset >> 20) && !memcmp(UK.hdr, d->hdr, d->is_float ? 48 : 32) && UK.uvs[0] == uvs[0] && UK.uvs[1] == uvs[1] && d->kind != ZD_SCREEN;
     int same = C.valid && C.fp == fp && C.vp == v->vp && C.tex == tex && C.pal == pal && C.tmode == tmode && C.zfunc == p->zfunc && C.zwrite == p->zwrite && C.cull == cull && C.lines == d->lines &&
         !memcmp(C.fog, fog, 16) && !memcmp(C.test, p->test, 16) && same_u;
-    if (!same || !D.open || D.verts + d->nverts > 65000 || D.flat != d->is_float) flush();
+    if (d->fixed || !same || !D.open || D.verts + d->nverts > 65000 || D.flat != d->is_float) flush();
     else S.merged++;
-    if (at_v + size * d->nverts + 64 > end_v || at_i + 2 * d->nidx > end_i) { S.skipped++; return; }
+    if (!d->fixed && (at_v + size * d->nverts + 64 > end_v || at_i + 2 * d->nidx > end_i)) { S.skipped++; return; }
     if (!C.valid || C.vp != v->vp) sceGxmSetVertexProgram(ctx, v->vp);
     if (!C.valid || C.fp != fp) sceGxmSetFragmentProgram(ctx, fp);
     if (!C.valid || C.fp != fp || memcmp(C.fog, fog, 16) || memcmp(C.test, p->test, 16)) {
@@ -460,7 +475,7 @@ static void one_pass(const ZdDraw *d, Vs *v, unsigned vkey, const Tx *t, const P
         UK.bone[0] = d->bone[0]; UK.bone[1] = d->bone[1]; UK.ofs = (uint32_t)(d->xyoffset ^ d->xyoffset >> 20);
         memcpy(UK.hdr, d->hdr, 48); memcpy(UK.uvs, uvs, 8);
     }
-    if (!D.open) {
+    if (!d->fixed && !D.open) {
         D.open = 1; D.lines = d->lines; D.flat = d->is_float; D.n = 0; D.verts = 0;
         at_v = (at_v + 15) & ~15u;
         D.base = at_v; D.first = at_i;
@@ -468,6 +483,14 @@ static void one_pass(const ZdDraw *d, Vs *v, unsigned vkey, const Tx *t, const P
     }
     C.valid = 1; C.fp = fp; C.vp = v->vp; C.tex = tex; C.pal = pal; C.tmode = tmode; C.zfunc = p->zfunc; C.zwrite = p->zwrite; C.cull = cull; C.lines = d->lines;
     memcpy(C.fog, fog, 16); memcpy(C.test, p->test, 16);
+    if (d->fixed) {
+        zd_at = ZD_AT_GPU;
+        sceGxmSetVertexStream(ctx, 0, verts);
+        sceGxmDraw(ctx, d->lines ? SCE_GXM_PRIMITIVE_LINES : SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, idx, d->nidx);
+        S.draws++;
+        zd_at = ZD_AT_DRAW;
+        return;
+    }
     zd_at = ZD_AT_COPY;
     memcpy(arena + at_v, verts, size * d->nverts);
     uint16_t *o = (uint16_t *)(void *)(arena + at_i);
@@ -647,6 +670,9 @@ static int draw_thread(SceSize n, void *a)
         r = b ? sceGxmMapMemory(b, 3 * (ARENA + ARENA_I) + sizeof(uint32_t[NPAL][256]), SCE_GXM_MEMORY_ATTRIB_READ) : u;
         arena = b;
         pal_mem = (void *)(arena + 3 * (ARENA + ARENA_I));
+        u = sceKernelAllocMemBlock("zd_kept", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, KEPT, NULL);
+        if (u >= 0 && sceKernelGetMemBlockBase(u, &b) >= 0 && sceGxmMapMemory(b, KEPT, SCE_GXM_MEMORY_ATTRIB_READ) >= 0) kept = b;
+        else LOG("zd_gxm: no memory for models: %08x\n", (unsigned)u);
     }
     if (r < 0) { LOG("zd_gxm: no picture: %08x %s\n", (unsigned)r, err); alive = -1; return 0; }
     LOG("zd_gxm: ready\n");
@@ -671,6 +697,7 @@ static int draw_thread(SceSize n, void *a)
     sceGxmDisplayQueueFinish();
     sceGxmFinish(gxvi_ctx());
     sceGxmUnmapMemory(arena);
+    if (kept) sceGxmUnmapMemory(kept);
     gxv_shutdown();
     return 0;
 }
@@ -742,7 +769,10 @@ static void report(void)
     static unsigned t0;
 #define PER(x) ((float)(g.x - o.x) / 1000.f / (float)f)
     LOG("DRAW   of core 1, ms per frame: new textures %.2f, gxv: begin %.2f fence %.2f end %.2f queue %.2f\n", (float)(S.us_tex - t0) / 1000.f / (float)f, PER(us_begin), PER(us_wait), PER(us_end), PER(us_dq));
-    LOG("DRAW   per frame: batches %u, vertices %u\n", (zd_stats.batches - zb) / f, (zd_stats.verts - zv) / f);
+    static uint32_t zm, zg;
+    LOG("DRAW   per frame: batches %u, vertices %u; models %u in %u groups; so far recorded %u, refused %u, %u KB\n", (zd_stats.batches - zb) / f, (zd_stats.verts - zv) / f,
+        (zd_stats.models - zm) / f, (zd_stats.groups - zg) / f, zd_stats.recorded, zd_stats.refused, kept_n >> 10);
+    zm = zd_stats.models; zg = zd_stats.groups;
     zb = zd_stats.batches; zv = zd_stats.verts;
     if (with_sampler) {
         if (S.draws - d0 > 1000 * f) zd_bench = us_now;
@@ -764,6 +794,7 @@ int zoe_ref_arg(int argc, char **argv, int *i)
 {
     if (*i + 1 >= argc) return 0;
     if (!strcmp(argv[*i], "--draw")) { int m = atoi(argv[++*i]); with_sampler = m == 2; if (m) hle_gfx_dma = start; return 1; }
+    if (!strcmp(argv[*i], "--models")) { zd_no_models = !atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--shots")) { zd_gxm_shots(argv[++*i]); return 1; }
     return 0;
 }

@@ -76,9 +76,19 @@ static void check_texture(uint64_t t, ZdRect r)
 void zd_check_report(void) { if (zd_check) LOG("zoe_draw: textures checked %u, wrong %u; different texels %u, palettes %u\n", good_tex, bad_tex, different[0], different[1]); }
 
 static uint32_t uploads_seen;
+static uint8_t kept[48 << 20] __attribute__((aligned(16)));
+static uint32_t kept_n;
+void *zd_be_alloc(uint32_t size)
+{
+    size = (size + 15) & ~15u;
+    if (kept_n + size > sizeof kept) return NULL;
+    kept_n += size;
+    return kept + kept_n - size;
+}
+void zd_be_alloc_reset(void) { kept_n = 0; }
 void zd_be_draw(const ZdDraw *d, const void *verts, const uint16_t *idx)
 {
-    static ZdOut o[256];
+    static ZdOut o[65536];
     if (!gsr_draw) return;
     GsrState g = {d->prim, d->tex0, d->clamp, d->tex1, d->alpha, d->test, d->frame, d->zbuf, d->scissor, d->xyoffset, d->texa, d->fogcol, d->colclamp, d->pabe, d->fba};
     if (zd_check && (d->prim & 0x10)) check_texture(d->tex0, zd_tex_rect(d, verts));

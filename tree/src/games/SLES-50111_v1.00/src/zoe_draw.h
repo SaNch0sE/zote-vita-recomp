@@ -24,6 +24,7 @@ typedef struct {
                                                          * else it ends on the screen. base: the kind that placed the vertices; fixed4: positions in 1/16 */
     uint8_t is_float;                                    /* ZdVertF, else ZdVertI */
     uint8_t lines;                                       /* pairs, not triangles */
+    uint8_t fixed;                                       /* vertices and indices are in zd_be_alloc's memory and stay as they are */
     uint8_t flat;                                        /* one colour, flat_c, instead of the lit one */
     float flat_c[4];
     uint32_t prim, nverts, nidx, const_gen;              /* prim: as GS PRIM; const_gen changes with *k */
@@ -41,7 +42,8 @@ extern uint32_t zd_uploads;
 enum { ZD_AT_LISTS, ZD_AT_UPLOAD, ZD_AT_BATCH, ZD_AT_DRAW, ZD_AT_TEXTURE, ZD_AT_PALETTE, ZD_AT_STATE, ZD_AT_UNIFORMS, ZD_AT_COPY, ZD_AT_GPU, ZD_AT_FRAME, ZD_AT_WAIT, ZD_AT_CONVERT, ZD_AT_INDICES, ZD_AT_TAGS, ZD_AT_UNPACK, ZD_AT_START, ZD_AT_GIF, ZD_AT_AGAIN, ZD_AT_N };
 extern uint64_t (*zd_bench)(void);
 extern volatile uint8_t zd_at;                           /* what the drawing thread is doing: read by a sampler */
-extern struct ZdStats { uint32_t batches, verts, tris, unknown, upload_bytes, blocks; } zd_stats;
+extern struct ZdStats { uint32_t batches, verts, tris, unknown, upload_bytes, blocks, models, groups, recorded, refused; } zd_stats;
+extern int zd_no_models;                                 /* 1: every list is decoded each time */
 
 /* textures, by TEX0 */
 typedef struct { uint32_t x, y, w, h; } ZdRect;
@@ -56,5 +58,7 @@ uint32_t zd_palette(uint64_t tex0, uint32_t *out);       /* 16 or 256 colours, a
 void zd_be_flip(void) __attribute__((weak));             /* a new frame starts */
 extern uint8_t *zd_gsm;                                  /* its 4 MB of GS memory; in the GS's order only after zd_settle() */
 void zd_settle(void);
+void *zd_be_alloc(uint32_t size);                        /* memory the back end can draw from; NULL: full */
+void zd_be_alloc_reset(void);                            /* all of it is free again; called between two frames */
 void zd_be_draw(const ZdDraw *d, const void *verts, const uint16_t *idx);   /* a list of triangles or lines (ZD_SCREEN: as prim says) */
 #endif

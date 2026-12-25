@@ -30,6 +30,8 @@ int zoe_ref_arg(int argc, char **argv, int *i)
         prims = atoi(argv[++*i]);
     } else if (!strcmp(o, "--census")) {
         gsr_census = atoi(argv[++*i]);
+    } else if (!strcmp(o, "--models")) {                 /* 0: every list decoded each time */
+        zd_no_models = !atoi(argv[++*i]);
     } else if (!strcmp(o, "--draw")) {                   /* pictures by zoe_draw.c instead */
         use_draw = atoi(argv[++*i]);
         zd_check = use_draw == 2;
@@ -61,6 +63,7 @@ void zoe_ref_tick(void)
         if (use_draw) {
             LOG("zoe_draw: batches %u, vertices %u, triangles %u, unknown %u\n", zd_stats.batches, zd_stats.verts, zd_stats.tris, zd_stats.unknown);
             zd_check_report();
+            LOG("zoe_draw: models drawn %u in %u groups, recorded %u, refused %u\n", zd_stats.models, zd_stats.groups, zd_stats.recorded, zd_stats.refused);
             LOG("zoe_draw: uploads %u KB, blocks changed %u\n", zd_stats.upload_bytes >> 10, zd_stats.blocks);
             memset(&zd_stats, 0, sizeof zd_stats);
         }
