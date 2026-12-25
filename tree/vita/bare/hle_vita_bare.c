@@ -5,7 +5,7 @@
  * pack (screen, controls, sound, sampler). Different here:
  *   - the guest RAM is its own memory block, aligned to 1 MB
  *   - memory card: hle/host/hle_mcfs_host.c, whose clock is virtual time, so a run repeats exactly like on the PC
- *   - the clocks are left alone (--clock 1 sets 444/222/222/166) and logged
+ *   - asks for 444/222/222/166 MHz (--clock 0 leaves the clocks alone); the log says what it got
  *   - <root>result.txt is written last: the exit code, for a script waiting on the PC
  */
 #include <errno.h>
@@ -42,7 +42,7 @@ _Static_assert(offsetof(ucontext_t, vfp) == 40 && offsetof(ucontext_t, fpscr) ==
 static FILE *logf_;
 static uint64_t t0_us;
 static const char *disc_usage_path;
-static int stuck_seconds = 60, set_clocks;
+static int stuck_seconds = 60, set_clocks = 1;
 
 static void note(const char *file, const char *s, int flags)
 {
