@@ -43,3 +43,21 @@ The original ran at 60 fps according to 2001 reviews; we have no measurement.
 ## From our own ports
 - Azahar: GPU knowledge (`docs/sgxd/`), CPU counters, late-frame skip. Native execution does not carry over (MIPS, not ARM)
 - Sonic Adventure: GXM, pacing, settings and maker-kit code; also the path from recompilation to decompiled code
+
+## Measured on the Vita (2026-12-25)
+PCH-2001, 444/222 MHz, `tree/vita/bare` (logic only: no drawing, no sound), fast translation, first level. Game states equal
+the PC's at every checkpoint, three recorded inputs. Limit at 50 updates per second: 20 ms; goal for logic alone: 12 ms.
+
+Passes 3001-3250, 3251-3500, 3501-3750, 3751-4000 and 4001-4250, median ms per pass:
+
+| Step | | | | | |
+|---|---|---|---|---|---|
+| first run at 444 MHz | 23.5 | 20.5 | 15.9 | 18.6 | 14.3 |
+| VU0 program without operand clamps | 21.6 | 18.7 | 14.9 | 17.3 | 13.1 |
+| scratchpad flush as one native copy | 16.1 | 14.3 | 11.7 | 14.8 | 11.2 |
+| scratchpad addresses resolved inline | 13.5 | 12.3 | 10.4 | 13.3 | 10.4 |
+
+- Later in the level (passes 4251-6250): medians 7.7-12.6 ms, 95 % of passes under 16 ms, slowest single pass 26 ms
+- Profile after these steps: VU0 program 26 %, 0x459968 12 %, hardware registers 3 %
+- The PC's profile does not show this: on the PC the registers and the VU0 program look equally cheap. Use `--sample`
+- Not measured yet: Tempest, the fixed guest address
