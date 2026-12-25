@@ -320,8 +320,20 @@ def _guard_bound(code, jr_addr, idx_reg, sll_addr, limit=96):
     return best
 
 
+def _scaled_table(code, reg, a):
+    """The constant of `addu reg, constant, unknown` reaching address a, or None."""
+    d = _def_of(code, reg, a, 12)
+    if d is None or d[1].mnem not in ("addu", "daddu"):
+        return None
+    da, i = d
+    known = [v[0] for v in (_eval(code, op[1], da) for op in i.ops[1:3]) if v is not None and v[1] is None and v[0]]
+    return known[0] if len(known) == 1 and known[0] % 4 == 0 else None
+
+
 def _table_base(code, jr_addr, reg):
-    """(table address, index register, shift address) of the jump-table load feeding `jr reg`, or None."""
+    """(table address, index register, shift address) of the jump-table load feeding `jr reg`, or None. The register and
+    the shift are None when the index comes already scaled (a strength-reduced loop counter: table constant + register,
+    no shift by 2 in sight); such a table has no usable bound check."""
     d = _def_of(code, reg, jr_addr, 12)
     if d is None:
         return None
@@ -330,7 +342,10 @@ def _table_base(code, jr_addr, reg):
         return None
     base, off = lw.ops[1][1], lw.ops[1][2]
     ev = _eval(code, base, la)
-    if ev is None or ev[1] is None:
+    if ev is None:
+        table = _scaled_table(code, base, la)
+        return None if table is None else ((table + off) & 0xFFFFFFFF, None, None)
+    if ev[1] is None:
         return None
     return (ev[0] + off) & 0xFFFFFFFF, ev[1][0], ev[1][1]
 

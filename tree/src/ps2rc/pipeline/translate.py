@@ -8,6 +8,7 @@ Defaults come from the pack's [translate] table (games/_template/pack.toml docum
   unit          base name of the main program's units (<unit>.h, <unit>_NNN.c, <unit>_tab.c; default "main")
   functions     a function set computed once by function discovery (a pickle {address: Function}); omitted: the
                 discovery runs now over [memory] code (+ ctor_code) from the entry point
+  extra_functions  addresses of functions discovery does not reach (called through pointers it cannot see)
   non_abi       json {"exact_starts": {unit: [hex addresses]}}: functions translated exact (--exempt / exempt = true)
   overlays      true: the pack's [overlays] files (Metrowerks MWo3) are translated too, one unit set each
   vfloc_skip    functions kept off the vfloc lever (one C name per line)
@@ -597,7 +598,8 @@ def translate(p, variant, out, functions=None, use_exempt=False, overlays=False,
         funcs = pickle.load(open(functions, "rb"))
         fset = work_rel(functions)
     else:
-        funcs = discover_functions(img, code, extra_seeds=[img.entry]).functions
+        seeds = [img.entry] + list(p.get("translate.extra_functions", []))
+        funcs = discover_functions(img, code, extra_seeds=seeds).functions
         fset = "discovered"
     stats = {"variant": variant, "functions": len(funcs), "guest_insns": sum(len(f.addrs) for f in funcs.values())}
     if fset != "discovered" or use_exempt:
