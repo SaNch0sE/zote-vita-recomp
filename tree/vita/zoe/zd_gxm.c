@@ -124,6 +124,8 @@ static const char FS[] =
 "#else\n"
 "  half3 t = tex2D(tex, uv).rgb; o.rgb = t * c.rgb;\n"
 "#endif\n"
+"#else\n"
+"  o.rgb *= 128.0 / 255.0;\n"                          /* without a texture the colour is taken as it is */
 "#endif\n"
 "#if TEST == 1\n"
 "  if (o.a < uTest.x) discard;\n"
