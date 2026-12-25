@@ -52,7 +52,7 @@ kind = "python"
 module = "ps2rc.vu.micro_gen:generate"
 input = "SLES_501.11"
 out = "zoe_vu0_gen.c"
-args = { chain = 0x004B1880, sym = "zoe_vu0", code_fnv64 = "C57A6611CF8CC63F", entries = [
+args = { chain = 0x004B1880, sym = "zoe_vu0", guard = "memory", code_fnv64 = "C57A6611CF8CC63F", entries = [
     0x800, 0x880, 0x8A0, 0x8C0, 0x8E0, 0x900, 0x910, 0x990, 0xA10, 0xAD8, 0xBE0, 0xC50, 0xCD0, 0xCE0, 0xCF8, 0xD40,
     0xD60, 0xD90, 0xDB0, 0xDD0, 0xE38] }
 
