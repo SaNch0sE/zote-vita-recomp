@@ -1,0 +1,27 @@
+# Renderer
+
+Three layers, so that each can be checked against the one before:
+
+1. `hle/host/gs_ref.c` (PC): the game's lists through an interpreted VU1 and a software GS. Exact but slow: the reference.
+2. `zoe_draw.c` (portable): the same lists as draw calls. It knows the game's VU1 programs by their start address and does
+   not run them. `zd_vertex` says in C what the vertex program has to do.
+3. `tree/vita/zoe/zd_gxm.c` (Vita): those draw calls on sceGxm, on core 1. The game's thread only queues where a list starts.
+
+## What the game does
+- A frame is a chain of short lists, each started when the one before ends, in one of two buffers that alternate.
+  The game may write a buffer again once it comes round, so the game's thread waits only then.
+- Models are strips of a few vertices with a texture each. Shiny ones are sent again for a reflection and a highlight.
+- Textures are 4 or 8 bits with palettes, sent again every frame (about 370 KB), mostly unchanged.
+- The new frame starts at the write to FRAME, before the clear.
+
+## Choices
+- GS memory in 256-byte blocks, each with a number made from its contents. The same number: the same texture.
+- A block stays in the order it was sent until something reads it in another format.
+- Palettes are kept apart from the texels, because the game fades with palettes.
+- Of a 2D picture only the lines used count: below them may be something else.
+- Alpha is stored doubled, so that the GS's 128 is 1.0 and blending by the frame's alpha works as it is.
+- Alpha test "colour only" for those that fail: two draws, one for each side.
+
+## Checking
+- PC, exact pictures: `--shots FROM-TO/STEP:PREFIX`; the draw calls instead: add `--draw 1`; `--draw 2` checks textures too
+- Vita: `bare/build.py ... --draw zoe`, then `--draw 1` and `--shots` in `args.txt`; the log has `DRAW` lines

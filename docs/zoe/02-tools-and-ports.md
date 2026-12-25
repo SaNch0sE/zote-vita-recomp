@@ -32,6 +32,11 @@
 
 No ZOE decompilation was found.
 
+- [celosia](https://github.com/HenryKun55/celosia) (GPL-3.0: facts only, no code): Shadow of the Colossus recompiled for macOS
+  and the Vita, with its own renderer. Its notes, not measured by us: about 42 % of the game thread's time is cache misses;
+  the Vita's hardware data prefetcher is off, so only explicit prefetch helps; core 3 through CapUnlocker is tried with a small
+  test thread at the start, then takes sound, loading and the log. Our docs follow its layout: status page, guides, measurements.
+
 ## Versions read
 | Repo | Commit |
 |---|---|
