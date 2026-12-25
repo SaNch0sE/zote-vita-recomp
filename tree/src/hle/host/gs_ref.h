@@ -12,4 +12,10 @@ extern int gsr_census;                   /* gsr_stats also lists the states draw
 extern FILE *gsr_vif;                    /* VIF1 commands are listed here, with their addresses */
 extern int gsr_log;                      /* so many primitives go to the log */
 extern void (*gsr_on_run)(uint32_t pc, const uint8_t *vumem, const uint8_t *micro, uint32_t top);   /* before a VU1 program */
+/* for a renderer with its own vertices that wants the same pixels: 1 to 3 vertices of one primitive; x, y in 1/16 */
+typedef struct { uint32_t prim; uint64_t tex0, clamp, tex1, alpha, test, frame, zbuf, scissor, xyoffset, texa, fogcol, colclamp, pabe, fba; } GsrState;
+typedef struct { float s, t, q; int32_t x, y; uint32_t z; uint8_t c[4]; int fog; } GsrVert;
+void gsr_prim(const GsrState *g, const GsrVert *v, int n);
+void gsr_new_clut(void);                 /* palettes may have changed */
+extern uint8_t gsm[0x400000];            /* the GS memory */
 #endif
