@@ -606,6 +606,7 @@ static uint32_t itop_, top_;
 static void vu1_run(uint32_t pc)
 {
     uint32_t start = pc, brk = 0, target = 0, eb = 0, prev_vi = 0, prev_old = 0;
+    if (!gsr_draw) return;                               /* programs only draw: what they leave behind is sent again each frame */
     if (gsr_on_run) gsr_on_run(pc, vum, vup, top_);
     st.prog[pc & 2047]++;
     vf[0].w[0] = vf[0].w[1] = vf[0].w[2] = 0; vf[0].f[3] = 1.0f;
@@ -727,8 +728,8 @@ static void vu1_run(uint32_t pc)
         if (u > 0) { Q *d = u == 32 ? &acc : &vf[u]; for (int k = 0; k < 4; k++) if (um & (8u >> k)) { d->w[k] = ud.w[k]; if (u < 32) vft[u][k] = cyc + 4; } }
         prev_vi = 0;
         if (wvi) {
-            unsigned lsq = op == 0x40 && (lo & 63) >= 60 && (y >= 52 && y <= 55);
-            if (op != 0x04 && y != 62 && !lsq) { prev_vi = (uint32_t)wvi; prev_old = vi[wvi]; }    /* a branch right after still sees the old value */
+            /* a branch right after an integer instruction still sees the old value; after a load or a flag test it waits */
+            if (op != 0x04 && y != 62 && !(op >= 0x10 && op <= 0x1C)) { prev_vi = (uint32_t)wvi; prev_old = vi[wvi]; }
             vi[wvi] = wv;
         }
         if (eb == 1) { vu_pc = brk ? target : pc + 1; goto end; }      /* a jump with the E bit chooses where MSCNT goes on */
