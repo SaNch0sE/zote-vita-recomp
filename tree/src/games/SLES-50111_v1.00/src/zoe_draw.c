@@ -193,11 +193,16 @@ static int kind_of(uint32_t prog)
 static float fix(uint32_t v, float s) { return (float)(int32_t)v / s; }
 static int16_t s16(float v) { return (int16_t)(v < -32768 ? -32768 : v > 32767 ? 32767 : lrintf(v)); }
 
-/* the triangles of a strip, fan or list whose last vertex may be drawn (adc: bit per vertex) */
+/* the triangles or lines of a strip, fan or list whose last vertex may be drawn (adc: bit per vertex) */
 static uint32_t triangles(uint32_t type, uint32_t n, const uint8_t *adc)
 {
     uint32_t k = 0;
-    for (uint32_t i = 2; i < n; i++) {
+    if (type == 1 || type == 2)
+        for (uint32_t i = 1; i < n; i += type == 1 ? 2 : 1) {
+            if (adc && adc[i]) continue;
+            idx[k++] = (uint16_t)(i - 1); idx[k++] = (uint16_t)i;
+        }
+    else for (uint32_t i = 2; i < n; i++) {
         if (adc && adc[i]) continue;
         if (type == 3) { if (i % 3 != 2) continue; idx[k] = (uint16_t)(i - 2); idx[k + 1] = (uint16_t)(i - 1); }
         else if (type == 4) { idx[k] = (uint16_t)(i - 2 + (i & 1)); idx[k + 1] = (uint16_t)(i - 1 - (i & 1)); }
@@ -287,6 +292,7 @@ static void batch(uint32_t top, int bones, uint32_t b0, uint32_t b1, int morph)
         }
         d.nidx = triangles(type, n, NULL);
     }
+    d.lines = type == 1 || type == 2;
     state(&d, prim);
     zd_stats.batches++; zd_stats.verts += n; zd_stats.tris += d.nidx / 3;
     if (d.nidx) zd_be_draw(&d, &cur, idx);
@@ -301,7 +307,10 @@ static void again(uint32_t top, int kind)                /* the previous batch w
     uint32_t prim = tag->w[1] >> 15 & 0x7FF;
     ZdDraw d = last;
     d.kind = (uint8_t)kind; d.nverts = n; d.k = &K; d.const_gen = const_gen;
-    /* the position programs use for the texture: this batch's own data */
+    if (kind == ZD_ENV_POS) {                            /* what comes after it takes its colour, too */
+        d.flat = last.flat = 1;
+        memcpy(d.flat_c, K.m[0x1C], 16); memcpy(last.flat_c, K.m[0x1C], 16);
+    }
     d.nidx = triangles(prim & 7, n, NULL);
     state(&d, prim);
     zd_stats.batches++; zd_stats.verts += n; zd_stats.tris += d.nidx / 3;
@@ -565,12 +574,12 @@ void zd_vertex(const ZdDraw *d, const void *verts, uint32_t i, ZdOut *o)
         o->fog = lim(c[3] * k[8][3] + k[8][2], k[8][0], k[8][1]);
     }
     for (int j = 0; j < 3; j++) o->c[j] = lim(o->c[j], 0, top);
+    if (d->flat) memcpy(o->c, d->flat_c, 16);
     switch (d->kind) {
     case ZD_ENV_POS: {
         float x = raw[0] - k[0x1E][0], y = raw[1] - k[0x1E][1], z = raw[2] - k[0x1E][2], sg = ((const uint32_t *)k[0x1D])[1] & 0xFFFF ? 1 : -1;
         u = k[0x1D][0] + sg * (k[0x1F][0] * x + k[0x20][0] * y + k[0x21][0] * z);
         w = k[0x1F][1] * x + k[0x20][1] * y + k[0x21][1] * z;
-        memcpy(o->c, k[0x1C], 16);
         break;
     }
     case ZD_ENV_NORMAL: case ZD_BEND: case ZD_BEND_EDGE: {

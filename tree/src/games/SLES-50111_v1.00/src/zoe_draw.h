@@ -23,6 +23,9 @@ typedef struct {
     uint8_t kind, base, bones, fixed4, cull, to_clip;    /* to_clip: the matrix ends in clip space, constants 3b and 3c go on to the screen;
                                                          * else it ends on the screen. base: the kind that placed the vertices; fixed4: positions in 1/16 */
     uint8_t is_float;                                    /* ZdVertF, else ZdVertI */
+    uint8_t lines;                                       /* pairs, not triangles */
+    uint8_t flat;                                        /* one colour, flat_c, instead of the lit one */
+    float flat_c[4];
     uint32_t prim, nverts, nidx, const_gen;              /* prim: as GS PRIM; const_gen changes with *k */
     float hdr[3][4];                                     /* the batch's own constants */
     const ZdConst *k;
@@ -39,5 +42,5 @@ extern struct ZdStats { uint32_t batches, verts, tris, unknown, upload_bytes; } 
 
 /* the back end */
 extern uint8_t *zd_gsm;                                  /* its 4 MB of GS memory */
-void zd_be_draw(const ZdDraw *d, const void *verts, const uint16_t *idx);   /* a triangle list (ZD_SCREEN: as prim says) */
+void zd_be_draw(const ZdDraw *d, const void *verts, const uint16_t *idx);   /* a list of triangles or lines (ZD_SCREEN: as prim says) */
 #endif

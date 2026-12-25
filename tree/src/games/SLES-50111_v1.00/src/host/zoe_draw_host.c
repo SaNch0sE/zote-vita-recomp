@@ -49,6 +49,14 @@ void zd_be_draw(const ZdDraw *d, const void *verts, const uint16_t *idx)
     if (uploads_seen != zd_uploads) { uploads_seen = zd_uploads; gsr_new_clut(); }
     for (uint32_t i = 0; i < d->nverts; i++) zd_vertex(d, verts, i, &o[i]);
     if (d->kind == ZD_SCREEN) { const ZdOut *p[3] = {&o[0], &o[1], &o[2]}; emit(&g, p, (int)d->nidx); return; }
+    if (d->lines) {
+        g.prim = (g.prim & ~7u) | 1;
+        for (uint32_t i = 0; i + 1 < d->nidx; i += 2) {
+            const ZdOut *t[2] = {&o[idx[i]], &o[idx[i + 1]]};
+            if (t[0]->clip[3] > 0 && t[1]->clip[3] > 0) emit(&g, t, 2);
+        }
+        return;
+    }
     g.prim = (g.prim & ~7u) | 3;
     for (uint32_t i = 0; i + 2 < d->nidx; i += 3) {
         const ZdOut *t[3] = {&o[idx[i]], &o[idx[i + 1]], &o[idx[i + 2]]};
