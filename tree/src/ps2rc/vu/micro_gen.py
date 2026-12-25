@@ -15,20 +15,21 @@ How (all decided at translation time, nothing interpreted at run time):
      rounded before MADD/MSUB/OPMSUB accumulate; DIV/RSQRT by +-0 -> +-FLT_MAX (sign of s ^ t; RSQRT 0/0 -> signed 0);
      SQRT of |t|; CLIP compares raw bit patterns; MAC = Z/S of the dest lanes (OPMULA/OPMSUB keep the w bits).
      A dataflow pass knows which lanes hold values computed by the program (always finite and normal or zero) and
-     clamps only the others (caller's registers, raw copies).
+     clamps only the others (caller's registers, raw copies). MAX / MINI = the runtime's fpu_max / fpu_min on the raw
+     bits, as in macro mode. LQI / LQD / SQI / SQD reach VU0 data memory (rt_vu0_mem).
   3. Output: one C function per entry with every VF/ACC/VI lane in a local (loaded at the start, stored at each exit
      only where the paths to that exit may have written it), the flag / Q producers as locals; a dispatcher
      `int SYM(R5900Ctx *c, uint32_t addr)` (byte address of the entry, as VCALLMS passes it; returns 1 for an
      unknown address) and `int SYM_is_code(const void *code, uint32_t nbytes)` (FNV-1a check of an uploaded copy).
-  Not supported (refused with a message, never guessed): VU data memory (LQ/SQ/ILW/...), XGKICK/XTOP, EFU (P),
-  status-flag instructions, FCSET, MAX/MINI/FTOI, the R register, a branch that reads a VI written by the integer
+  Not supported (refused with a message, never guessed): VU data memory by offset or integers (LQ/SQ/ILW/...),
+  XGKICK/XTOP, EFU (P), status-flag instructions, FCSET, FTOI, the R register, a branch that reads a VI written by the integer
   op right before it, a branch in a delay slot, D/T bits, programs whose expansion does not converge.
 The output is code translated from the microcode it was generated from: generate it on the user's machine.
 """
 import io
 from dataclasses import dataclass, field
 
-from .micro_gen_isa import decode_program, text, XYZW
+from .micro_gen_isa import decode_program, text, LOADS, STORES, XYZW
 
 FDIV_LAT = {"DIV": 7, "SQRT": 7, "RSQRT": 13}
 MAX_NODES = 20000
@@ -124,10 +125,10 @@ class Expander:
         if m.dbit or m.tbit:
             raise Unsupported("0x%03x: D/T bit (debug break) not supported" % m.index)
         u, lo = m.up, m.lo
-        if u.base in ("MAX", "MINI", "FTOI"):
+        if u.base == "FTOI":
             raise Unsupported("0x%03x: %s not supported (semantics not verified)" % (m.index, u.name))
         lname = lo.name if lo is not None else "LOI"
-        if lname in ("LQ", "SQ", "ILW", "ISW", "LQI", "SQI", "LQD", "SQD", "ILWR", "ISWR", "XTOP", "XITOP", "XGKICK",
+        if lname in ("LQ", "SQ", "ILW", "ISW", "ILWR", "ISWR", "XTOP", "XITOP", "XGKICK",
                      "MFP", "WAITP", "RNEXT", "RGET", "RINIT", "RXOR", "FSEQ", "FSSET", "FSAND", "FSOR", "FCSET") \
                 or lname.startswith("E"):
             raise Unsupported("0x%03x: %s not supported" % (m.index, lname))
@@ -143,9 +144,11 @@ class Expander:
                 lo_pipe = "fmac"
                 if lname in ("MOVE", "MR32", "MFIR") and lo.ft == 0:
                     lo_pipe = None
+            elif lname in LOADS:
+                lo_pipe = "fmac" if lo.ft else None
             elif lname in FDIV_LAT or lname == "WAITQ":
                 lo_pipe = "fdiv"
-            reads += lo.vf_reads() if lo_pipe in ("fmac", "fdiv") or lname == "MTIR" else []
+            reads += lo.vf_reads() if lo_pipe in ("fmac", "fdiv") or lname == "MTIR" or lname in STORES else []
         d = self._stall(fmac, reads)
         if lo_pipe == "fdiv" and fdiv and fdiv[0] + d < fdiv[1]:
             d = fdiv[1] - fdiv[0]
@@ -194,9 +197,12 @@ class Expander:
                 vi_written = 1
             elif lname == "FCGET" or lname == "MTIR":
                 vi_written = lo.it
-            elif lname in ("BAL", "JALR"):
+            elif lname in ("BAL", "JALR") or lname in STORES:
                 vi_written = lo.it
-            if lname in ("IADD", "ISUB", "IADDI", "IAND", "IOR", "IADDIU", "ISUBIU", "MTIR") and vi_written:
+            elif lname in LOADS:
+                vi_written = lo.is_
+            if (lname in ("IADD", "ISUB", "IADDI", "IAND", "IOR", "IADDIU", "ISUBIU", "MTIR") or lname in LOADS
+                    or lname in STORES) and vi_written:
                 last_ialu = vi_written
             if vi_written:
                 links.pop(vi_written, None)
@@ -294,6 +300,8 @@ def _defs(m):
             vi = lo.it
         elif nm in ("FMEQ", "FCAND", "FCOR", "FCEQ"):
             vi = 1
+        elif nm in LOADS or nm in STORES:
+            vi = lo.is_ if nm in LOADS else lo.it
         if vi:
             out.add(("vi", vi, 0))
     if m.ibit:
@@ -318,10 +326,13 @@ def _clean_out(m, inset):
     elif u.base == "ABS":
         for i in _lanes(u.dest):
             raw[("vf", u.ft, i)] = ("vf", u.fs, i)
+    elif u.base in ("MAX", "MINI"):                # one of the operands, as it is
+        for i in _lanes(u.dest):
+            raw[("vf", u.fd, i)] = None
     if lo is not None and lo.name in ("MOVE", "MR32") and lo.ft:
         for i in _lanes(lo.dest):
             raw[("vf", lo.ft, i)] = ("vf", lo.fs, i if lo.name == "MOVE" else (i + 1) & 3)
-    if lo is not None and lo.name == "MFIR" and lo.ft:
+    if lo is not None and (lo.name == "MFIR" or lo.name in LOADS) and lo.ft:
         for i in _lanes(lo.dest):
             raw[("vf", lo.ft, i)] = None
     new = set(s)
@@ -672,6 +683,12 @@ class Emit:
             for i in _lanes(u.dest):
                 x = self.bits(u.fs, i) if u.fs else ("0x3F800000u" if i == 3 else "0u")
                 tmp.append(("u%d" % i, "U(%s & 0x7FFFFFFFu)" % x, _v(u.ft, i) if u.ft else None, i))
+        elif u.base in ("MAX", "MINI"):
+            r = lambda reg, i: self.bits(reg, i) if reg else ("0x3F800000u" if i == 3 else "0u")
+            for i in _lanes(u.dest):
+                b = "ireg" if u.src2 == "i" else r(u.ft, u.bc if u.bc >= 0 else i)
+                tmp.append(("u%d" % i, "U(%s(%s, %s))" % ("fpu_max" if u.base == "MAX" else "fpu_min", r(u.fs, i), b),
+                            _v(u.fd, i) if u.fd else None, i))
         w("    {\n")
         for name, e, dst, i in tmp:
             w("        const float %s = %s;\n" % (name, e))
@@ -737,6 +754,21 @@ class Emit:
                 br = {"IBEQ": "%s == %s" % (vi(lo.is_), vi(lo.it)), "IBNE": "%s != %s" % (vi(lo.is_), vi(lo.it)),
                       "IBLTZ": "%s < 0" % a, "IBGTZ": "%s > 0" % a, "IBLEZ": "%s <= 0" % a,
                       "IBGEZ": "%s >= 0" % a}[nm]
+            elif nm in LOADS or nm in STORES:
+                a = lo.is_ if nm in LOADS else lo.it
+                step = "        vi%d = (vi%d %s 1u) & 0xFFFFu;\n" % (a, a, "+" if nm[2] == "I" else "-") if a else ""
+                if nm[2] == "D":
+                    w(step)
+                w("        R5900Reg128 *const qp = mg_mem(c, 0x%xu, %s);\n" % (8 * m.index, vi(a)))
+                for i in _lanes(lo.dest):
+                    if nm in STORES:
+                        w("        qp->w[%d] = %s;\n" % (i, self.bits(lo.fs, i) if lo.fs else
+                                                        ("0x3F800000u" if i == 3 else "0u")))
+                    elif lo.ft:
+                        w("        const float l%d = U(qp->w[%d]);\n" % (i, i))
+                        post.append("%s = l%d;" % (_v(lo.ft, i), i))
+                if nm[2] == "I":
+                    w(step)
             elif nm in ("BAL", "JALR") and lo.it:
                 post.append("vi%d = %du;" % (lo.it, m.index + 2))
         # ---------------------------------------------------------------- commit
@@ -797,6 +829,8 @@ class Emit:
           % (self.sym, len(self.code), h))
         w("#include <string.h>\n#include \"r5900_rt.h\"\n\n")
         w(PRELUDE)
+        if any(m.lo is not None and (m.lo.name in LOADS or m.lo.name in STORES) for m in self.p):
+            w(PRELUDE_MEM)
         fns = []
         stats = []
         for e in entries:
@@ -849,6 +883,14 @@ MG_INLINE u32 macl(u32 r, int lane)
 {
     u32 sh = 3u - (u32)lane;
     return (((r & 0x7FFFFFFFu) == 0) << sh) | ((r >> 31) << (4 + sh));
+}
+
+"""
+
+PRELUDE_MEM = r"""MG_INLINE R5900Reg128 *mg_mem(R5900Ctx *c, u32 pc, u32 a)             /* VU0 data memory: 256 quadwords */
+{
+    if (a & 0x400u) rt_fatal(c, "vu0 micro access to vu1 registers", pc, a);
+    return rt_vu0_mem + (a & 0xFFu);
 }
 
 """

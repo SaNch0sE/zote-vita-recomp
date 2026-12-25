@@ -38,6 +38,8 @@ _LO_SP = {48: "MOVE", 49: "MR32", 52: "LQI", 53: "SQI", 54: "LQD", 55: "SQD", 56
 FMAC_BASE = {"ADD", "SUB", "MUL", "MADD", "MSUB"}          # set the MAC flag
 BRANCHES = {"B", "BAL", "JR", "JALR", "IBEQ", "IBNE", "IBLTZ", "IBGTZ", "IBLEZ", "IBGEZ"}
 
+LOADS, STORES = {"LQI", "LQD"}, {"SQI", "SQD"}           # VU data memory, address register stepped (is / it)
+
 
 @dataclass
 class Op:
@@ -89,6 +91,8 @@ class Op:
             return [(self.ft, 8 >> self.ftf)]
         if n == "MTIR":
             return [(self.fs, 8 >> self.fsf)]
+        if n in STORES:
+            return [(self.fs, self.dest)]
         return []
 
     def vf_write(self):
@@ -99,7 +103,7 @@ class Op:
             return None if self.acc_dst else (self.fd, self.dest)
         if self.base == "OPMSUB":
             return (self.fd, 0xE)
-        if self.name in ("MOVE", "MR32", "MFIR"):
+        if self.name in ("MOVE", "MR32", "MFIR") or self.name in LOADS:
             return (self.ft, self.dest)
         return None
 
@@ -267,6 +271,9 @@ def text(m):
             ls += " vi%02d, vi%02d" % (lo.it, lo.is_)
         elif lo.name in ("MOVE", "MR32"):
             ls += ".%s vf%02d, vf%02d" % (dest_str(lo.dest), lo.ft, lo.fs)
+        elif lo.name in LOADS or lo.name in STORES:
+            v, a = (lo.ft, lo.is_) if lo.name in LOADS else (lo.fs, lo.it)
+            ls += ".%s vf%02d, (%s)" % (dest_str(lo.dest), v, "vi%02d++" % a if lo.name[2] == "I" else "--vi%02d" % a)
         elif lo.name in ("DIV", "RSQRT"):
             ls += " Q, vf%02d%s, vf%02d%s" % (lo.fs, XYZW[lo.fsf], lo.ft, XYZW[lo.ftf])
         elif lo.name == "SQRT":
