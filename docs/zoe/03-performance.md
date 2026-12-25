@@ -76,3 +76,12 @@ First level, passes 3000-3500, 444 MHz; `--draw 2` logs what the thread is doing
 - Kept lists: checked by a hash of all their bytes each time (about 6 ms a frame: next to improve). The reflection's matrix changes
   every frame and is read anew
 - Order: solid batches may go to any group; blended and second passes stay behind the batch they followed
+
+## The GPU
+
+First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
+
+- Geometry costs almost nothing; the time goes to layers of smoke and light over each other: 750-930 of 1050-1200 draws are blended
+- 34 and 37 to 21 and 22 ms: the pixel program in half precision, its scaling moved to the vertex program, no clamp where the output
+  clamps anyway
+- No gain, removed again: textures in the GPU's own (swizzled) order

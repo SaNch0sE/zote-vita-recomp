@@ -38,13 +38,13 @@ static int alive;
 static const char VS[] =
 "#if FLAT\n"
 "void main(float3 aPos, float3 aUV, float4 aCol, uniform float4 uM[4], uniform float4 uScale, uniform float4 uOffset, uniform float4 uDepth, uniform float4 uTile,\n"
-"  out float4 oPos : POSITION, out float4 oCol : COLOR0, out float2 oUV : TEXCOORD0, out float oFog : TEXCOORD1)\n"
+"  out float4 oPos : POSITION, out half4 oCol : TEXCOORD2, out float2 oUV : TEXCOORD0, out float oFog : TEXCOORD1)\n"
 "{\n"
 "  float4 c = uM[0] * aPos.x + uM[1] * aPos.y + uM[2] * aPos.z + uM[3];\n"
 "  float h = c.w + uDepth.x;\n"
 "  c.z = uDepth.z > 0.0 ? (c.z + uDepth.y) / h * c.w : c.z - uDepth.y / h;\n"
 "  oPos = float4(c.xyz * uScale.xyz + uOffset.xyz * c.w, c.w);\n"
-"  oCol = aCol; oUV = aUV.xy / aUV.z * uTile.xy; oFog = uDepth.w;\n"
+"  oCol = aCol * (255.0 / 128.0); oUV = aUV.xy / aUV.z * uTile.xy; oFog = uDepth.w;\n"
 "}\n"
 "#else\n"
 "void main(float4 aPos, float4 aNrm, float2 aUV, float4 aCol, uniform float4 uM[4],\n"
@@ -64,7 +64,7 @@ static const char VS[] =
 "  uniform float4 uE[4],\n"
 "#endif\n"
 "  uniform float4 uAmb, uniform float4 uFogV, uniform float4 uMisc, uniform float4 uTile,\n"
-"  out float4 oPos : POSITION, out float4 oCol : COLOR0, out float2 oUV : TEXCOORD0, out float oFog : TEXCOORD1)\n"
+"  out float4 oPos : POSITION, out half4 oCol : TEXCOORD2, out float2 oUV : TEXCOORD0, out float oFog : TEXCOORD1)\n"
 "{\n"
 "  float3 p = aPos.xyz * uMisc.x, n = aNrm.xyz * (1.0 / 4096.0), rp = p, rn = n;\n"
 "#if BONES > 0\n"
@@ -96,7 +96,7 @@ static const char VS[] =
 "#endif\n"
 "  c.rgb = min(c.rgb, uMisc.y);\n"
 "  if (uMisc.z >= 0.0) c.a = uMisc.z;\n"
-"  oCol = c;\n"
+"  oCol = saturate(c) * (255.0 / 128.0);\n"
 "  oFog = clamp(oPos.w * uFogV.x + uFogV.y, uFogV.z, uFogV.w);\n"
 "#if UV == 0\n"
 "  oUV = aUV * (1.0 / 4096.0) * uTile.xy;\n"
@@ -113,19 +113,17 @@ static const char VS[] =
 "#endif\n";
 
 static const char FS[] =
-"float4 main(float2 uv : TEXCOORD0, float4 c : COLOR0, float f : TEXCOORD1, uniform sampler2D tex, uniform float4 uFog, uniform float4 uTest) : COLOR\n"
+/* The colour comes doubled from the vertex program (the GS's 128 is 1.0), in half precision: most of the GPU's time is this program on
+ * layers of smoke and light over each other. What leaves it is cut to 0..1 anyway; before the fog it has to be done here. */
+"half4 main(float2 uv : TEXCOORD0, half4 c : TEXCOORD2, half f : TEXCOORD1, uniform sampler2D tex, uniform half4 uFog, uniform half4 uTest) : COLOR\n"
 "{\n"
-"  float4 o;\n"
+"  half4 o = c;\n"
 "#if TEX\n"
-"  float4 t = tex2D(tex, uv);\n"
-"  o.rgb = min(t.rgb * c.rgb * (255.0 / 128.0), 1.0);\n"
 "#if TEXALPHA\n"
-"  o.a = t.a * c.a * (255.0 / 128.0);\n"
+"  half4 t = tex2D(tex, uv); o = t * c;\n"
 "#else\n"
-"  o.a = c.a * (255.0 / 128.0);\n"
+"  half3 t = tex2D(tex, uv).rgb; o.rgb = t * c.rgb;\n"
 "#endif\n"
-"#else\n"
-"  o = float4(c.rgb, c.a * (255.0 / 128.0));\n"
 "#endif\n"
 "#if TEST == 1\n"
 "  if (o.a < uTest.x) discard;\n"
@@ -135,7 +133,7 @@ static const char FS[] =
 "  if (o.a < uTest.x || o.a > uTest.y) discard;\n"
 "#endif\n"
 "#if FOG\n"
-"  o.rgb = lerp(uFog.rgb, o.rgb, f);\n"
+"  o.rgb = lerp(uFog.rgb, min(o.rgb, half3(1.0)), f);\n"
 "#endif\n"
 "#if FIXED\n"
 "  o.a = uTest.z;\n"
@@ -646,6 +644,7 @@ static struct { int ch; uint32_t chcr, madr, qwc, tadr, pass; } q[NQ];
 static volatile uint32_t q_in, q_out;
 static SceUID q_sema, q_thread;
 static volatile int quit;
+static int only_gpu;                                     /* --draw 3: the GPU's time by itself */
 
 static void barrier(void) { __asm__ volatile("dmb ish" : : : "memory"); }
 static int with_sampler;
@@ -661,7 +660,7 @@ static int draw_thread(SceSize n, void *a)
     cfg.vertex_arena_bytes = 64 << 10;                   /* gxv's own, not used here */
     cfg.clear_depth = 1;
     cfg.vertex_ring = 4u << 20;
-    cfg.debug = GXV_DBG_NO_VSYNC;
+    cfg.debug = GXV_DBG_NO_VSYNC | (only_gpu ? GXV_DBG_FINISH : 0);
     int r = cfg.vp_gxp && cfg.fp_gxp ? gxv_init(&cfg) : -1;
     if (r >= 0) {
         SceUID u = sceKernelAllocMemBlock("zd_arena", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, 3 * (ARENA + ARENA_I) + sizeof(uint32_t[NPAL][256]), NULL);
@@ -773,6 +772,7 @@ static void report(void)
     LOG("DRAW   per frame: batches %u, vertices %u; models %u in %u groups; so far recorded %u, refused %u, %u KB\n", (zd_stats.batches - zb) / f, (zd_stats.verts - zv) / f,
         (zd_stats.models - zm) / f, (zd_stats.groups - zg) / f, zd_stats.recorded, zd_stats.refused, kept_n >> 10);
     zm = zd_stats.models; zg = zd_stats.groups;
+    if (only_gpu) LOG("DRAW   the GPU alone: %.2f ms per frame (core 1 waits for it)\n", PER(us_gpu));
     zb = zd_stats.batches; zv = zd_stats.verts;
     if (with_sampler) {
         if (S.draws - d0 > 1000 * f) zd_bench = us_now;
@@ -793,7 +793,7 @@ static void report(void)
 int zoe_ref_arg(int argc, char **argv, int *i)
 {
     if (*i + 1 >= argc) return 0;
-    if (!strcmp(argv[*i], "--draw")) { int m = atoi(argv[++*i]); with_sampler = m == 2; if (m) hle_gfx_dma = start; return 1; }
+    if (!strcmp(argv[*i], "--draw")) { int m = atoi(argv[++*i]); with_sampler = m == 2; only_gpu = m == 3; if (m) hle_gfx_dma = start; return 1; }
     if (!strcmp(argv[*i], "--models")) { zd_no_models = !atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--shots")) { zd_gxm_shots(argv[++*i]); return 1; }
     return 0;
