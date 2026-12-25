@@ -113,4 +113,5 @@ HOOK(00467e40, jsifSendCmdIntr)
 HOOK(0048bb78, sceSifGetSreg)
 
 /* ---- the game */
+HOOK(00200518, zoeDebugPrint)
 TRACE(00460be0, zoeFrame, 0)

@@ -24,9 +24,13 @@ main_loop = "zoeFrame"
 cfg = "ps2rc.cfg"
 psp_module = "PS2RC"
 
+[symbols]
+actor_lists = 0x004AAD50                   # 9 lists of 12 bytes (src/zoe_debug.c)
+
 [translate]
 variant = "v0"                             # exact everywhere, until the game boots
 unit = "main"
+extra_functions = [0x00435C68, 0x0048D118]  # a movie thread; sceSifRpcLoop
 
 [build]
 translation = "{work}/zoe_pal/trans"

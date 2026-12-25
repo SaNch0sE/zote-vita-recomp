@@ -1,5 +1,22 @@
-# reached with a hardware address from data or a caller (ALIAS lines of the host build)
-fn_00469860
-fn_00469dc0
+# Functions that reach hardware registers with an address from data or from their caller (tools/trapset.py finds the ones
+# that build it themselves). The host build reports a missing one as an ALIAS line.
+# -- libdma: the channel is an argument
+fn_00469510  # sceDmaGetChan
+fn_00469538  # sceDmaReset
+fn_00469618  # sceDmaDebug
+fn_00469628  # sceDmaPutEnv
+fn_00469800  # sceDmaGetEnv
+fn_00469838  # sceDmaPutStallAddr
+fn_00469860  # sceDmaSend
+fn_00469938  # sceDmaSendN
+fn_00469a20  # sceDmaSendI
+fn_00469b08  # sceDmaRecv
+fn_00469bd0  # sceDmaRecvN
+fn_00469cc0  # sceDmaRecvI
+fn_00469dc0  # sceDmaSync
+fn_00469e88  # sceDmaWatch
+# -- the game
+fn_00436e40
 fn_0044ea38
 fn_0044eeb8
+fn_00436de8

@@ -19,9 +19,10 @@ HARDWARE = {base + k for base in (0x1000, 0x1100, 0x1200, 0xB000, 0xB100, 0xB200
 
 def main(elf, out):
     img = load_elf(elf)
-    code = pack.load(os.path.basename(PACK)).get("memory.code")
+    p = pack.load(os.path.basename(PACK))
+    seeds = p.get("translate.extra_functions", [])
     names = set()
-    for a, f in discover_functions(img, [tuple(code)]).functions.items():
+    for a, f in discover_functions(img, [tuple(p.get("memory.code"))], extra_seeds=seeds).functions.items():
         words = (img.word(p) for p in f.addrs)
         if any(w >> 21 == 0x0F << 5 and w & 0xFFFF in HARDWARE for w in words):
             names.add("fn_%08x" % a)

@@ -5,6 +5,7 @@
  * constructors are in the main program. Nothing of it needs translating: the few instructions such code is made of are
  * carried out here, and any other instruction stops the run. */
 #include "hle.h"
+#include "zoe.h"
 
 static uint32_t stage_pc;
 static uint32_t stage_calls, stage_runs;
@@ -67,4 +68,5 @@ void hle_pack_boot_init(void)
 void hle_pack_report(void)
 {
     LOG("stage programs: %u runs, %u calls\n", stage_runs, stage_calls);
+    zoe_actor_report();
 }
