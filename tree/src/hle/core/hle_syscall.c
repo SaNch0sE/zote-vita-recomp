@@ -29,7 +29,7 @@ static const char *names[256] = {
     [65] = "DeleteSema", [66] = "SignalSema", [67] = "iSignalSema", [68] = "WaitSema", [69] = "PollSema",
     [70] = "iPollSema", [71] = "ReferSemaStatus", [72] = "iReferSemaStatus", [73] = "iDeleteSema",
     [74] = "SetOsdConfigParam", [75] = "GetOsdConfigParam", [86] = "_SetTLBEntry", [90] = "Copy",
-    [91] = "GetEntryAddress", [100] = "FlushCache", [104] = "iFlushCache", [107] = "sceSifStopDma",
+    [91] = "GetEntryAddress", [97] = "EnableCache", [98] = "DisableCache", [100] = "FlushCache", [104] = "iFlushCache", [107] = "sceSifStopDma",
     [111] = "GetOsdConfigParam2", [112] = "GsGetIMR", [113] = "GsPutIMR", [115] = "SetVSyncFlag",
     [116] = "SetSyscall", [117] = "_print", [118] = "sceSifDmaStat", [119] = "sceSifSetDma",
     [120] = "sceSifSetDChain", [121] = "sceSifSetReg", [122] = "sceSifGetReg", [124] = "Deci2Call",
@@ -326,6 +326,9 @@ static void sys_entry(R5900Ctx *c)
         break;
     case 111:
         if (a0 && a1 < 0x100) memset(gptr(a0, a1), 0, a1);
+        r = 0;
+        break;
+    case 97: case 98:                                        /* EnableCache / DisableCache: no cache modelled */
         r = 0;
         break;
     case 112: case -112:
