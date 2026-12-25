@@ -58,6 +58,7 @@ def main():
     ap.add_argument("--jobs", type=int, default=8)
     ap.add_argument("--maskbase", action="store_true")
     ap.add_argument("--y", default="")
+    ap.add_argument("--alias", default="call", choices=("call", "inline"), help="scratchpad and mirror addresses: patch_rt_header.py")
     ap.add_argument("--vitasdk")
     a = ap.parse_args()
     sdk, _ = toolchain.detect(a.vitasdk)
@@ -76,7 +77,7 @@ def main():
             os.remove(os.path.join(d, f))
     subprocess.run([sys.executable, os.path.join(SRC, "ps2rc", "pipeline", "patch_rt_header.py"),
                     os.path.join(SRC, "runtime", "r5900_rt.h"), os.path.join(rt, "r5900_rt.h"), "--mode", "psp", "--alias",
-                    "call"] + (["--maskbase"] if a.maskbase else []) + (["--y", a.y] if a.y else []), check=True)
+                    a.alias] + (["--maskbase"] if a.maskbase else []) + (["--y", a.y] if a.y else []), check=True)
     inc = ["-I" + rt, "-I" + gen, "-I" + hle, "-I" + os.path.join(VITA, "inc")]
     cflags = {"gen": a.gen_opt.split() + ["-w"],
               "hle": ["-O2", "-g", "-Wall", "-Wno-unused-function", "-Wno-unused-variable", "-Wno-format-truncation",
