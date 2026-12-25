@@ -402,7 +402,8 @@ static uint32_t last_n;
 static void rec_draw(const ZdDraw *d, const ZdVertI *v, int same);
 static void rec_reads(uint32_t at, uint32_t n);
 static void rec_bad(void);
-static void rec_mem(uint32_t at, uint32_t n);
+static void rec_unpack(uint32_t a, uint32_t num, uint32_t whole, int m, const uint8_t *s);
+static void rec_mask(void);
 static int kind_of(uint32_t prog)
 {
     switch (prog) {
@@ -438,6 +439,12 @@ static uint32_t triangles(uint32_t type, uint32_t n, const uint8_t *adc)
     return k;
 }
 
+static const uint32_t *qmem(uint32_t a)
+{
+    if ((a & 0x80000000u) || (a >> 28) == 7) return (const uint32_t *)(const void *)(hle_spr + (a & 0x3FF0));
+    a &= 0x1FFFFFF0;
+    return a < hle_ram_end ? (const uint32_t *)(const void *)(hle_ram + a) : NULL;
+}
 static const Q *packets(uint32_t top)                    /* the batch's state packet; returns its GIF tag */
 {
     if (vum[(top + 2) & 1023].w[1]) {
@@ -628,7 +635,7 @@ static void unpack(uint32_t code, const uint8_t *s)
     uint32_t vn = code >> 26 & 3, vl = code >> 24 & 3, num = code >> 16 & 255, a = code & 0x3FF, usn = code >> 14 & 1, m = code >> 28 & 1;
     if (!num) num = 256;
     if (code >> 15 & 1) a += vif.tops;
-    if (recording) { if (a < 0x40 || vif.cl != vif.wl || m || vif.mode) rec_bad(); rec_mem(a, num); }
+    if (recording) rec_unpack(a, num, vif.cl == vif.wl && !m && !vif.mode && vn == 3 && vl == 0, (int)m, s);
     if (vif.cl == vif.wl && !m && !vif.mode && a + num <= 1024) {
         if (vn == 3 && vl == 0) {
             memcpy(&vum[a], s, 16 * num);
@@ -692,7 +699,7 @@ static void command(uint32_t w, const uint32_t *p)
     case 0x05: vif.mode = imm & 3; break;
     case 0x14: case 0x15: zd_at = ZD_AT_START; start(imm, 0); zd_at = ZD_AT_LISTS; break;
     case 0x17: start(0, 1); break;
-    case 0x20: vif.mask = p[0]; break;
+    case 0x20: vif.mask = p[0]; if (recording) rec_mask(); break;
     case 0x30: memcpy(vif.row, p, 16); break;
     case 0x31: memcpy(vif.col, p, 16); break;
     default: if (cmd >= 0x60) { zd_at = ZD_AT_UNPACK; unpack(w, (const uint8_t *)p); zd_at = ZD_AT_LISTS; }
@@ -732,44 +739,45 @@ static void vif_words(const uint32_t *p, uint32_t n)
 }
 
 /* ------------------------------------------------------------------ DMA */
-static const uint32_t *qmem(uint32_t a)
-{
-    if ((a & 0x80000000u) || (a >> 28) == 7) return (const uint32_t *)(const void *)(hle_spr + (a & 0x3FF0));
-    a &= 0x1FFFFFF0;
-    return a < hle_ram_end ? (const uint32_t *)(const void *)(hle_ram + a) : NULL;
-}
 /* ------------------------------------------------------------------ models kept
  * Most batches come from lists that are called and never change: a model's strips, a few vertices each, with only textures,
  * blending and bones set in between. The first time such a list is drawn as it comes and written down, all batches with the
  * same material together; after that the groups are drawn. Matrices, lights and the frame's registers are those of the moment.
  * A list that does anything else, or reads what one before it left, is decoded each time. */
-typedef struct { ZdDraw d; const ZdVertI *v; const uint16_t *i; } Group;
+enum { NKEPT = 8 };
+typedef struct { ZdDraw d; const ZdVertI *v; const uint16_t *i; uint32_t nk, own; } Group;  /* nk: constants set before it; own: registers the list has set */
+typedef struct { uint32_t a, at, n; } Const;             /* n quadwords from the game's memory at a to constant `at`, read anew each time */
 typedef struct {
     uint32_t a, prog, len, h, first, n;
     uint8_t state, tries, dbf, cl, wl, skip, wrote[2];   /* state: 1 kept, 2 not possible with these contents. wrote: which of head */
     Q head[2][5];                                        /* the batches' own constants it leaves in the two halves */
-    uint64_t regs[6];
+    uint64_t regs[NKEPT];
     uint8_t regs_set;
-    uint32_t ref, nref;                                  /* what it points to: vertices, the materials' colours */
+    uint32_t ref, nref;                                  /* the list and what it points to: vertices, the materials' colours */
+    uint32_t con, ncon, mask;
+    uint8_t mask_set;
 } Model;
-enum { NMODEL = 4096, NGROUP = 12288, NREF = 65536, LREF = 1024, RV = 24000, RI = 60000, RB = 2048 };
+enum { NMODEL = 4096, NGROUP = 12288, NREF = 65536, LREF = 1024, NCON = 4096, RC = 64, RV = 24000, RI = 60000, RB = 2048 };
 static Model models[NMODEL];
 static Group groups[NGROUP];
 static struct Range { uint32_t a, n; } refs[NREF];
-static uint32_t nmodels, ngroups, nrefs;
+static Const consts[NCON];
+static uint32_t nmodels, ngroups, nrefs, nconsts;
 int zd_no_models;
-static const uint8_t KEPT[6] = {6, 7, 8, 9, 0x42, 0x43};
+static const uint8_t KEPT[NKEPT] = {6, 7, 8, 9, 0x42, 0x43, 0x47, 0x48};     /* TEX0, CLAMP, ALPHA, TEST, of both contexts */
 static struct {
     int bad;                                             /* why it cannot be kept */
     uint32_t serial, tops, dbf, nb, nv, ni, last_v, mem[1024], reg[256];
     ZdDraw d[RB];
-    uint32_t v0[RB], i0[RB];
+    uint32_t v0[RB], i0[RB], k[RB], own[RB], nc, mask_set, far;   /* far: constants other than those of the reflection are set */
+    Const c[RC];
     ZdVertI v[RV];
     uint16_t i[RI];
 } rec;
 
 static void rec_bad(void) { if (!rec.bad) rec.bad = 1; }
 static void rec_mem(uint32_t at, uint32_t n) { for (uint32_t i = 0; i < n; i++) rec.mem[(at + i) & 1023] = rec.serial; }
+static void rec_mask(void) { rec.mask_set = 1; }
 static void rec_reg(uint32_t r) { rec.reg[r] = rec.serial; }
 static void rec_draw(const ZdDraw *d, const ZdVertI *v, int same)      /* same: the vertices of the batch before */
 {
@@ -778,6 +786,10 @@ static void rec_draw(const ZdDraw *d, const ZdVertI *v, int same)      /* same: 
     if (same && !rec.nv) { rec.bad = 6; return; }        /* of a list before this one */
     if (!same) { rec.last_v = rec.nv; memcpy(rec.v + rec.nv, v, sizeof *v * d->nverts); rec.nv += d->nverts; }
     if (!d->nidx) return;
+    uint32_t cx = d->prim >> 9 & 1, own = 0;
+    for (uint32_t r = cx; r < NKEPT; r += 2) if (rec.reg[KEPT[r]] == rec.serial) own |= 1u << r;
+    rec.own[rec.nb] = own;
+    rec.k[rec.nb] = rec.far || d->kind == ZD_ENV_POS ? rec.nc : 0;
     rec.d[rec.nb] = *d; rec.v0[rec.nb] = rec.last_v; rec.i0[rec.nb++] = rec.ni;
     memcpy(rec.i + rec.ni, idx, 2 * d->nidx); rec.ni += d->nidx;
 }
@@ -787,32 +799,73 @@ static void rec_reads(uint32_t at, uint32_t n)           /* only what the list i
 }
 static int same_group(const ZdDraw *a, const ZdDraw *b)
 {
-    return a->prim == b->prim && a->tex0 == b->tex0 && a->clamp == b->clamp && a->alpha == b->alpha && a->kind == b->kind && a->base == b->base && a->bones == b->bones &&
+    return a->prim == b->prim && a->tex0 == b->tex0 && a->clamp == b->clamp && a->alpha == b->alpha && a->test == b->test && a->kind == b->kind && a->base == b->base && a->bones == b->bones &&
         a->bone[0] == b->bone[0] && a->bone[1] == b->bone[1] && a->cull == b->cull && a->flat == b->flat && a->lines == b->lines && !memcmp(a->hdr, b->hdr, 32);
+}
+static void rec_unpack(uint32_t a, uint32_t num, uint32_t whole, int m, const uint8_t *s)      /* whole: quadwords as they are */
+{
+    uint32_t cl = vif.cl, wl = vif.wl;
+    if (a < 0x40) {
+        if (!whole || a + num > 0x40 || rec.nc == RC || s < hle_ram || s >= hle_ram + hle_ram_end) { rec_bad(); return; }
+        Const c = {(uint32_t)(s - hle_ram), a, num};
+        rec.c[rec.nc++] = c;
+        if (a < 0x1D || a + num > 0x22) rec.far = 1;
+    } else if (cl == wl && !m && !vif.mode) rec_mem(a, num);
+    else {                                               /* some words of every cl-th place: the others must be the list's own already */
+        if (vif.mode || wl != 1 || !cl || (m && (!rec.mask_set || ((vif.mask ^ vif.mask >> 1) & 0x55555555u)))) { rec_bad(); return; }
+        for (uint32_t i = 0; i < num; i++) rec_reads(a + i * cl, 1);
+    }
 }
 static void rec_begin(void)
 {
     recording = 1; rec.bad = 0; rec.serial++;
-    rec.nb = rec.nv = rec.ni = 0;
+    rec.nb = rec.nv = rec.ni = rec.nc = rec.mask_set = rec.far = 0;
     rec.tops = vif.tops; rec.dbf = vif.dbf;
     if (vif.mode || vif.cl != 1 || vif.wl != 1) rec.bad = 4;
+}
+static uint32_t contents(const Model *m)
+{
+    uint32_t h = 0;
+    for (const struct Range *t = refs + m->ref, *e = t + m->nref; t < e; t++) h = (h << 7 | h >> 25) ^ hash(qmem(t->a), t->n);
+    return h;
+}
+static int leave_out(Model *m)                           /* the constants read anew do not count for "the same as before" */
+{
+    for (uint32_t k = 0; k < m->ncon; k++) {
+        uint32_t a = consts[m->con + k].a, e = a + 16 * consts[m->con + k].n;
+        if (nrefs + 2 * m->nref + 2 > NREF) { models_full = 1; return 0; }
+        uint32_t o = nrefs;
+        for (uint32_t i = 0; i < m->nref; i++) {
+            struct Range t = refs[m->ref + i], u = t;
+            if (t.a >= e || t.a + t.n <= a) { refs[o++] = t; continue; }
+            if (t.a < a) { u.n = a - t.a; refs[o++] = u; }
+            if (t.a + t.n > e) { u.a = e; u.n = t.a + t.n - e; refs[o++] = u; }
+        }
+        m->ref = nrefs; m->nref = o - nrefs; nrefs = o;
+    }
+    m->h = contents(m);
+    return 1;
 }
 static void rec_end(Model *m)
 {
     static uint16_t in[RB], first[RB];                   /* a batch's group, a group's first batch */
     recording = 0;
-    for (int r = 0; r < 256 && !rec.bad; r++) if (rec.reg[r] == rec.serial && !memchr(KEPT, r, 6)) rec.bad = 5;
+    for (int r = 0; r < 256 && !rec.bad; r++) if (rec.reg[r] == rec.serial && !memchr(KEPT, r, NKEPT)) rec.bad = 5;
     if (vif.mode || part.need) rec.bad = 4;
     m->state = 2;
     if (rec.bad) { zd_stats.refused++; return; }
     if (ngroups + rec.nb > NGROUP) { models_full = 1; m->state = 0; return; }
+    if (nconsts + rec.nc > NCON) { models_full = 1; m->state = 0; return; }
+    m->con = nconsts; m->ncon = rec.nc; m->mask = vif.mask; m->mask_set = (uint8_t)rec.mask_set;
+    memcpy(consts + nconsts, rec.c, rec.nc * sizeof *rec.c); nconsts += rec.nc;
+    if (rec.nc && !leave_out(m)) { m->state = 0; return; }
     m->first = ngroups; m->n = 0;
     /* Solid ones may go to any group, the depth sorts them. What is blended, and the second passes of shiny things, which use what the
      * first has written, stay behind the batch they followed. */
     uint32_t ng = 0;
     for (uint32_t b = 0; b < rec.nb; b++) {
         uint32_t g = !(rec.d[b].prim & 0x40) || !b ? 0 : in[b - 1];
-        while (g < ng && !same_group(&rec.d[first[g]], &rec.d[b])) g++;
+        while (g < ng && (rec.k[first[g]] != rec.k[b] || rec.own[first[g]] != rec.own[b] || !same_group(&rec.d[first[g]], &rec.d[b]))) g++;
         if (g == ng) first[ng++] = (uint16_t)b;
         in[b] = (uint16_t)g;
     }
@@ -823,7 +876,7 @@ static void rec_end(Model *m)
         if (!v) { models_full = 1; m->state = 0; return; }
         uint16_t *o = (uint16_t *)(void *)(v + nv);
         Group *g = &groups[ngroups++];
-        g->d = rec.d[b]; g->v = v; g->i = o; g->d.nverts = nv; g->d.nidx = ni; g->d.fixed = 1;
+        g->d = rec.d[b]; g->v = v; g->i = o; g->d.nverts = nv; g->d.nidx = ni; g->d.fixed = 1; g->nk = rec.k[b]; g->own = rec.own[b];
         nv = 0;
         for (uint32_t c = b; c < rec.nb; c++) if (in[c] == k) {
             memcpy(v + nv, rec.v + rec.v0[c], sizeof *v * rec.d[c].nverts);
@@ -840,21 +893,31 @@ static void rec_end(Model *m)
         for (uint32_t i = 0; i < 5; i++) if (rec.mem[(t + i) & 1023] == rec.serial) { m->wrote[k] |= (uint8_t)(1 << i); m->head[k][i] = vum[(t + i) & 1023]; }
     }
     m->regs_set = 0;
-    for (int r = 0; r < 6; r++) if (rec.reg[KEPT[r]] == rec.serial) { m->regs_set |= (uint8_t)(1 << r); m->regs[r] = gr[KEPT[r]]; }
+    for (int r = 0; r < NKEPT; r++) if (rec.reg[KEPT[r]] == rec.serial) { m->regs_set |= (uint8_t)(1 << r); m->regs[r] = gr[KEPT[r]]; }
     zd_stats.recorded++;
+}
+static void set_const(const Const *c)
+{
+    memcpy(&vum[c->at], hle_ram + c->a, 16 * c->n);
+    memcpy(K.m[c->at], hle_ram + c->a, 16 * c->n);
+    const_gen++;
 }
 static void replay(const Model *m)
 {
+    uint32_t nk = 0;
     for (const Group *g = groups + m->first; g < groups + m->first + m->n; g++) {
         ZdDraw d = g->d;
-        int cx = d.prim >> 9 & 1;
-        gr[6 + cx] = d.tex0; gr[8 + cx] = d.clamp; gr[0x42 + cx] = d.alpha;
+        while (nk < g->nk) set_const(&consts[m->con + nk++]);
+        const uint64_t v[4] = {d.tex0, d.clamp, d.alpha, d.test};
+        for (int r = d.prim >> 9 & 1; r < NKEPT; r += 2) if (g->own >> r & 1) gr[KEPT[r]] = v[r / 2];
         state(&d, d.prim);
         d.k = &K; d.const_gen = const_gen;
         if (d.flat) memcpy(d.flat_c, K.m[0x1C], 16);
         zd_be_draw(&d, g->v, g->i);
     }
-    for (int r = 0; r < 6; r++) if (m->regs_set >> r & 1) gr[KEPT[r]] = m->regs[r];
+    while (nk < m->ncon) set_const(&consts[m->con + nk++]);
+    if (m->mask_set) vif.mask = m->mask;
+    for (int r = 0; r < NKEPT; r++) if (m->regs_set >> r & 1) gr[KEPT[r]] = m->regs[r];
     for (int k = 0; k < 2; k++) {
         uint32_t t = k ? vif.base + (vif.dbf ? 0 : vif.ofst) : vif.tops;
         for (uint32_t i = 0; i < 5; i++) if (m->wrote[k] >> i & 1) vum[(t + i) & 1023] = m->head[k][i];
@@ -885,7 +948,8 @@ static uint32_t list_len(uint32_t a, Model *m)           /* of the list to its r
         } else if (id == 1 || id == 6) at += 16 * n;
         else return 0;
     } while (id != 6);
-    if (!qmem(at - 16)) return 0;
+    if (!qmem(at - 16) || k == LREF) return 0;
+    t[k].a = a; t[k++].n = at - a;
     qsort(t, k, sizeof *t, by_address);
     uint32_t o = 0;
     for (uint32_t i = 0; i < k; i++) {                   /* one range where they touch: many batches use the same colours */
@@ -896,12 +960,6 @@ static uint32_t list_len(uint32_t a, Model *m)           /* of the list to its r
     memcpy(refs + nrefs, t, o * sizeof *t);
     m->ref = nrefs; m->nref = o; nrefs += o;
     return at - a;
-}
-static uint32_t contents(const Model *m)
-{
-    uint32_t h = hash(qmem(m->a), m->len);
-    for (const struct Range *t = refs + m->ref, *e = t + m->nref; t < e; t++) h = (h << 7 | h >> 25) ^ hash(qmem(t->a), t->n);
-    return h;
 }
 static Model *model(uint32_t a, int *draw)               /* the called list at a: draw = 1, it is kept and can be drawn; else to be recorded, or NULL */
 {
@@ -929,7 +987,7 @@ static Model *model(uint32_t a, int *draw)               /* the called list at a
 static void models_forget(void)
 {
     memset(models, 0, sizeof models);
-    nmodels = ngroups = nrefs = 0; models_full = 0;
+    nmodels = ngroups = nrefs = nconsts = 0; models_full = 0;
     zd_be_alloc_reset();
 }
 static void send(int ch, uint32_t a, uint32_t n)

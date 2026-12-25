@@ -71,5 +71,8 @@ First level, passes 3000-3500, 444 MHz; `--draw 2` logs what the thread is doing
 - About 1.7 ms: unpacked data is read where it lies
 - No gain, removed again: NEON for the vertices, fetching the next list piece ahead (`pld`)
 - The processor's own counters cannot be used: `libScePerf` does not load on a retail console
-- About 87 % of the batches are in called model lists, and 99.9 % of their bytes are the same as the time before. So the next
-  step: decode a model once and keep it as vertex buffers
+- About 87 % of the batches are in called model lists, and 99.9 % of their bytes are the same as the time before. They are
+  decoded once and kept in vertex buffers, one draw per material: 3100 batches a frame to 170-700, 2500 draws to 800-1200
+- Kept lists: checked by a hash of all their bytes each time (about 6 ms a frame: next to improve). The reflection's matrix changes
+  every frame and is read anew
+- Order: solid batches may go to any group; blended and second passes stay behind the batch they followed
