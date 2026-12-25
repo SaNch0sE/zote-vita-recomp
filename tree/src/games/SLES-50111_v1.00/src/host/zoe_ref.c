@@ -2,7 +2,8 @@
  *
  * --shots FROM-TO/STEP:PREFIX: PREFIX<pass>.ppm every STEP main-loop passes. Pixels are only drawn from 8 passes before
  * a picture (GS memory outside the frame buffers is always kept right). --prims N: logs the first N primitives
- * of each picture's last pass. --vram PASS:FILE: the GS memory. */
+ * of each picture's last pass. --census 1: the states drawn with since the last picture. --vram PASS:FILE: the GS memory.
+ * --vif PASS:FILE: what is sent to VIF1 in the two passes after that one. */
 #include <stdlib.h>
 #include "hle.h"
 #include "zoe.h"
@@ -10,7 +11,8 @@
 
 static unsigned from, to, step, vram_at;
 static int prims;
-static const char *prefix, *vram_to;
+static unsigned vif_at;
+static const char *prefix, *vram_to, *vif_to;
 
 int zoe_ref_arg(int argc, char **argv, int *i)
 {
@@ -22,6 +24,13 @@ int zoe_ref_arg(int argc, char **argv, int *i)
         prefix = p + 1;
     } else if (!strcmp(o, "--prims")) {
         prims = atoi(argv[++*i]);
+    } else if (!strcmp(o, "--census")) {
+        gsr_census = atoi(argv[++*i]);
+    } else if (!strcmp(o, "--vif")) {
+        const char *p = strchr(argv[++*i], ':');
+        if (!p) return 0;
+        vif_at = (unsigned)atoi(argv[*i]);
+        vif_to = p + 1;
     } else if (!strcmp(o, "--vram")) {
         const char *p = strchr(argv[++*i], ':');
         if (!p) return 0;
@@ -44,6 +53,8 @@ void zoe_ref_tick(void)
         gsr_stats();
     }
     if (vram_to && n == vram_at) gsr_vram(vram_to);
+    if (gsr_vif) { fclose(gsr_vif); gsr_vif = NULL; }
+    if (vif_to && n >= vif_at && n < vif_at + 2) gsr_vif = fopen(vif_to, n == vif_at ? "w" : "a");
     unsigned left = n < from ? from - n : step - (n - from) % step;
     gsr_draw = prefix && n < to && left <= 8;
     gsr_log = left == 1 ? prims : 0;

@@ -6,7 +6,8 @@
 #include "hle.h"
 #include "gs_ref.h"
 
-int gsr_draw = 1, gsr_log;
+int gsr_draw = 1, gsr_log, gsr_census;
+FILE *gsr_vif;
 void (*gsr_on_run)(uint32_t, const uint8_t *, const uint8_t *, uint32_t);
 
 typedef union { uint32_t w[4]; float f[4]; uint64_t d[2]; uint8_t b[16]; } Q;
@@ -266,12 +267,35 @@ static void put(A *a, const V *v)
     a->z = 0; a->s = v->s; a->t = v->t; a->q = v->q; a->fog = (float)v->fog; a->u = (float)v->u; a->v = (float)v->v;
     for (int k = 0; k < 4; k++) a->c[k] = v->c[k];
 }
+/* which states are drawn with, per VU1 program (000: straight from the CPU) */
+static struct { uint32_t prog, prim, n; uint64_t tex, test, alpha, frame, zbuf, clamp, tex1; } cen[4096];
+static uint32_t ncen, prog_now;
+static void census(uint32_t prim, int cx)
+{
+    uint64_t t = (prim & 0x10) ? gr[6 + cx] : 0;
+    t = (t >> 20 & 63) | (t >> 34 & 7) << 8 | (((t >> 20 & 63) >= 0x13) ? (t >> 51 & 15) << 12 | (t >> 55 & 1) << 16 : 0);
+    uint64_t al = (prim & 0x40) ? gr[0x42 + cx] : ~0ull, cp = (prim & 0x10) ? gr[8 + cx] & 15 : 0, t1 = (prim & 0x10) ? gr[0x14 + cx] & 0x1E0 : 0;
+    uint32_t i = 0;
+    prim &= 0x3FF;
+    for (; i < ncen; i++)
+        if (cen[i].prog == prog_now && cen[i].prim == prim && cen[i].tex == t && cen[i].test == gr[0x47 + cx] && cen[i].alpha == al &&
+            cen[i].frame == gr[0x4C + cx] && cen[i].zbuf == gr[0x4E + cx] && cen[i].clamp == cp && cen[i].tex1 == t1) break;
+    if (i == 4096) return;
+    if (i == ncen) {
+        ncen++;
+        cen[i].prog = prog_now; cen[i].prim = prim; cen[i].tex = t; cen[i].test = gr[0x47 + cx]; cen[i].alpha = al;
+        cen[i].frame = gr[0x4C + cx]; cen[i].zbuf = gr[0x4E + cx]; cen[i].clamp = cp; cen[i].tex1 = t1; cen[i].n = 0;
+    }
+    cen[i].n++;
+}
+
 static void draw(const V *v, int n)
 {
     uint32_t prim = gr[0x1A] & 1 ? (uint32_t)gr[0] : (uint32_t)((gr[0] & 7) | (gr[0x1B] & 0x7F8));
     int type = gr[0] & 7, cx = prim >> 9 & 1;
     st.prims[type]++;
     if (!gsr_draw) return;
+    if (gsr_census) census(prim, cx);
     if (gsr_log > 0) {
         gsr_log--;
         LOG("gs_ref: prim %x n %d:", prim, n);
@@ -609,6 +633,7 @@ static void vu1_run(uint32_t pc)
     if (!gsr_draw) return;                               /* programs only draw: what they leave behind is sent again each frame */
     if (gsr_on_run) gsr_on_run(pc, vum, vup, top_);
     st.prog[pc & 2047]++;
+    prog_now = pc & 2047;
     vf[0].w[0] = vf[0].w[1] = vf[0].w[2] = 0; vf[0].f[3] = 1.0f;
     for (int guard = 0; guard < 200000; guard++) {
         uint32_t lo, up;
@@ -745,12 +770,13 @@ end:
 
 /* ================================================================== VIF1 */
 static struct { uint32_t cl, wl, base, ofst, tops, dbf, itops, mask, row[4], col[4], mode; } vif = {.cl = 1, .wl = 1};
-static uint32_t *vbuf;
+static uint32_t *vbuf, *vsrc;                            /* words waiting, and where each came from */
 static uint32_t vn, vcap;
-static void vif_words(const void *p, uint32_t n)
+static void vif_words(const void *p, uint32_t n, uint32_t from)
 {
-    if (vn + n > vcap) { vcap = (vn + n) * 2; vbuf = realloc(vbuf, vcap * 4); }
+    if (vn + n > vcap) { vcap = (vn + n) * 2; vbuf = realloc(vbuf, vcap * 4); vsrc = realloc(vsrc, vcap * 4); }
     memcpy(vbuf + vn, p, n * 4);
+    if (gsr_vif) for (uint32_t i = 0; i < n; i++) vsrc[vn + i] = from + 4 * i;
     vn += n;
 }
 static void start(uint32_t pc)
@@ -808,6 +834,11 @@ static void vif_parse(void)
         }
         if (i + 1 + n > vn) break;
         const uint32_t *p = vbuf + i + 1;
+        if (gsr_vif && w) {
+            fprintf(gsr_vif, "%08x %08x tops %03x cl %u/%u:", vsrc[i], w, vif.tops, vif.cl, vif.wl);
+            for (uint32_t k = 0; k < n && k < 24; k++) fprintf(gsr_vif, " %08x", p[k]);
+            fprintf(gsr_vif, "%s\n", n > 24 ? " ..." : "");
+        }
         switch (cmd) {
         case 0x00: case 0x06: case 0x07: case 0x10: case 0x11: case 0x13: break;
         case 0x01: vif.cl = imm & 255; vif.wl = imm >> 8; break;
@@ -829,6 +860,7 @@ static void vif_parse(void)
         i += 1 + n;
     }
     memmove(vbuf, vbuf + i, (vn - i) * 4);
+    if (gsr_vif) memmove(vsrc, vsrc + i, (vn - i) * 4);
     vn -= i;
 }
 
@@ -843,20 +875,21 @@ static void send(int ch, uint32_t a, uint32_t n)
 {
     const uint8_t *p = qmem(a);
     if (!p || !n) return;
-    if (ch == 1) vif_words(p, n * 4);
+    if (ch == 1) vif_words(p, n * 4, a);
     else for (uint32_t k = 0; k < n;) { uint32_t u = gifq(&gif[3], p + 16 * k, n - k); if (!u) break; k += u; }
 }
 void gsr_dma(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)
 {
     int mode = chcr >> 2 & 3, tte = chcr >> 6 & 1, asp = 0;
     uint32_t ret[2];
+    if (gsr_vif) fprintf(gsr_vif, "dma %d chcr %x madr %08x qwc %x tadr %08x\n", ch, chcr, madr, qwc, tadr);
     if (ch == 1 && !(chcr & 1)) return;                  /* VIF1 -> memory */
     send(ch, madr, qwc);
     if (mode == 1)
         for (int guard = 0; guard < 200000; guard++) {
             const uint8_t *t = qmem(tadr);
             if (!t) break;
-            uint32_t w[4];
+            uint32_t w[4], tadr0 = tadr;
             memcpy(w, t, 16);
             uint32_t n = w[0] & 0xFFFF, id = w[0] >> 28 & 7, a = w[1], data = tadr + 16;
             int end = 0;
@@ -869,11 +902,11 @@ void gsr_dma(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)
             case 6: if (asp) tadr = ret[--asp]; else end = 1; break;
             default: end = 1;
             }
-            if (tte && ch == 1) vif_words(w + 2, 2);
+            if (tte && ch == 1) vif_words(w + 2, 2, tadr0 + 8);
             send(ch, data, n);
             if (end || ((w[0] >> 31) && (chcr & 0x80))) break;
         }
-    if (ch == 1) vif_parse();
+    if (ch == 1) { prog_now = 0; vif_parse(); prog_now = 0; }
 }
 
 /* ================================================================== output */
@@ -906,6 +939,12 @@ void gsr_stats(void)
         st.prims[3], st.prims[4], st.prims[5], st.prims[6], st.tris, (unsigned long long)st.pix, st.xgkick, st.img);
     for (int i = 0; i < 2048; i++) if (st.prog[i]) LOG(" %03x:%u", i, st.prog[i]);
     LOG("\n");
+    if (gsr_census)
+        for (uint32_t i = 0; i < ncen; i++)
+            LOG("census %03x prim %03x tex %05llx clamp %llx filter %03llx test %05llx alpha %llx frame %llx zbuf %llx: %u\n", cen[i].prog, cen[i].prim,
+                (unsigned long long)cen[i].tex, (unsigned long long)cen[i].clamp, (unsigned long long)cen[i].tex1, (unsigned long long)cen[i].test,
+                (unsigned long long)cen[i].alpha, (unsigned long long)cen[i].frame, (unsigned long long)cen[i].zbuf, cen[i].n);
+    ncen = 0;
     uint32_t u = st.unknown;
     memset(&st, 0, sizeof st);
     st.unknown = u;
