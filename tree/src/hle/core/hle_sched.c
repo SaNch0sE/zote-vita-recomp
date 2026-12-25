@@ -440,6 +440,29 @@ int hle_alarm_cancel(int id)
     return -1;
 }
 
+/* TerminateThread: another thread, whatever it was doing, is dormant from now on. Its host stack is abandoned where it
+   stood; StartThread makes a new context on it. */
+int hle_terminate_thread(int id)
+{
+    HleThread *t = hle_thread(id);
+    if (!t || t == hle_cur || t->status == TS_DORMANT) return -1;
+    if (t->status == TS_READY) rq_remove(t);
+    if (t->status == TS_WAIT && t->wait_kind == WK_SEMA) {
+        HleSema *s = &hle_semas[t->wait_id];
+        HleThread **pp = &s->waiters;
+        while (*pp && *pp != t) pp = &(*pp)->next;
+        if (*pp) { *pp = t->next; s->nwait--; }
+    }
+    for (int i = 0; i < MAX_ALARMS; i++)
+        if (alarms[i].used && alarms[i].kind == ALARM_THREAD_DELAY && alarms[i].thread == id) alarms[i].used = 0;
+    hle_pz_thread_reset(id);
+    t->status = TS_DORMANT;
+    t->wait_kind = WK_NONE;
+    t->next = NULL;
+    t->host_started = 0;
+    return id;
+}
+
 /* ------------------------------------------------------------------ time and events */
 static uint64_t frame_cycles(void) { return EE_HZ / (uint64_t)hle_vblank_hz; }
 

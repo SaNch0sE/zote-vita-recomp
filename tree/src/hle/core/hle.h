@@ -168,6 +168,7 @@ int hle_create_thread(uint32_t entry, uint32_t stack, uint32_t stack_size, uint3
                       uint32_t option);
 int hle_start_thread(int id, uint32_t arg);
 void hle_exit_thread(void) __attribute__((noreturn));
+int hle_terminate_thread(int id);    /* another thread becomes dormant; -1: no such thread, dormant already, or itself */
 void hle_block(int kind, int id);   /* current thread waits (WK_*) until hle_wake */
 void hle_make_ready(HleThread *t);
 void hle_reschedule(void);          /* switch to the highest-priority ready thread if it outranks the current one */

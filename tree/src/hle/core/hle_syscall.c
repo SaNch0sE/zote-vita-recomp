@@ -146,13 +146,10 @@ static void sys_entry(R5900Ctx *c)
     case 36:
         hle_cur->status = TS_FREE;
         hle_exit_thread();
-    case 37: case -38: {                                     /* TerminateThread(tid) */
-        HleThread *t = hle_thread((int)a0);
-        if (!t || t == hle_cur) { r = -1; break; }
-        LOG("TerminateThread(%d) - only allowed on waiting/ready threads\n", (int)a0);
-        r = -1;
+    case 37: case -38:                                       /* TerminateThread(tid) */
+        r = hle_terminate_thread((int)a0);
+        LOG("TerminateThread(%d) = %d\n", (int)a0, r);
         break;
-    }
     case 41: case -42:                                       /* ChangeThreadPriority(tid, prio) */
         r = hle_change_priority((int)a0, (int)a1);
         if (n > 0) hle_reschedule();
