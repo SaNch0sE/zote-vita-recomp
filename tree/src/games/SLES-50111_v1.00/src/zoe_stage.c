@@ -1,0 +1,70 @@
+/* zoe_stage.c - the stage programs (stage/<x>/<x>.bin of ZOE.DAT).
+ *
+ * Each stage brings a small program, loaded to the heap, that tells the engine which object types the stage uses:
+ * straight-line code, one call to clear the list and one call per type with (name hash, constructor), all constants. The
+ * constructors are in the main program. Nothing of it needs translating: the few instructions such code is made of are
+ * carried out here, and any other instruction stops the run. */
+#include "hle.h"
+
+static uint32_t stage_pc;
+static uint32_t stage_calls, stage_runs;
+
+static void stage_run(R5900Ctx *c)
+{
+    uint32_t pc = stage_pc, target = 0;                  /* target: the call or return whose delay slot is next */
+    uint32_t ra = (uint32_t)c->r[31].d[0];
+    LOG("stage program at %08x\n", pc);
+    stage_runs++;
+    for (int guard = 0; guard < 0x4000; guard++, pc += 4) {
+        uint32_t w = gw(pc), rs = w >> 21 & 31, rt = w >> 16 & 31, jump = target;
+        uint64_t imm = (uint64_t)(int64_t)(int16_t)w, v;
+        target = 0;
+        if (w == 0) {
+        } else if (w >> 26 == 0x0F && rs == 0) {                                  /* lui */
+            c->r[rt].d[0] = (uint64_t)(int64_t)(int32_t)(w << 16);
+        } else if (w >> 26 == 0x09) {                                             /* addiu */
+            v = (uint64_t)(int64_t)(int32_t)((uint32_t)c->r[rs].d[0] + (uint32_t)imm);
+            if (rt) c->r[rt].d[0] = v;
+        } else if (w >> 26 == 0x0D) {                                             /* ori */
+            if (rt) c->r[rt].d[0] = c->r[rs].d[0] | (w & 0xFFFFu);
+        } else if (w >> 26 == 0x37 && rs == 29) {                                 /* ld from the stack */
+            gcopy_in(&c->r[rt].d[0], (uint32_t)(c->r[29].d[0] + imm), 8);
+        } else if (w >> 26 == 0x3F && rs == 29) {                                 /* sd to the stack */
+            gcopy_out((uint32_t)(c->r[29].d[0] + imm), &c->r[rt].d[0], 8);
+        } else if (!jump && (w >> 26 == 0x03 || w >> 26 == 0x02)) {               /* jal, j (a tail call) */
+            target = (pc & 0xF0000000u) | (w & 0x03FFFFFFu) << 2;
+            if (w >> 26 == 0x03) c->r[31].d[0] = pc + 8;
+        } else if (!jump && w == 0x03E00008u) {                                   /* jr ra */
+            target = 1;
+        } else
+            hle_die(c, "stage program: instruction %08x at %08x", w, pc);
+        if (!jump) continue;
+        if (jump == 1) return;
+        int tail = gw(pc - 4) >> 26 == 0x02;
+        if (jump >= HLE_BSS_END) hle_die(c, "stage program: call to %08x at %08x", jump, pc - 4);
+        stage_calls++;
+        rc_dispatch(c, jump);
+        if (tail) return;
+    }
+    hle_die(c, "stage program: no end (return address %08x)", ra);
+}
+
+static rc_fn stage_lookup(uint32_t a)
+{
+    stage_pc = a;
+    return stage_run;
+}
+
+/* every address above the program is the heap: code there is a stage program */
+void hle_pack_boot_init(void)
+{
+    rc_overlay_lookup[1] = stage_lookup;
+    rc_overlay_current = 1;
+    rc_overlay_lo = HLE_BSS_END;
+    rc_overlay_hi = hle_ram_end;
+}
+
+void hle_pack_report(void)
+{
+    LOG("stage programs: %u runs, %u calls\n", stage_runs, stage_calls);
+}
