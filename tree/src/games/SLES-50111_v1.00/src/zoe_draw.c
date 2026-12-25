@@ -385,7 +385,9 @@ static Q vum[1024] __attribute__((aligned(16)));
 static ZdConst K;                                        /* what programs 015 and 000 have loaded */
 static uint32_t main_prog, skip;                         /* skip: MSCNTs that belong to a batch already done */
 static struct { uint32_t cl, wl, base, ofst, tops, dbf, mask, row[4], col[4], mode; } vif = {.cl = 1, .wl = 1};
-static union { ZdVertI i[256]; ZdVertF f[256]; } cur, prev;
+static union Verts { ZdVertI i[256]; ZdVertF f[256]; } bufs[2], *pcur = &bufs[0], *pprev = &bufs[1];      /* this batch's, the one's before */
+#define cur (*pcur)
+#define prev (*pprev)
 static uint16_t idx[768];
 static ZdDraw last;                                      /* the batch before: reflections draw it again */
 static uint32_t last_n;
@@ -535,7 +537,9 @@ static void batch(uint32_t top, int bones, uint32_t b0, uint32_t b1, int morph)
     zd_stats.batches++; zd_stats.verts += n; zd_stats.tris += d.nidx / 3;
     if (d.nidx) zd_be_draw(&d, &cur, idx);
     zd_at = ZD_AT_BATCH;
-    prev = cur; last = d; last_n = n;
+    union Verts *t = pcur;
+    pcur = pprev; pprev = t;                             /* (9 KB: a copy of it for each batch was a quarter of all the time) */
+    last = d; last_n = n;
     zd_at = ZD_AT_LISTS;
 }
 
