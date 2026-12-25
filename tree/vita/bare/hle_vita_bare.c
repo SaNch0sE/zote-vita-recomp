@@ -1,0 +1,450 @@
+/* hle_vita_bare.c - the PS Vita platform layer for a pack without a Vita renderer yet: runs the game's logic, draws
+ * nothing. For timing and for checking the translation on the real CPU; bare/build.py makes the VPK.
+ *
+ * Contexts, files, ELF loading and arguments are those of vita/hle/hle_vita.c, without what belongs to the San Andreas
+ * pack (screen, controls, sound, sampler). Different here:
+ *   - the guest RAM is its own memory block, aligned to 1 MB
+ *   - memory card: hle/host/hle_mcfs_host.c, whose clock is virtual time, so a run repeats exactly like on the PC
+ *   - the clocks are left alone (--clock 1 sets 444/222/222/166) and logged
+ *   - <root>result.txt is written last: the exit code, for a script waiting on the PC
+ */
+#include <errno.h>
+#include <malloc.h>
+#include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ucontext.h>
+#include <psp2/io/fcntl.h>
+#include <psp2/io/stat.h>
+#include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/sysmem.h>
+#include <psp2/kernel/threadmgr.h>
+#include <psp2/power.h>
+#include <psp2/sysmodule.h>
+#include "hle.h"
+#include "hle_memcard.h"
+#include "hle_prof.h"
+
+#ifndef VITA_ROOT
+#error "VITA_ROOT: the data folder with a trailing slash (bare/build.py)"
+#endif
+#define VITA_STACK_MAIN   (2u << 20)          /* guest thread 1 */
+#define VITA_STACK_THREAD (256u << 10)        /* every other guest thread */
+#define VITA_MAX_OPEN     24
+#define RAM_GUARD         (1u << 20)          /* mapped memory before and after the guest RAM */
+
+int _newlib_heap_size_user = 64 * 1024 * 1024;
+unsigned int sceUserMainThreadStackSize = 1024 * 1024;
+
+_Static_assert(offsetof(ucontext_t, vfp) == 40 && offsetof(ucontext_t, fpscr) == 104 &&
+               offsetof(ucontext_t, uc_stack) == 112, "vita_ucontext.S layout");
+
+static FILE *logf_;
+static uint64_t t0_us;
+static const char *disc_usage_path;
+static int stuck_seconds = 60, set_clocks;
+
+static void note(const char *file, const char *s, int flags)
+{
+    char p[128];
+    snprintf(p, sizeof p, VITA_ROOT "%s", file);
+    SceUID fd = sceIoOpen(p, SCE_O_WRONLY | SCE_O_CREAT | flags, 0666);
+    if (fd >= 0) { sceIoWrite(fd, s, strlen(s)); sceIoClose(fd); }
+}
+static void early_note(const char *s) { note("early.txt", s, SCE_O_APPEND); }   /* before the log is open */
+
+/* ------------------------------------------------------------------ time: never paced */
+double hle_host_seconds(void) { return (double)(sceKernelGetProcessTimeWide() - t0_us) / 1e6; }
+uint64_t hle_plat_pace_now_us(void) { return sceKernelGetProcessTimeWide() - t0_us; }
+void hle_plat_pace_adjust(int64_t us) { (void)us; }
+void hle_plat_pace(uint64_t vtime) { (void)vtime; }
+
+/* ------------------------------------------------------------------ logging */
+void hle_plat_log_write(const char *s, size_t n) { if (logf_) fwrite(s, 1, n, logf_); }
+void hle_plat_log_flush(void) { if (logf_) fflush(logf_); }
+void hle_plat_milestone(const char *line) { (void)line; }
+void hle_plat_result_line(const char *line) { (void)line; }
+int hle_plat_shot(const char *tag, char *why, unsigned why_n)
+{
+    (void)tag;
+    if (why && why_n) snprintf(why, why_n, "no screen");
+    return -1;
+}
+
+/* ------------------------------------------------------------------ profiler */
+int hle_plat_hw_totals(uint64_t tot[20], uint64_t *us) { (void)tot; (void)us; return 0; }
+int hle_plat_hw_door(uint32_t raw[20]) { (void)raw; return 0; }
+void *hle_plat_prof_alloc(size_t n) { return malloc(n); }
+int hle_plat_write_file(const char *name, const void *data, size_t n)
+{
+    char p[256];
+    snprintf(p, sizeof p, VITA_ROOT "%s", name);
+    FILE *f = fopen(p, "wb");
+    if (!f) return -1;
+    size_t w = fwrite(data, 1, n, f);
+    return fclose(f) == 0 && w == n ? 0 : -1;
+}
+
+/* input: --pad, as on the host */
+#define MAX_PAD_EV 512
+static struct { double t0, t1; uint16_t m; int lx, ly; } pad_ev[MAX_PAD_EV];
+static int n_pad_ev;
+static void pad_script(const char *s)
+{
+    while (*s && n_pad_ev < MAX_PAD_EV) {
+        double a, b;
+        unsigned m, x, y;
+        int n = 0;
+        if (sscanf(s, "%lf-%lf:%x%n", &a, &b, &m, &n) != 3) break;
+        pad_ev[n_pad_ev].t0 = a;
+        pad_ev[n_pad_ev].t1 = b;
+        pad_ev[n_pad_ev].m = (uint16_t)m;
+        pad_ev[n_pad_ev].lx = pad_ev[n_pad_ev].ly = -1;
+        s += n;
+        if (*s == '@' && sscanf(s, "@%x,%x%n", &x, &y, &n) == 2) {
+            pad_ev[n_pad_ev].lx = (int)(x & 0xFF);
+            pad_ev[n_pad_ev].ly = (int)(y & 0xFF);
+            s += n;
+        }
+        n_pad_ev++;
+        if (*s == ',') s++;
+    }
+    if (*s) { early_note("--pad: not understood, or too many events: "); early_note(s); sceKernelExitProcess(2); }
+}
+uint16_t hle_plat_pad_read(uint8_t sticks[4])
+{
+    double t = (double)hle_vtime / EE_HZ;
+    uint16_t m = 0;
+    for (int i = 0; i < n_pad_ev; i++)
+        if (t >= pad_ev[i].t0 && t < pad_ev[i].t1) {
+            m |= pad_ev[i].m;
+            if (pad_ev[i].lx >= 0) { sticks[2] = (uint8_t)pad_ev[i].lx; sticks[3] = (uint8_t)pad_ev[i].ly; }
+        }
+    static uint16_t last;
+    static uint8_t last_lx = 0x80, last_ly = 0x80;
+    if (m != last || sticks[2] != last_lx || sticks[3] != last_ly)
+        LOG("pad (script): buttons %04x left stick %02x,%02x at vtime %.3f s, frame %llu\n", m, sticks[2], sticks[3],
+            t, (unsigned long long)hle_frame);
+    last = m;
+    last_lx = sticks[2];
+    last_ly = sticks[3];
+    return m;
+}
+
+/* ------------------------------------------------------------------ stacks / coroutines */
+static size_t stack_clamp(size_t size)
+{
+    if (size >= HLE_STACK_MAIN) return VITA_STACK_MAIN;
+    if (size > VITA_STACK_THREAD) return VITA_STACK_THREAD;
+    return size;
+}
+
+#define STACK_PAINT 0xA5u
+void *hle_plat_stack_alloc(size_t size)
+{
+    size = stack_clamp(size);
+    void *p = memalign(16, size);
+    if (!p) { LOG("FATAL: no memory for a %zu-byte host stack\n", size); hle_exit(4); }
+    memset(p, STACK_PAINT, size);                           /* painted: hle_plat_stack_used */
+    return p;
+}
+
+size_t hle_plat_stack_used(void *stack, size_t size)
+{
+    size = stack_clamp(size);
+    const uint8_t *b = (const uint8_t *)stack;
+    size_t i = 0;
+    while (i < size && b[i] == STACK_PAINT) i++;
+    return size - i;
+}
+
+void hle_plat_ctx_make(hle_hostctx *ctx, void *stack, size_t size, void (*fn)(void))
+{
+    getcontext(ctx);
+    ctx->uc_stack.ss_sp = stack;
+    ctx->uc_stack.ss_size = stack_clamp(size);
+    ctx->uc_link = NULL;
+    makecontext(ctx, fn, 0);
+}
+
+void hle_plat_ctx_swap(hle_hostctx *save, hle_hostctx *load) { swapcontext(save, load); }
+
+void vita_ucontext_fail(const char *what, int rc)
+{
+    char b[128];
+    snprintf(b, sizeof b, "FATAL: %s failed %08x\n", what, (unsigned)rc);
+    early_note(b);
+    LOG("%s", b);
+    hle_plat_log_flush();
+    for (;;) sceKernelExitProcess(6);
+}
+
+void vita_ucontext_returned(void)
+{
+    LOG("FATAL: a host context function returned\n");
+    hle_set_exit_reason("host context returned");
+    hle_exit(6);
+    for (;;) sceKernelExitProcess(6);
+}
+
+void *hle_plat_big_alloc(size_t size)
+{
+    void *p = calloc(1, size);
+    if (!p) { LOG("FATAL: out of memory (%zu bytes)\n", size); hle_exit(4); }
+    return p;
+}
+
+/* ------------------------------------------------------------------ files (read-only; opened on first use) */
+#define MAX_FILES 1024
+static struct { char *path; SceUID fd; uint64_t last; } files[MAX_FILES];
+static int nfiles, nopen;
+static uint64_t use_clock;
+
+static SceUID file_fd(int h)
+{
+    if (files[h].fd >= 0) { files[h].last = ++use_clock; return files[h].fd; }
+    if (nopen >= VITA_MAX_OPEN) {                            /* close the least recently used */
+        int lru = -1;
+        for (int i = 0; i < nfiles; i++)
+            if (files[i].fd >= 0 && (lru < 0 || files[i].last < files[lru].last)) lru = i;
+        if (lru >= 0) { sceIoClose(files[lru].fd); files[lru].fd = -1; nopen--; }
+    }
+    SceUID fd = sceIoOpen(files[h].path, SCE_O_RDONLY, 0);
+    if (fd < 0) {
+        static int warned;
+        if (!warned++) LOG("vita io: disc sceIoOpen %s failed %08x (%d of ours open)\n", files[h].path, (unsigned)fd, nopen);
+        return fd;
+    }
+    files[h].fd = fd;
+    files[h].last = ++use_clock;
+    nopen++;
+    return fd;
+}
+
+int hle_plat_open(const char *path)
+{
+    if (nfiles >= MAX_FILES) return -1;
+    SceIoStat st;
+    if (sceIoGetstat(path, &st) < 0) return -1;              /* the host open() fails for a missing file too */
+    files[nfiles].path = strdup(path);
+    files[nfiles].fd = -1;
+    return nfiles++;
+}
+
+int64_t hle_plat_pread(int h, uint64_t off, void *dst, uint32_t n)
+{
+    if (h < 0 || h >= nfiles) return -1;
+    SceUID fd = file_fd(h);
+    if (fd < 0) return -1;
+    return sceIoPread(fd, dst, n, (SceOff)off);
+}
+
+int64_t hle_plat_size(int h)
+{
+    if (h < 0 || h >= nfiles) return -1;
+    SceIoStat st;
+    if (sceIoGetstat(files[h].path, &st) < 0) return -1;
+    return st.st_size;
+}
+
+const char *hle_plat_disc_root(void) { return ""; }
+
+/* timegm (newlib-vita has none; inc/vita_compat.h declares it): UTC broken-down time -> seconds since 1970 */
+time_t timegm(struct tm *tm)
+{
+    static const int cum[12] = {0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334};
+    long y = tm->tm_year + 1900L, m = tm->tm_mon;
+    y += m / 12; m %= 12; if (m < 0) { m += 12; y--; }
+    long leaps = (y - 1) / 4 - (y - 1) / 100 + (y - 1) / 400 - (1969 / 4 - 1969 / 100 + 1969 / 400);
+    long days = (y - 1970) * 365 + leaps + cum[m] + (m > 1 && ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0)) +
+                tm->tm_mday - 1;
+    return (time_t)(((days * 24 + tm->tm_hour) * 60 + tm->tm_min) * 60 + tm->tm_sec);
+}
+
+/* ------------------------------------------------------------------ diagnostics */
+const char *hle_plat_fn_name(void *pc) { (void)pc; return NULL; }
+void hle_plat_backtrace(void) { }
+void hle_plat_note_mmio(void *ra, uint32_t a) { (void)ra; (void)a; }
+void hle_alias_check(uint32_t a) { (void)a; }
+
+void hle_plat_exit(int code)
+{
+    hle_disc_usage_dump(disc_usage_path);
+    if (logf_) { fflush(logf_); fclose(logf_); logf_ = NULL; }
+    char b[32];
+    snprintf(b, sizeof b, "exit %d\n", code);
+    note("result.txt", b, SCE_O_TRUNC);
+    sceKernelExitProcess(code);
+    for (;;) sceKernelDelayThread(1000000);
+}
+
+/* ends the program when the guest reaches no safe point for --stuck-seconds; keeps the console awake */
+static int watchdog_thread(SceSize args, void *argp)
+{
+    (void)args; (void)argp;
+    uint64_t last = 0;
+    double last_change = 0;
+    for (;;) {
+        sceKernelDelayThread(1000000);
+        sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DEFAULT);
+        double now = hle_host_seconds();
+        if (hle_progress != last) { last = hle_progress; last_change = now; }
+        if (now - last_change < stuck_seconds && now < hle_max_seconds + 30) continue;
+        char b[128];
+        snprintf(b, sizeof b, "exit 7: %s, last loop at %08x, thread %d\n",
+                 now - last_change >= stuck_seconds ? "stuck" : "past the time limit", (unsigned)hle_where,
+                 hle_cur ? hle_cur->id : -1);
+        note("result.txt", b, SCE_O_TRUNC);
+        sceKernelExitProcess(7);                             /* the log keeps what was flushed */
+    }
+    return 0;
+}
+
+static void start_watchdog(void)
+{
+    SceUID t = sceKernelCreateThread("ps2rc_watchdog", watchdog_thread, 0x10000100, 0x10000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
+    if (t >= 0) sceKernelStartThread(t, 0, NULL);
+    else LOG("watchdog thread not created (%08x)\n", (unsigned)t);
+}
+
+/* ------------------------------------------------------------------ ELF loading (as the host) */
+static int load_elf(const char *path, uint32_t *entry)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    uint8_t eh[52];
+    if (fread(eh, 1, 52, f) != 52 || memcmp(eh, "\x7f" "ELF", 4) != 0) { fclose(f); return 0; }
+    uint32_t phoff, e;
+    uint16_t phentsize, phnum;
+    memcpy(&e, eh + 24, 4);
+    memcpy(&phoff, eh + 28, 4);
+    memcpy(&phentsize, eh + 42, 2);
+    memcpy(&phnum, eh + 44, 2);
+    for (int i = 0; i < phnum; i++) {
+        uint32_t ph[8];
+        fseek(f, phoff + i * phentsize, SEEK_SET);
+        if (fread(ph, 4, 8, f) != 8) { fclose(f); return 0; }
+        if (ph[0] != 1 || ph[4] == 0) continue;
+        if (ph[2] + ph[5] > hle_ram_end) { fclose(f); return 0; }
+        fseek(f, ph[1], SEEK_SET);
+        if (fread(hle_ram + ph[2], 1, ph[4], f) != ph[4]) { fclose(f); return 0; }
+        LOG("loaded segment %08x filesz %x memsz %x\n", ph[2], ph[4], ph[5]);
+    }
+    fclose(f);
+    *entry = e;
+    return 1;
+}
+
+/* ------------------------------------------------------------------ arguments: <root>args.txt or defaults */
+#define MAX_ARGS 128                             /* 64 was nearly full (59 used) */
+static char *argv_buf[MAX_ARGS];
+static int load_args(void)
+{
+    int n = 0;
+    argv_buf[n++] = "ps2rc_vita";
+    FILE *f = fopen(VITA_ROOT "args.txt", "r");
+    if (f) {
+        static char line[32768];                       /* a long --pad script */
+        while (n < MAX_ARGS - 1 && fgets(line, sizeof line, f)) {
+            size_t l = strcspn(line, "\r\n");
+            line[l] = 0;
+            char *s = line;
+            while (*s == ' ' || *s == '\t') s++;
+            if (!*s || *s == '#') continue;
+            char *sp = strchr(s, ' ');                       /* "--opt value" on one line: two arguments */
+            if (sp && s[0] == '-') { *sp = 0; argv_buf[n++] = strdup(s); s = sp + 1; while (*s == ' ') s++; }
+            if (*s && n < MAX_ARGS - 1) argv_buf[n++] = strdup(s);
+        }
+        fclose(f);
+        return n;
+    }
+    static const char *def[] = {
+        "--elf", VITA_ROOT HLE_PACK_BOOT_ELF, "--disc", VITA_ROOT "disc", "--discmap", VITA_ROOT "discmap.txt",
+        "--log", VITA_ROOT "session.log", "--mainloop-limit", "500",
+    };
+    for (unsigned i = 0; i < sizeof def / sizeof def[0]; i++) argv_buf[n++] = (char *)def[i];
+    return n;
+}
+
+static uint8_t *alloc_ram(void)
+{
+    SceKernelAllocMemBlockOpt opt;
+    memset(&opt, 0, sizeof opt);
+    opt.size = sizeof opt;
+    opt.attr = SCE_KERNEL_ALLOC_MEMBLOCK_ATTR_HAS_ALIGNMENT;
+    opt.alignment = 1u << 20;
+    SceUID uid = sceKernelAllocMemBlock("guest_ram", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW, HLE_RAM_SIZE + 2 * RAM_GUARD, &opt);
+    void *b = NULL;
+    if (uid < 0 || sceKernelGetMemBlockBase(uid, &b) < 0) { LOG("guest RAM block: %08x\n", (unsigned)uid); return NULL; }
+    return (uint8_t *)b + RAM_GUARD;                        /* new blocks are zeroed */
+}
+
+int main(void)
+{
+    t0_us = sceKernelGetProcessTimeWide();
+    sceIoMkdir(VITA_ROOT, 0777);
+    sceIoRemove(VITA_ROOT "early.txt");
+    sceIoRemove(VITA_ROOT "result.txt");
+    early_note("start\n");
+    int argc = load_args();
+    char **argv = argv_buf;
+    const char *disc = NULL, *discmap = NULL, *logpath = NULL;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--elf") && i + 1 < argc) hle_elf_path = argv[++i];
+        else if (!strcmp(argv[i], "--disc") && i + 1 < argc) disc = argv[++i];
+        else if (!strcmp(argv[i], "--discmap") && i + 1 < argc) discmap = argv[++i];
+        else if (!strcmp(argv[i], "--log") && i + 1 < argc) logpath = argv[++i];
+        else if (!strcmp(argv[i], "--max-seconds") && i + 1 < argc) hle_max_seconds = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--max-frames") && i + 1 < argc) hle_max_frames = strtoull(argv[++i], 0, 10);
+        else if (!strcmp(argv[i], "--mainloop-limit") && i + 1 < argc) hle_opt_mainloop_limit = strtoull(argv[++i], 0, 10);
+        else if (!strcmp(argv[i], "--verbose") && i + 1 < argc) hle_verbose = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--stuck-seconds") && i + 1 < argc) stuck_seconds = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--pad") && i + 1 < argc) pad_script(argv[++i]);
+        else if (!strcmp(argv[i], "--memcard") && i + 1 < argc) hle_mc_host_dir = argv[++i];
+        else if (!strcmp(argv[i], "--clock") && i + 1 < argc) set_clocks = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--disc-usage") && i + 1 < argc) disc_usage_path = argv[++i];
+        else if (!strcmp(argv[i], "--prof")) hle_pz_opt_on = 1;
+        else if (hle_pack_host_arg && hle_pack_host_arg(argc, argv, &i)) ;
+        else { early_note("unknown argument: "); early_note(argv[i]); sceKernelExitProcess(2); }
+    }
+    if (!hle_elf_path || !disc || !discmap) { early_note("missing --elf/--disc/--discmap\n"); sceKernelExitProcess(2); }
+    logf_ = fopen(logpath ? logpath : VITA_ROOT "session.log", "w");
+    if (!logf_) { early_note("cannot open the log\n"); sceKernelExitProcess(4); }
+    setvbuf(logf_, NULL, _IOFBF, 64 << 10);
+    int rc = sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_0);
+    LOG("vita: game thread on core 0: %08x\n", (unsigned)rc);
+    if (set_clocks) {
+        scePowerSetArmClockFrequency(444);
+        scePowerSetBusClockFrequency(222);
+        scePowerSetGpuClockFrequency(222);
+        scePowerSetGpuXbarClockFrequency(166);
+    }
+    LOG("vita: clocks: ARM %d MHz, bus %d MHz, GPU %d MHz, GPU xbar %d MHz\n", scePowerGetArmClockFrequency(),
+        scePowerGetBusClockFrequency(), scePowerGetGpuClockFrequency(), scePowerGetGpuXbarClockFrequency());
+    /* the R5900's floating point: round toward zero (RMode 11, bits 23:22), flush to zero (bit 24) */
+    uint32_t s;
+    __asm__ volatile("vmrs %0, fpscr" : "=r"(s));
+    s |= (3u << 22) | (1u << 24);
+    __asm__ volatile("vmsr fpscr, %0" : : "r"(s));
+    if ((rc = vita_uc_init()) < 0) { LOG("SceFiber: %08x\n", (unsigned)rc); hle_plat_exit(4); }
+    hle_ram = alloc_ram();
+    if (!hle_ram) { LOG("cannot allocate guest RAM\n"); hle_plat_exit(4); }
+    uint32_t entry = 0;
+    if (!load_elf(hle_elf_path, &entry)) { LOG("cannot load ELF %s\n", hle_elf_path); hle_plat_exit(4); }
+    LOG("PS2RC Vita (no renderer): ELF %s entry %08x, disc %s, guest RAM end %08x at %p, FPSCR %08x\n", hle_elf_path,
+        entry, disc, hle_ram_end, (void *)hle_ram, (unsigned)s);
+    char mpath[512];
+    snprintf(mpath, sizeof mpath, "%s", discmap);
+    char *slash = strrchr(mpath, '/');
+    snprintf(slash ? slash + 1 : mpath, sizeof mpath - (slash ? (size_t)(slash + 1 - mpath) : 0), "iso_meta.bin");
+    if (!hle_disc_init(disc, discmap, mpath)) { LOG("cannot initialise the disc map\n"); hle_plat_exit(4); }
+    hle_set_vcallms_mode(hle_opt_vcallms);
+    hle_pz_init();
+    hle_boot_init(entry);
+    hle_plat_log_flush();
+    start_watchdog();
+    hle_sched_run();
+    LOG("scheduler returned\n");
+    hle_exit(0);
+    return 0;
+}
