@@ -298,8 +298,10 @@ void hle_plat_backtrace(void) { }
 void hle_plat_note_mmio(void *ra, uint32_t a) { (void)ra; (void)a; }
 void hle_alias_check(uint32_t a) { (void)a; }
 
+void bare_gfx_stop(void) __attribute__((weak));          /* the back end: off the GPU before the process ends */
 void hle_plat_exit(int code)
 {
+    if (bare_gfx_stop) bare_gfx_stop();
     sampler_report();
     hle_disc_usage_dump(disc_usage_path);
     if (logf_) { fflush(logf_); fclose(logf_); logf_ = NULL; }
@@ -327,6 +329,7 @@ static int watchdog_thread(SceSize args, void *argp)
                  now - last_change >= stuck_seconds ? "stuck" : "past the time limit", (unsigned)hle_where,
                  hle_cur ? hle_cur->id : -1);
         note("result.txt", b, SCE_O_TRUNC);
+        if (bare_gfx_stop) bare_gfx_stop();
         sceKernelExitProcess(7);                             /* the log keeps what was flushed */
     }
     return 0;
