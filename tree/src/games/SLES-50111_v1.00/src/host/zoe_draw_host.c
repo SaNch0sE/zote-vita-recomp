@@ -40,12 +40,39 @@ static void mix(ZdOut *r, const ZdOut *a, const ZdOut *b, float t)
     r->q = (a->q * wa + (b->q * wb - a->q * wa) * t) / w;
 }
 
+/* --draw 2: textures as the Vita gets them against the reference's memory, pixel by pixel */
+int zd_check;
+static uint32_t bad_tex, good_tex;
+static void check_texture(uint64_t t)
+{
+    static uint8_t px[1024 * 1024 * 4];
+    static struct { uint64_t t; uint32_t v, h; } seen[4096];
+    int psm = t >> 20 & 63;
+    uint32_t w = 1u << (t >> 26 & 15), h = 1u << (t >> 30 & 15), n = psm == 0x13 ? w : psm == 0x14 ? w / 2 : 4 * w, v = zd_tex_version(t), sum = 0;
+    if (w > 1024 || h > 1024) return;
+    zd_tex_read(t, px, n);
+    for (uint32_t i = 0; i < n * h; i++) sum = sum * 31 + px[i];
+    uint32_t pal[256], k = psm == 0x13 || psm == 0x14 ? zd_palette(t, pal) : 0;
+    for (uint32_t i = 0; i < k; i++) sum = sum * 31 + pal[i];
+    uint32_t slot = (uint32_t)((t * 0x9E3779B97F4A7C15ull) >> 52);
+    int wraps = (t & 0x3FFF) + n * h / 256 > 0x4000;         /* declared larger than it is: the rest is the frame buffer */
+    if (!wraps && seen[slot].t == t && seen[slot].v == v && seen[slot].h != sum) { if (!bad_tex++) LOG("zoe_draw: texture %llx changed without a new version\n", (unsigned long long)t); }
+    else good_tex++;
+    seen[slot].t = t; seen[slot].v = v; seen[slot].h = sum;
+    for (uint32_t y = 0; y < h; y += 3) for (uint32_t x = y % 5; x < w; x += 5) {
+        uint32_t a = gsr_texel_index(t, x, y), b = psm == 0x13 ? px[y * n + x] : psm == 0x14 ? px[y * n + x / 2] >> 4 * (x & 1) & 15 : a;
+        if (a != b) { if (!bad_tex++) LOG("zoe_draw: texture %llx wrong at %u,%u: %x, not %x\n", (unsigned long long)t, x, y, b, a); return; }
+    }
+}
+void zd_check_report(void) { if (zd_check) LOG("zoe_draw: textures checked %u, wrong %u\n", good_tex, bad_tex); }
+
 static uint32_t uploads_seen;
 void zd_be_draw(const ZdDraw *d, const void *verts, const uint16_t *idx)
 {
     static ZdOut o[256];
     if (!gsr_draw) return;
     GsrState g = {d->prim, d->tex0, d->clamp, d->tex1, d->alpha, d->test, d->frame, d->zbuf, d->scissor, d->xyoffset, d->texa, d->fogcol, d->colclamp, d->pabe, d->fba};
+    if (zd_check && (d->prim & 0x10)) check_texture(d->tex0);
     if (uploads_seen != zd_uploads) { uploads_seen = zd_uploads; gsr_new_clut(); }
     for (uint32_t i = 0; i < d->nverts; i++) zd_vertex(d, verts, i, &o[i]);
     if (d->kind == ZD_SCREEN) { const ZdOut *p[3] = {&o[0], &o[1], &o[2]}; emit(&g, p, (int)d->nidx); return; }

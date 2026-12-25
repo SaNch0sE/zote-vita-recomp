@@ -13,6 +13,8 @@
 
 static unsigned from, to, step, vram_at;
 static int prims, use_draw;
+extern int zd_check;                                     /* zoe_draw_host.c */
+void zd_check_report(void);
 static unsigned vif_at;
 static const char *prefix, *vram_to, *vif_to;
 
@@ -30,6 +32,7 @@ int zoe_ref_arg(int argc, char **argv, int *i)
         gsr_census = atoi(argv[++*i]);
     } else if (!strcmp(o, "--draw")) {                   /* pictures by zoe_draw.c instead */
         use_draw = atoi(argv[++*i]);
+        zd_check = use_draw == 2;
     } else if (!strcmp(o, "--vif")) {
         const char *p = strchr(argv[++*i], ':');
         if (!p) return 0;
@@ -57,6 +60,8 @@ void zoe_ref_tick(void)
         gsr_stats();
         if (use_draw) {
             LOG("zoe_draw: batches %u, vertices %u, triangles %u, unknown %u\n", zd_stats.batches, zd_stats.verts, zd_stats.tris, zd_stats.unknown);
+            zd_check_report();
+            LOG("zoe_draw: uploads %u KB, blocks changed %u\n", zd_stats.upload_bytes >> 10, zd_stats.blocks);
             memset(&zd_stats, 0, sizeof zd_stats);
         }
     }

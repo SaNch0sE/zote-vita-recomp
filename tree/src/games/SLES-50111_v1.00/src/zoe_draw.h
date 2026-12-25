@@ -36,11 +36,17 @@ typedef struct { float clip[4], s, t, q, c[4], fog; } ZdOut;    /* clip: screen 
 
 void zd_kick(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr);
 void zd_vertex(const ZdDraw *d, const void *verts, uint32_t i, ZdOut *o);   /* what the vertex shader has to do */
-extern uint32_t zd_block_version[16384];                 /* per 256 bytes of GS memory: changes with its contents */
+extern uint32_t zd_block_version[16384];                 /* per 256 bytes of GS memory: a number made from its contents */
 extern uint32_t zd_uploads;
-extern struct ZdStats { uint32_t batches, verts, tris, unknown, upload_bytes; } zd_stats;
+extern struct ZdStats { uint32_t batches, verts, tris, unknown, upload_bytes, blocks; } zd_stats;
+
+/* textures, by TEX0 */
+uint32_t zd_tex_version(uint64_t tex0);                  /* the same number: the same texture and palette contents */
+void zd_tex_read(uint64_t tex0, uint8_t *out, uint32_t stride);     /* as indices (the low half first), or RGBA8 without a palette */
+uint32_t zd_palette(uint64_t tex0, uint32_t *out);       /* 16 or 256 colours, alpha as stored; returns the number */
 
 /* the back end */
+void zd_be_flip(void) __attribute__((weak));             /* a new frame starts */
 extern uint8_t *zd_gsm;                                  /* its 4 MB of GS memory */
 void zd_be_draw(const ZdDraw *d, const void *verts, const uint16_t *idx);   /* a list of triangles or lines (ZD_SCREEN: as prim says) */
 #endif

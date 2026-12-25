@@ -317,6 +317,7 @@ void gsr_prim(const GsrState *g, const GsrVert *p, int n)
     }
     draw(v, n);
 }
+uint32_t gsr_texel_index(uint64_t t, uint32_t x, uint32_t y) { return rd(t >> 20 & 63, t & 0x3FFF, t >> 14 & 63, x, y); }
 void gsr_new_clut(void) { clut_of = 0; }
 
 static void image(const uint8_t *p, uint32_t n)           /* host -> local */

@@ -17,5 +17,6 @@ typedef struct { uint32_t prim; uint64_t tex0, clamp, tex1, alpha, test, frame, 
 typedef struct { float s, t, q; int32_t x, y; uint32_t z; uint8_t c[4]; int fog; } GsrVert;
 void gsr_prim(const GsrState *g, const GsrVert *v, int n);
 void gsr_new_clut(void);                 /* palettes may have changed */
+uint32_t gsr_texel_index(uint64_t tex0, uint32_t x, uint32_t y);
 extern uint8_t gsm[0x400000];            /* the GS memory */
 #endif
