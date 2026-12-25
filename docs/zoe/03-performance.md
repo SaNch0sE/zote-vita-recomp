@@ -61,3 +61,15 @@ Passes 3001-3250, 3251-3500, 3501-3750, 3751-4000 and 4001-4250, median ms per p
 - Profile after these steps: VU0 program 26 %, 0x459968 12 %, hardware registers 3 %
 - The PC's profile does not show this: on the PC the registers and the VU0 program look equally cheap. Use `--sample`
 - Not measured yet: Tempest, the fixed guest address
+
+## Drawing on core 1
+
+First level, passes 3000-3500, 444 MHz; `--draw 2` logs what the thread is doing, sampled from core 2.
+
+- A frame has about 3100 batches of 5 vertices, 12000 unpack commands and 14000 DMA tags. The cost is per batch, not per vertex
+- 77 to 60 ms: a 9 KB buffer was copied for each batch; now two buffers change places
+- About 1.7 ms: unpacked data is read where it lies
+- No gain, removed again: NEON for the vertices, fetching the next list piece ahead (`pld`)
+- The processor's own counters cannot be used: `libScePerf` does not load on a retail console
+- About 87 % of the batches are in called model lists, and 99.9 % of their bytes are the same as the time before. So the next
+  step: decode a model once and keep it as vertex buffers

@@ -33,7 +33,7 @@ The game runs on a real Vita (test build) up to the first fight and draws the ti
 | Area | State | Notes |
 | --- | --- | --- |
 | Game logic on core 0 | 🔶 in progress | first level 7.7 to 13.5 ms per update without drawing |
-| Drawing on core 1 | 🔶 in progress | about 75 ms per frame in the first level; menu 20 ms |
+| Drawing on core 1 | 🔶 in progress | about 60 ms per frame in the first level; menu 20 ms; next: models decoded once |
 | Core 3 (CapUnlocker) | ⬜ to do | optional; sound, disc and log there |
 | Profile-guided build | ⬜ to do |  |
 
@@ -56,4 +56,6 @@ The game runs on a real Vita (test build) up to the first fight and draws the ti
 | 2026-12-25 | title menu | core 1 | 249 ms | 4d103eb |
 | 2026-12-25 | title menu | core 1 | 20 ms | pictures by blocks |
 | 2026-12-25 | first level, passes 3000-3500 | core 1 | 75 ms | first 3D |
+| 2026-12-26 | first level, passes 3000-3500 | core 1 | 60 ms | aee90dc: vertex buffers swapped, not copied |
+| 2026-12-26 | first level, passes 3000-3500 | core 1 | 58-62 ms | 88c368c: data read where it lies |
 | 2026-12-25 | first level, passes 3001-4250, nothing drawn | core 0 | 10.4 to 13.5 ms | medians |
