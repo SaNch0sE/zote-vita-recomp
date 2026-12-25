@@ -1,0 +1,81 @@
+/* zoe_draw_host.c - zoe_draw.c's draws with the reference's pixels (gs_ref.c), to compare the two pictures. */
+#include <math.h>
+#include "hle.h"
+#include "zoe_draw.h"
+#include "gs_ref.h"
+
+uint8_t *zd_gsm = gsm;
+
+static void emit(const GsrState *g, const ZdOut *const *o, int n)
+{
+    GsrVert v[3];
+    for (int i = 0; i < n; i++) {
+        float q = 1 / o[i]->clip[3], z = o[i]->clip[2] * q;
+        v[i].s = o[i]->s; v[i].t = o[i]->t; v[i].q = o[i]->q;
+        v[i].x = (int32_t)(o[i]->clip[0] * q * 16); v[i].y = (int32_t)(o[i]->clip[1] * q * 16);
+        v[i].z = z <= 0 ? 0 : z >= 4294967040.f ? 0xFFFFFFFFu : (uint32_t)z;
+        for (int k = 0; k < 4; k++) v[i].c[k] = (uint8_t)(int32_t)o[i]->c[k];
+        v[i].fog = (int)o[i]->fog;
+    }
+    gsr_prim(g, v, n);
+}
+
+/* distance to a plane of the view: x, y within 7 times the screen (the GS's own limit is 8), z not in front of the near one */
+static float dist(const ZdOut *o, const ZdDraw *d, int p)
+{
+    static const float A[3] = {256, 128, 8384512}, B[3] = {2048, 2048, 8388608};
+    const float *a = d->to_clip ? d->k->m[0x3B] : A, *b = d->to_clip ? d->k->m[0x3C] : B, w = o->clip[3];
+    if (p == 4) return (o->clip[2] - b[2] * w) / a[2] + w;
+    float c = (o->clip[p >> 1] - b[p >> 1] * w) / a[p >> 1];
+    return 7 * w + ((p & 1) ? -c : c);
+}
+static void mix(ZdOut *r, const ZdOut *a, const ZdOut *b, float t)
+{
+    /* s, t, q are over w: linear in clip space only times w */
+    float wa = a->clip[3], wb = b->clip[3];
+    for (int k = 0; k < 4; k++) { r->clip[k] = a->clip[k] + (b->clip[k] - a->clip[k]) * t; r->c[k] = a->c[k] + (b->c[k] - a->c[k]) * t; }
+    r->fog = a->fog + (b->fog - a->fog) * t;
+    float w = r->clip[3];
+    r->s = (a->s * wa + (b->s * wb - a->s * wa) * t) / w; r->t = (a->t * wa + (b->t * wb - a->t * wa) * t) / w;
+    r->q = (a->q * wa + (b->q * wb - a->q * wa) * t) / w;
+}
+
+static uint32_t uploads_seen;
+void zd_be_draw(const ZdDraw *d, const void *verts, const uint16_t *idx)
+{
+    static ZdOut o[256];
+    if (!gsr_draw) return;
+    GsrState g = {d->prim, d->tex0, d->clamp, d->tex1, d->alpha, d->test, d->frame, d->zbuf, d->scissor, d->xyoffset, d->texa, d->fogcol, d->colclamp, d->pabe, d->fba};
+    if (uploads_seen != zd_uploads) { uploads_seen = zd_uploads; gsr_new_clut(); }
+    for (uint32_t i = 0; i < d->nverts; i++) zd_vertex(d, verts, i, &o[i]);
+    if (d->kind == ZD_SCREEN) { const ZdOut *p[3] = {&o[0], &o[1], &o[2]}; emit(&g, p, (int)d->nidx); return; }
+    g.prim = (g.prim & ~7u) | 3;
+    for (uint32_t i = 0; i + 2 < d->nidx; i += 3) {
+        const ZdOut *t[3] = {&o[idx[i]], &o[idx[i + 1]], &o[idx[i + 2]]};
+        if (d->cull) {                                   /* seen from the eye (constant 7), in the model's space */
+            const ZdVertI *a = (const ZdVertI *)verts + idx[i], *b = (const ZdVertI *)verts + idx[i + 1], *c = (const ZdVertI *)verts + idx[i + 2];
+            float e[3], f[3], v[3], s = d->fixed4 ? 1 / 16.f : 1;
+            for (int k = 0; k < 3; k++) { e[k] = (float)(b->p[k] - c->p[k]) * s; f[k] = (float)(a->p[k] - b->p[k]) * s; v[k] = c->p[k] * s - d->k->m[7][k]; }
+            float n = (e[1] * f[2] - e[2] * f[1]) * v[0] + (e[2] * f[0] - e[0] * f[2]) * v[1] + (e[0] * f[1] - e[1] * f[0]) * v[2];
+            if (n < 0) continue;
+        }
+        int out = 0;
+        if (d->kind != ZD_FLAT) for (int k = 0; k < 3; k++) for (int p = 0; p < 5; p++) out |= (dist(t[k], d, p) < 0) << p;
+        else if (t[0]->clip[3] <= 0 || t[1]->clip[3] <= 0 || t[2]->clip[3] <= 0) continue;
+        if (!out) { emit(&g, t, 3); continue; }
+        ZdOut poly[2][12];
+        int n = 3, w = 0;
+        for (int k = 0; k < 3; k++) poly[0][k] = *t[k];
+        for (int p = 4; p >= 0 && n; p--) if (out >> p & 1) {
+            int m = 0;
+            for (int k = 0; k < n; k++) {
+                const ZdOut *a = &poly[w][k], *b = &poly[w][(k + 1) % n];
+                float da = dist(a, d, p), db = dist(b, d, p);
+                if (da >= 0) poly[!w][m++] = *a;
+                if ((da >= 0) != (db >= 0)) mix(&poly[!w][m++], a, b, da / (da - db));
+            }
+            n = m; w = !w;
+        }
+        for (int k = 2; k < n; k++) { const ZdOut *q[3] = {&poly[w][0], &poly[w][k - 1], &poly[w][k]}; emit(&g, q, 3); }
+    }
+}

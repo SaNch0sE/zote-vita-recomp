@@ -1,0 +1,43 @@
+/* zoe_draw.h - from the lists the game sends to VIF1/GIF to draw calls. Portable; a back end draws them:
+ * host/zoe_draw_host.c (the reference's pixels, to compare) or the Vita's GXM one. */
+#ifndef ZOE_DRAW_H
+#define ZOE_DRAW_H
+#include <stdint.h>
+
+typedef struct { int16_t p[3], w1, n[3], w2, uv[2]; uint8_t c[4]; } ZdVertI;    /* models: as the game stores them; w1, w2 = weights */
+typedef struct { float p[3], uv[3]; uint8_t c[4]; } ZdVertF;                    /* 2D and effects */
+
+enum { ZD_LIT,        /* 017 05e 0a5 106: lights from the normal */
+       ZD_TINT,       /* 24f 27b: colour per vertex, fog */
+       ZD_TINT_POINT, /* 2d6 30e: ... and one point light */
+       ZD_FLAT,       /* 399: colour per vertex, matrix straight to the screen */
+       ZD_FLAT_CLIP,  /* 3db: colour per vertex, matrix to clip space */
+       ZD_ENV_POS,    /* 660: again the previous batch, texture position from the position */
+       ZD_ENV_NORMAL, /* 6a6: ... from the normal */
+       ZD_BEND,       /* 6e8: ... from the place on the screen, moved by the normal (the picture behind) */
+       ZD_BEND_EDGE,  /* 72b: ... stronger at the edges */
+       ZD_SCREEN };   /* primitives sent straight to the GS */
+
+typedef struct { float m[64][4]; } ZdConst;              /* VU1 data memory 0..3f, the constants of a model */
+typedef struct {
+    uint8_t kind, base, bones, fixed4, cull, to_clip;    /* to_clip: the matrix ends in clip space, constants 3b and 3c go on to the screen;
+                                                         * else it ends on the screen. base: the kind that placed the vertices; fixed4: positions in 1/16 */
+    uint8_t is_float;                                    /* ZdVertF, else ZdVertI */
+    uint32_t prim, nverts, nidx, const_gen;              /* prim: as GS PRIM; const_gen changes with *k */
+    float hdr[3][4];                                     /* the batch's own constants */
+    const ZdConst *k;
+    uint8_t bone[2];                                     /* first constant of the bone matrices */
+    uint64_t tex0, clamp, tex1, alpha, test, frame, zbuf, scissor, xyoffset, texa, fogcol, colclamp, pabe, fba;
+} ZdDraw;
+typedef struct { float clip[4], s, t, q, c[4], fog; } ZdOut;    /* clip: screen = xyz/w (GS pixels, before XYOFFSET) */
+
+void zd_kick(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr);
+void zd_vertex(const ZdDraw *d, const void *verts, uint32_t i, ZdOut *o);   /* what the vertex shader has to do */
+extern uint32_t zd_block_version[16384];                 /* per 256 bytes of GS memory: changes with its contents */
+extern uint32_t zd_uploads;
+extern struct ZdStats { uint32_t batches, verts, tris, unknown, upload_bytes; } zd_stats;
+
+/* the back end */
+extern uint8_t *zd_gsm;                                  /* its 4 MB of GS memory */
+void zd_be_draw(const ZdDraw *d, const void *verts, const uint16_t *idx);   /* a triangle list (ZD_SCREEN: as prim says) */
+#endif

@@ -3,14 +3,16 @@
  * --shots FROM-TO/STEP:PREFIX: PREFIX<pass>.ppm every STEP main-loop passes. Pixels are only drawn from 8 passes before
  * a picture (GS memory outside the frame buffers is always kept right). --prims N: logs the first N primitives
  * of each picture's last pass. --census 1: the states drawn with since the last picture. --vram PASS:FILE: the GS memory.
+ * --draw 1: the same by zoe_draw.c, what the Vita draws with.
  * --vif PASS:FILE: what is sent to VIF1 in the two passes after that one. */
 #include <stdlib.h>
 #include "hle.h"
 #include "zoe.h"
 #include "gs_ref.h"
+#include "zoe_draw.h"
 
 static unsigned from, to, step, vram_at;
-static int prims;
+static int prims, use_draw;
 static unsigned vif_at;
 static const char *prefix, *vram_to, *vif_to;
 
@@ -26,6 +28,8 @@ int zoe_ref_arg(int argc, char **argv, int *i)
         prims = atoi(argv[++*i]);
     } else if (!strcmp(o, "--census")) {
         gsr_census = atoi(argv[++*i]);
+    } else if (!strcmp(o, "--draw")) {                   /* pictures by zoe_draw.c instead */
+        use_draw = atoi(argv[++*i]);
     } else if (!strcmp(o, "--vif")) {
         const char *p = strchr(argv[++*i], ':');
         if (!p) return 0;
@@ -37,7 +41,7 @@ int zoe_ref_arg(int argc, char **argv, int *i)
         vram_at = (unsigned)atoi(argv[*i]);
         vram_to = p + 1;
     } else return 0;
-    hle_gfx_dma = gsr_dma;
+    hle_gfx_dma = use_draw ? zd_kick : gsr_dma;
     gsr_draw = 0;
     return 1;
 }
@@ -51,6 +55,10 @@ void zoe_ref_tick(void)
         snprintf(name, sizeof name, "%s%05u.ppm", prefix, n);
         gsr_shot(name);
         gsr_stats();
+        if (use_draw) {
+            LOG("zoe_draw: batches %u, vertices %u, triangles %u, unknown %u\n", zd_stats.batches, zd_stats.verts, zd_stats.tris, zd_stats.unknown);
+            memset(&zd_stats, 0, sizeof zd_stats);
+        }
     }
     if (vram_to && n == vram_at) gsr_vram(vram_to);
     if (gsr_vif) { fclose(gsr_vif); gsr_vif = NULL; }
