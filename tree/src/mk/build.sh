@@ -172,6 +172,9 @@ if [ "$TARGET" = host ]; then
   echo "$GEN_OPT" > flags.new                              # objects of other flags are rebuilt
   cmp -s flags.new flags.txt || rm -rf obj/gen ps2rc_host
   mv flags.new flags.txt
+  echo "$HLE_DEFS" > hle_defs.new                          # ... and the HLE objects of other defines
+  cmp -s hle_defs.new hle_defs.txt || rm -rf obj/hle ps2rc_host
+  mv hle_defs.new hle_defs.txt
   make -f "$SRC/mk/Makefile.host" -j"$J" ps2rc_host GEN_OPT="$GEN_OPT" CFLAGS_HLE_EXTRA="$HLE_DEFS" 2>&1 \
       | grep -v "^make" | tail -40
   test "${PIPESTATUS[0]}" = 0

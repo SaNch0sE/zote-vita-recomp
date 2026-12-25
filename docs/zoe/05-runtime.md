@@ -25,4 +25,3 @@ Found by running the PC build and reading the modules on the disc. Addresses are
 - `--memcard DIR` is needed: without a card the game stays on the memory card check
 - `--pad` bits: Start 0008, Up 0010, Right 0020, Down 0040, Left 0080, L2 0100, R2 0200, L1 0400, R1 0800,
   Triangle 1000, Circle 2000, Cross 4000, Square 8000
-- After a change of the pack's `defines`, delete the old objects: make does not see the change
