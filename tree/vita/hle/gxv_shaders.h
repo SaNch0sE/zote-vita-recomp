@@ -27,6 +27,10 @@ enum {
 
 /* fills *out (pointers stay valid for the process); err gets a one-line English message on failure */
 int gxv_shaders_get(GxvShaderSet *out, const char *cache_dir, char *err, unsigned errlen);
+/* runtime build only: one program from Cg source (vp: vertex program), from the cache or compiled now; NULL on failure.
+ * gxv_shader_done() after the last one of a group gives the compiler's memory back */
+const void *gxv_shader_one(const char *name, int vp, const char *text, unsigned len, const char *cache_dir, char *err, unsigned errlen);
+void gxv_shader_done(void);
 /* runtime build only (embed build: returns 0): 1 if every program came from the cache, 0 if compiled now; ms spent */
 int gxv_shaders_from_cache(unsigned *ms);
 /* full-screen text without GXM (sceDisplay + own 8x8 font): msg (and the fixed hint lines); waits until a button is pressed

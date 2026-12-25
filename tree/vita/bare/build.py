@@ -1,7 +1,8 @@
-"""Vita build of a pack without a Vita renderer: the game's logic, nothing drawn (hle_vita_bare.c).
+"""Vita build of a pack without a complete Vita renderer: the game's logic, nothing drawn (hle_vita_bare.c), or with
+--draw FOLDER a picture from that folder's sources and the gxv layer (tree/vita/zoe).
 
     python tree/vita/bare/build.py --pack NAME --host DIR --out DIR [--title-id ID] [--title TEXT] [--root ux0:data/...]
-                                   [--gen-opt "-O2"] [--jobs N] [--maskbase --y LEVERS]
+                                   [--gen-opt "-O2"] [--jobs N] [--maskbase --y LEVERS] [--draw zoe]
 
 --host is the build folder of `mk/build.sh --pack NAME host` (BDIR): its gen/ (hooks and trap set applied) and hle/ are
 compiled again for the Vita, so both builds run the same translation. --maskbase and --y as patch_rt_header.py (for the
@@ -25,13 +26,16 @@ FP = ["-std=gnu11", "-frounding-math", "-ffp-contract=off", "-fno-fast-math", "-
 LIBS = ["-lz", "-lm", "-lpthread"] + ["-l%s_stub" % s for s in (
     "SceIofilemgr", "SceLibKernel", "SceKernelThreadMgr", "SceProcessmgr", "SceSysmem", "SceRtc", "SceFiber",
     "SceSysmodule", "SceDisplay", "SceCtrl", "SceAppMgr", "ScePower")]
-HOST_ONLY = {"hle_host.c", "gs_ref.c", "gs_ref.h", "zoe_ref.c", "rmb_check.c", "r5900_rt.h"}
+HOST_ONLY = {"hle_host.c", "gs_ref.c", "gs_ref.h", "zoe_ref.c", "zoe_draw_host.c", "rmb_check.c", "r5900_rt.h"}
+DRAW_ONLY = {"zoe_draw.c"}                               # needs a back end
+DRAW_FILES = ("gxv.c", "gxv.h", "gxv_int.h", "gxv_shaders.h", "gxv_shaders_rt.c", "gxv_shader_src.c", "gxv_sha256.c")
+DRAW_LIBS = ["-l%s_stub" % s for s in ("SceGxm", "SceShaccCg", "SceCommonDialog")]
 
 
-def sync(src, dst):
+def sync(src, dst, without=()):
     """copies only what changed, so unchanged units keep their objects; removes what is gone"""
     os.makedirs(dst, exist_ok=True)
-    want = {f for f in os.listdir(src) if os.path.isfile(os.path.join(src, f)) and f not in HOST_ONLY}
+    want = {f for f in os.listdir(src) if os.path.isfile(os.path.join(src, f)) and f not in HOST_ONLY and f not in without}
     for f in want:
         s, d = os.path.join(src, f), os.path.join(dst, f)
         if not os.path.exists(d) or open(s, "rb").read() != open(d, "rb").read():
@@ -61,6 +65,7 @@ def main():
     ap.add_argument("--alias", default="call", choices=("call", "inline"), help="scratchpad and mirror addresses: patch_rt_header.py")
     ap.add_argument("--vitasdk")
     ap.add_argument("--fidst", action="store_true", help="the translation has lever fidst: --sample FROM-TO works")
+    ap.add_argument("--draw", metavar="FOLDER", help="a folder of tree/vita with the pack's back end")
     a = ap.parse_args()
     sdk, _ = toolchain.detect(a.vitasdk)
     out, host = os.path.abspath(a.out), os.path.abspath(a.host)
@@ -68,11 +73,15 @@ def main():
     for d in (gen, hle, rt, logs, os.path.join(out, "obj")):
         os.makedirs(d, exist_ok=True)
     keep_gen = sync(os.path.join(host, "gen"), gen)
-    keep_hle = sync(os.path.join(host, "hle"), hle)
+    keep_hle = sync(os.path.join(host, "hle"), hle, () if a.draw else DRAW_ONLY)
     for f in ("vita_ucontext.c", "vita_ucontext.S"):
         shutil.copyfile(os.path.join(VITA, "hle", f), os.path.join(hle, f))
     shutil.copyfile(os.path.join(HERE, "hle_vita_bare.c"), os.path.join(hle, "hle_vita_bare.c"))
     keep_hle |= {"vita_ucontext.c", "vita_ucontext.S", "hle_vita_bare.c"}
+    if a.draw:
+        for f in [os.path.join(VITA, "hle", f) for f in DRAW_FILES] + glob.glob(os.path.join(VITA, a.draw, "*.[ch]")):
+            shutil.copyfile(f, os.path.join(hle, os.path.basename(f)))
+            keep_hle.add(os.path.basename(f))
     for d, keep in ((gen, keep_gen), (hle, keep_hle)):
         for f in set(os.listdir(d)) - keep:
             os.remove(os.path.join(d, f))
@@ -126,7 +135,7 @@ def main():
             sys.exit("%s failed\n%s" % (what, open(log).read()[-3000:]))
 
     def link(extra):
-        step([sdk.gcc] + ARCH + ["-Wl,-q", "-Wl,-Map," + elf + ".map", "-o", elf] + objs + extra + LIBS, "link")
+        step([sdk.gcc] + ARCH + ["-Wl,-q", "-Wl,-Map," + elf + ".map", "-o", elf] + objs + extra + (DRAW_LIBS if a.draw else []) + LIBS, "link")
     link([])
     st = velfpad.check(elf)
     if st.pad:                                              # vita-elf-create needs room after the text

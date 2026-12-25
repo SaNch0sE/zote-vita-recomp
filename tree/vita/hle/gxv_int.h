@@ -13,6 +13,7 @@ void gxvi_set_vp(SceGxmVertexProgram *vp);             /* gxv re-binds its own p
 /* fragment program (gxv_f, blend/colour mask from s, linked against vertex program vgxp; vpi = cache slot 0..7: 0 gxv_v,
  * 1 + variant for gxv3d), depth/cull/z-write, alpha-test/fog uniforms, texture s->tex (marked used this frame) */
 int gxvi_apply(const GxvState *s, unsigned vpi, const void *vgxp);
+int gxvi_tex(int h, SceGxmTexture *t);                 /* a texture's GXM description; it counts as used in this frame */
 const uint16_t *gxvi_seq_idx(void);                    /* 0..65535 */
 void *gxvi_arena_base(void);                           /* per-frame vertex arena (3 slices) */
 void *gxvi_frame_alloc(unsigned bytes, unsigned *off); /* 16-aligned, this frame's slice; off from the arena base */

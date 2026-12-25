@@ -41,12 +41,15 @@ extern uint32_t zd_uploads;
 extern struct ZdStats { uint32_t batches, verts, tris, unknown, upload_bytes, blocks; } zd_stats;
 
 /* textures, by TEX0 */
-uint32_t zd_tex_version(uint64_t tex0);                  /* the same number: the same texture and palette contents */
-void zd_tex_read(uint64_t tex0, uint8_t *out, uint32_t stride);     /* as indices (the low half first), or RGBA8 without a palette */
+uint32_t zd_tex_lines(const ZdDraw *d, const void *verts);   /* how many of the declared lines are used: below may be something else */
+uint32_t zd_tex_version(uint64_t tex0, uint32_t lines);                  /* the same number: the same contents, without the palette */
+uint32_t zd_palette_version(uint64_t tex0);
+void zd_tex_read(uint64_t tex0, uint32_t lines, uint8_t *out, uint32_t stride);     /* as indices (the low half first), or RGBA8 without a palette */
 uint32_t zd_palette(uint64_t tex0, uint32_t *out);       /* 16 or 256 colours, alpha as stored; returns the number */
 
 /* the back end */
 void zd_be_flip(void) __attribute__((weak));             /* a new frame starts */
-extern uint8_t *zd_gsm;                                  /* its 4 MB of GS memory */
+extern uint8_t *zd_gsm;                                  /* its 4 MB of GS memory; in the GS's order only after zd_settle() */
+void zd_settle(void);
 void zd_be_draw(const ZdDraw *d, const void *verts, const uint16_t *idx);   /* a list of triangles or lines (ZD_SCREEN: as prim says) */
 #endif

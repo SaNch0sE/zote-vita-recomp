@@ -45,17 +45,43 @@ static inline uint32_t block_at(int psm, const Block *b, uint32_t bp, uint32_t b
 {
     return addr(psm, bp, bw, x, y) / b->n & 16383;       /* x, y at a block's corner */
 }
+typedef uint32_t V4 __attribute__((vector_size(16), aligned(4), may_alias));
 static uint32_t hash(const void *p, uint32_t n)          /* n: a multiple of 16 */
 {
-    const uint32_t *w = p;
-    uint32_t h[4] = {n, 0x9E3779B9u, 0x7F4A7C15u, 0x94D049BBu};
-    for (uint32_t i = 0; i < n / 4; i += 4) for (int k = 0; k < 4; k++) {
-        uint32_t x = h[k] ^ w[i + (uint32_t)k] * 0xCC9E2D51u;
-        h[k] = (x << 13 | x >> 19) * 5 + 0xE6546B64u;
-    }
+    const V4 *w = p;
+    V4 h = {n, 0x9E3779B9u, 0x7F4A7C15u, 0x94D049BBu};
+    for (uint32_t i = 0; i < n / 16; i++) { h ^= w[i] * 0xCC9E2D51u; h = (h << 13 | h >> 19) * 5 + 0xE6546B64u; }
     uint32_t r = 0;
     for (int k = 0; k < 4; k++) { r = (r ^ h[k]) * 0x85EBCA6Bu; r ^= r >> 15; }
     return r;
+}
+
+/* A block stays line by line, as it was sent, until something needs it in the GS's order: textures are nearly always read
+ * in the format they were sent in, and both ways are then plain copies. */
+static uint8_t lines_of[16384];                          /* 0: the GS's order; else 1 + the format */
+static void settle(uint32_t at)
+{
+    if (!lines_of[at]) return;
+    int psm = lines_of[at] - 1, bits = bpp(psm);
+    const Block *b = layout(psm);
+    uint8_t *d = zd_gsm + 256 * at, s[256];
+    lines_of[at] = 0;
+    memcpy(s, d, 256);
+    if (bits == 4) memset(d, 0, 256);
+    for (uint32_t i = 0; i < b->n; i++) {
+        uint32_t to = b->to[i];
+        if (bits == 32) memcpy(d + 4 * to, s + 4 * i, 4);
+        else if (bits == 16) memcpy(d + 2 * to, s + 2 * i, 2);
+        else if (bits == 8) d[to] = s[i];
+        else d[to >> 1] |= (uint8_t)((s[i >> 1] >> 4 * (i & 1) & 15) << 4 * (to & 1));
+    }
+}
+void zd_settle(void) { for (uint32_t i = 0; i < 16384; i++) settle(i); }
+static inline uint32_t block_of(int psm, uint32_t bp, uint32_t bw, uint32_t x, uint32_t y)      /* any format, any pixel */
+{
+    int b = bpp(psm);
+    if (psm == P8H || psm == P4HL || psm == P4HH || b == 24) b = 32;
+    return addr(psm, bp, bw, x, y) * (uint32_t)b / 2048 & 16383;
 }
 
 /* a whole transfer of whole blocks lying in one piece; 0: not that */
@@ -74,18 +100,9 @@ static int image_blocks(const uint8_t *p, uint32_t n)
         zd_block_version[at] = v;
         const uint8_t *s = p + y * row + x * (uint32_t)bits / 8;
         uint8_t *d = zd_gsm + 256 * at;
-        const uint16_t *to = b->to;
+        lines_of[at] = (uint8_t)(1 + psm);
         zd_stats.blocks++;
-        if (bits == 32) for (int j = 0; j < 8; j++, s += row, to += 8) for (int i = 0; i < 8; i++) ((uint32_t *)(void *)d)[to[i]] = ((const uint32_t *)(const void *)s)[i];
-        else if (bits == 16) for (int j = 0; j < 8; j++, s += row, to += 16) for (int i = 0; i < 16; i++) ((uint16_t *)(void *)d)[to[i]] = ((const uint16_t *)(const void *)s)[i];
-        else if (bits == 8) for (int j = 0; j < 16; j++, s += row, to += 16) for (int i = 0; i < 16; i++) d[to[i]] = s[i];
-        else {
-            memset(d, 0, 256);
-            for (int j = 0; j < 16; j++, s += row, to += 32) for (uint32_t i = 0; i < line; i++) {
-                d[to[2 * i] >> 1] |= (uint8_t)((s[i] & 15) << 4 * (to[2 * i] & 1));
-                d[to[2 * i + 1] >> 1] |= (uint8_t)((s[i] >> 4) << 4 * (to[2 * i + 1] & 1));
-            }
-        }
+        for (uint32_t j = 0; j < b->h; j++, s += row, d += line) memcpy(d, s, line);
     }
     tx.on = 0;
     return 1;
@@ -96,8 +113,7 @@ static void touch(uint32_t ver)                          /* after a transfer don
     zd_uploads++;
     const Block *b = layout(tx.psm);
     for (uint32_t y = tx.y0 - tx.y0 % b->h; y < tx.y0 + tx.h; y += b->h) for (uint32_t x = tx.x0 - tx.x0 % b->w; x < tx.x0 + tx.w; x += b->w) {
-        uint32_t *v = &zd_block_version[tx.psm == P8H || tx.psm == P4HL || tx.psm == P4HH || bpp(tx.psm) == 24 || tx.psm >= Z32
-                                        ? addr(tx.psm, tx.bp, tx.bw, x, y) * (bpp(tx.psm) == 16 ? 2u : 4u) / 256 & 16383 : block_at(tx.psm, b, tx.bp, tx.bw, x, y)];
+        uint32_t *v = &zd_block_version[block_of(tx.psm, tx.bp, tx.bw, x, y)];
         *v = (*v ^ ver ^ x << 16 ^ y) * 0x9E3779B1u + 1;
     }
 }
@@ -119,6 +135,7 @@ static void image(const uint8_t *p, uint32_t n)
             tx.nrest = 0;
         } else { v[0] = *p & 15; v[1] = *p >> 4; p++; n--; k = 2; }
         for (uint32_t i = 0; i < k && tx.on; i++) {
+            settle(block_of(tx.psm, tx.bp, tx.bw, (tx.x0 + tx.x) & 2047, (tx.y0 + tx.y) & 2047));
             wr(tx.psm, tx.bp, tx.bw, (tx.x0 + tx.x) & 2047, (tx.y0 + tx.y) & 2047, v[i]);
             if (++tx.x == tx.w) { tx.x = 0; if (++tx.y == tx.h) { tx.on = 0; touch(ver); } }
         }
@@ -126,29 +143,49 @@ static void image(const uint8_t *p, uint32_t n)
 }
 
 static inline uint32_t mix(uint32_t v, uint32_t b) { v = (v ^ b) * 0x9E3779B1u; return v ^ v >> 15; }
-uint32_t zd_tex_version(uint64_t t)
+uint32_t zd_tex_lines(const ZdDraw *d, const void *verts)
+{
+    uint32_t h = 1u << (d->tex0 >> 30 & 15);
+    if (!d->is_float) return h;
+    const ZdVertF *f = verts;
+    float hi = 0;
+    for (uint32_t i = 0; i < d->nverts; i++) {
+        float v = f[i].uv[1] / f[i].uv[2];
+        if (!(v >= 0 && v <= 1)) return h;
+        if (v > hi) hi = v;
+    }
+    uint32_t n = ((uint32_t)(hi * (float)h) + 1 + 15) & ~15u;
+    return n < h ? n : h;
+}
+uint32_t zd_tex_version(uint64_t t, uint32_t h)
 {
     int psm = t >> 20 & 63;
     const Block *b = layout(psm);
-    uint32_t w = 1u << (t >> 26 & 15), h = 1u << (t >> 30 & 15), bp = t & 0x3FFF, bw = t >> 14 & 63, v = 0;
+    uint32_t w = 1u << (t >> 26 & 15), bp = t & 0x3FFF, bw = t >> 14 & 63, v = h;
     for (uint32_t y = 0; y < h; y += b->h) for (uint32_t x = 0; x < w; x += b->w) v = mix(v, zd_block_version[block_at(psm == P8 || psm == P4 || psm == P16 || psm == P16S ? psm : P32, b, bp, bw, x, y)]);
-    if (psm == P8 || psm == P4 || psm == P8H || psm == P4HL || psm == P4HH) {
-        uint32_t cbp = t >> 37 & 0x3FFF, n = psm == P8 || psm == P8H ? 4 : 1;
-        for (uint32_t i = 0; i < n; i++) v = mix(v, zd_block_version[(cbp + i) & 16383]);
-    }
     return v;
 }
-void zd_tex_read(uint64_t t, uint8_t *out, uint32_t stride)
+uint32_t zd_palette_version(uint64_t t)
 {
     int psm = t >> 20 & 63;
-    uint32_t w = 1u << (t >> 26 & 15), h = 1u << (t >> 30 & 15), bp = t & 0x3FFF, bw = t >> 14 & 63;
+    uint32_t cbp = t >> 37 & 0x3FFF, n = psm == P8 || psm == P8H ? 4 : 1, v = n;
+    for (uint32_t i = 0; i < n; i++) v = mix(v, zd_block_version[(cbp + i) & 16383]);
+    return v;
+}
+void zd_tex_read(uint64_t t, uint32_t h, uint8_t *out, uint32_t stride)
+{
+    int psm = t >> 20 & 63;
+    uint32_t w = 1u << (t >> 26 & 15), bp = t & 0x3FFF, bw = t >> 14 & 63;
     if (psm == P8 || psm == P4) {
         const Block *b = layout(psm);
         if (w % b->w == 0 && h % b->h == 0) {
             for (uint32_t y = 0; y < h; y += b->h) for (uint32_t x = 0; x < w; x += b->w) {
-                const uint8_t *s = zd_gsm + 256 * block_at(psm, b, bp, bw, x, y);
+                uint32_t at = block_at(psm, b, bp, bw, x, y);
+                const uint8_t *s = zd_gsm + 256 * at;
                 const uint16_t *to = b->to;
                 uint8_t *d = out + y * stride + (psm == P8 ? x : x / 2);
+                if (lines_of[at] == 1 + psm) { for (int j = 0; j < 16; j++, d += stride, s += 16) memcpy(d, s, 16); continue; }
+                settle(at);
                 if (psm == P8) for (int j = 0; j < 16; j++, d += stride, to += 16) for (int i = 0; i < 16; i++) d[i] = s[to[i]];
                 else for (int j = 0; j < 16; j++, d += stride, to += 32) for (int i = 0; i < 16; i++)
                     d[i] = (uint8_t)((s[to[2 * i] >> 1] >> 4 * (to[2 * i] & 1) & 15) | (s[to[2 * i + 1] >> 1] >> 4 * (to[2 * i + 1] & 1) & 15) << 4);
@@ -157,6 +194,7 @@ void zd_tex_read(uint64_t t, uint8_t *out, uint32_t stride)
         }
     }
     for (uint32_t y = 0; y < h; y++) for (uint32_t x = 0; x < w; x++) {
+        settle(block_of(psm, bp, bw, x, y));
         uint32_t v = rd(psm, bp, bw, x, y);
         uint8_t *d = out + y * stride;
         if (psm == P4 || psm == P4HL || psm == P4HH) d[x / 2] = (uint8_t)(x & 1 ? (d[x / 2] & 15) | v << 4 : v);
@@ -172,6 +210,7 @@ uint32_t zd_palette(uint64_t t, uint32_t *out)
     int psm = t >> 20 & 63;
     uint32_t n = psm == P8 || psm == P8H ? 256 : 16, cbp = t >> 37 & 0x3FFF, cpsm = t >> 51 & 15;
     int cp = cpsm == 0 ? P32 : cpsm == 1 ? P24 : cpsm == 2 ? P16 : P16S;
+    for (uint32_t i = 0; i < (n == 256 ? 4u : 1u); i++) settle((cbp + i) & 16383);
     for (uint32_t i = 0; i < n; i++) {
         uint32_t k = n == 16 ? i : (i & 0xE7) | (i & 8) << 1 | (i & 16) >> 1, v = n == 16 ? rd(cp, cbp, 1, k & 7, k >> 3) : rd(cp, cbp, 1, k & 15, k >> 4);
         if (cpsm >= 2) v = (v & 31) << 3 | (v >> 5 & 31) << 11 | (v >> 10 & 31) << 19 | (v & 0x8000 ? 0x80000000u : 0);
@@ -220,8 +259,10 @@ static void gs_vertex(uint32_t x, uint32_t y, uint32_t z, int kick)
     default: pv.n = 0;
     }
 }
+static uint32_t shown = ~0u;                             /* the buffer being drawn */
 static void gsreg(uint32_t r, uint64_t v)
 {
+    if (r == 0x4C && (v & 0x1FF) != shown) { shown = v & 0x1FF; if (zd_be_flip) zd_be_flip(); }       /* the other one: a new frame */
     float *uv = pv.cur.uv;
     switch (r & 0xFF) {
     case 0x00: gr[0] = v; pv.n = 0; return;
@@ -241,8 +282,11 @@ static void gsreg(uint32_t r, uint64_t v)
         tx.bp = bb >> 32 & 0x3FFF; tx.bw = bb >> 48 & 63; tx.psm = bb >> 56 & 63;
         if ((v & 3) == 0) tx.on = tx.w && tx.h;
         else if ((v & 3) == 2) {
-            for (uint32_t y = 0; y < tx.h; y++) for (uint32_t x = 0; x < tx.w; x++)
-                wr(tx.psm, tx.bp, tx.bw, tx.x0 + x, tx.y0 + y, rd(bb >> 24 & 63, bb & 0x3FFF, bb >> 16 & 63, (tp & 0x7FF) + x, (tp >> 16 & 0x7FF) + y));
+            for (uint32_t y = 0; y < tx.h; y++) for (uint32_t x = 0; x < tx.w; x++) {
+                    settle(block_of(bb >> 24 & 63, bb & 0x3FFF, bb >> 16 & 63, (tp & 0x7FF) + x, (tp >> 16 & 0x7FF) + y));
+                    settle(block_of(tx.psm, tx.bp, tx.bw, tx.x0 + x, tx.y0 + y));
+                    wr(tx.psm, tx.bp, tx.bw, tx.x0 + x, tx.y0 + y, rd(bb >> 24 & 63, bb & 0x3FFF, bb >> 16 & 63, (tp & 0x7FF) + x, (tp >> 16 & 0x7FF) + y));
+                }
             touch(zd_uploads);
         }
         return;
@@ -445,7 +489,6 @@ static void again(uint32_t top, int kind)                /* the previous batch w
     if (d.nidx) zd_be_draw(&d, &prev, idx);
 }
 
-static uint32_t shown = ~0u;
 static void start(uint32_t pc, int cont)
 {
     uint32_t top = vif.tops;
@@ -469,7 +512,6 @@ static void start(uint32_t pc, int cont)
         Q *f = &vum[t];
         if (pc == 0x638 || pc == 0x63f) { f->w[1] = vum[t + 1].w[1]; }                            /* the frame's write mask */
         memcpy(&v, f->w, 8); gsreg(f->w[2], v);
-        if ((v & 0x1FF) != shown) { shown = v & 0x1FF; if (zd_be_flip) zd_be_flip(); }       /* the other buffer: a new frame */
         (void)off;
         return;
     }

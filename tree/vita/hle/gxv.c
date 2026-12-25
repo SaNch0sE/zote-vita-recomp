@@ -932,6 +932,13 @@ int gxvi_apply(const GxvState *s, unsigned vpi, const void *vgxp)
 	if (textured) G.tex[s->tex].last_frame = G.frame;
 	return apply_state(s, textured ? G.tex[s->tex].t : G.white_tex, 0, vpi, vgxp);
 }
+int gxvi_tex(int h, SceGxmTexture *t)
+{
+	if (h <= 0 || h >= MAXTEX || !G.tex[h].live) return -1;
+	*t = G.tex[h].t;
+	G.tex[h].last_frame = G.frame;
+	return 0;
+}
 const uint16_t *gxvi_seq_idx(void) { return (const uint16_t *)G.idx.base; }
 void *gxvi_arena_base(void) { return G.arena.base; }
 void *gxvi_frame_alloc(unsigned bytes, unsigned *off)

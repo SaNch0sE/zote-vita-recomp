@@ -167,6 +167,24 @@ int gxv_shaders_get(GxvShaderSet *o, const char *dir, char *err, unsigned errlen
 	return GXV_SH_OK;
 }
 
+static int g_one_compiled;
+const void *gxv_shader_one(const char *name, int vp, const char *text, unsigned len, const char *dir, char *err, unsigned errlen)
+{
+	GxvShaderSrc s = {name, vp, text, len};
+	char path[160];
+	unsigned size = 0;
+	mkdirs(dir);
+	cache_path(path, sizeof path, dir, &s);
+	void *g = read_gxp(path);
+	if (g) return g;
+	if (load_compiler() < 0) { if (err && errlen) snprintf(err, errlen, "libshacccg.suprx not found (ur0:data/libshacccg.suprx)"); return NULL; }
+	g_one_compiled = 1;
+	g = compile(&s, &size, err, errlen);
+	if (g) write_gxp(path, g, size);
+	return g;
+}
+void gxv_shader_done(void) { if (g_one_compiled) sceShaccCgReleaseCompiler(); g_one_compiled = 0; }
+
 int gxv_shaders_from_cache(unsigned *ms) { if (ms) *ms = g_ms; return g_from_cache; }
 
 /* ---------------------------------------------------------------- error screen (no GXM): 5x7 glyphs scaled 3x */

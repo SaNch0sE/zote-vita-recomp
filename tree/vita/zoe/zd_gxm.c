@@ -1,0 +1,697 @@
+/* zd_gxm.c - zoe_draw.c's draws on the Vita's GPU.
+ *
+ * Its own thread on core 1 reads the game's display lists (zd_kick) and draws; the game's thread only queues where a list
+ * starts. Context, frames and texture memory are gxv's; the programs are made here, a variant per need, compiled on the
+ * console at first use and cached.
+ *
+ * Numbers: a GS colour or alpha of 128 is "1.0" when it multiplies. Alpha here is always twice the GS's (128 -> 1.0),
+ * in palettes, blending and the frame buffer; colours stay 0..255 -> 0..1 and the texture program multiplies by 255/128.
+ * Depth: the GS's 24 bits as z / 2^24, larger is nearer, as there. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <psp2/gxm.h>
+#include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/sysmem.h>
+#include <psp2/kernel/threadmgr.h>
+#include "hle.h"
+#include "gxv.h"
+#include "gxv_int.h"
+#include "gxv_shaders.h"
+#include "zoe_draw.h"
+#include "zoe.h"
+
+#define SHADERS VITA_ROOT "shaders"
+#define GW 512.f                                         /* the game's picture */
+#define GH 256.f
+
+typedef struct { const char *name; int vp; const char *text; unsigned len; } GxvShaderSrc;
+extern const GxvShaderSrc GXV_SHADER_SRC[];              /* gxv_shader_src.c */
+
+static uint8_t gs_memory[0x400000] __attribute__((aligned(16)));
+uint8_t *zd_gsm = gs_memory;
+
+static struct { unsigned frames, draws, merged, tex_new, pal_new, no_memory, no_program, skipped, late; unsigned us_wait, us_busy, us_tex; } S;
+static int alive;
+
+/* ------------------------------------------------------------------ programs */
+static const char VS[] =
+"#if FLAT\n"
+"void main(float3 aPos, float3 aUV, float4 aCol, uniform float4 uM[4], uniform float4 uScale, uniform float4 uOffset, uniform float4 uDepth,\n"
+"  out float4 oPos : POSITION, out float4 oCol : COLOR0, out float2 oUV : TEXCOORD0, out float oFog : TEXCOORD1)\n"
+"{\n"
+"  float4 c = uM[0] * aPos.x + uM[1] * aPos.y + uM[2] * aPos.z + uM[3];\n"
+"  float h = c.w + uDepth.x;\n"
+"  c.z = uDepth.z > 0.0 ? (c.z + uDepth.y) / h * c.w : c.z - uDepth.y / h;\n"
+"  oPos = float4(c.xyz * uScale.xyz + uOffset.xyz * c.w, c.w);\n"
+"  oCol = aCol; oUV = aUV.xy / aUV.z; oFog = uDepth.w;\n"
+"}\n"
+"#else\n"
+"void main(float4 aPos, float4 aNrm, float2 aUV, float4 aCol, uniform float4 uM[4],\n"
+"#if BONES > 0\n"
+"  uniform float4 uB[4],\n"
+"#endif\n"
+"#if BONES > 1\n"
+"  uniform float4 uB2[4],\n"
+"#endif\n"
+"#if COLOUR == 0\n"
+"  uniform float4 uL[3], uniform float4 uLC[4],\n"
+"#endif\n"
+"#if COLOUR == 2\n"
+"  uniform float4 uPoint, uniform float4 uPointC,\n"
+"#endif\n"
+"#if UV > 0\n"
+"  uniform float4 uE[4],\n"
+"#endif\n"
+"  uniform float4 uAmb, uniform float4 uFogV, uniform float4 uMisc,\n"
+"  out float4 oPos : POSITION, out float4 oCol : COLOR0, out float2 oUV : TEXCOORD0, out float oFog : TEXCOORD1)\n"
+"{\n"
+"  float3 p = aPos.xyz * uMisc.x, n = aNrm.xyz * (1.0 / 4096.0), rp = p, rn = n;\n"
+"#if BONES > 0\n"
+"  float w0 = aPos.w * (1.0 / 4096.0);\n"
+"#if BONES > 1\n"
+"  float w1 = aNrm.w * (1.0 / 4096.0), w2 = 1.0 - w0 - w1;\n"
+"#else\n"
+"  float w1 = 1.0 - w0;\n"
+"#endif\n"
+"  p = rp * w0 + (uB[0].xyz * rp.x + uB[1].xyz * rp.y + uB[2].xyz * rp.z + uB[3].xyz) * w1;\n"
+"  n = rn * w0 + (uB[0].xyz * rn.x + uB[1].xyz * rn.y + uB[2].xyz * rn.z) * w1;\n"
+"#if BONES > 1\n"
+"  p += (uB2[0].xyz * rp.x + uB2[1].xyz * rp.y + uB2[2].xyz * rp.z + uB2[3].xyz) * w2;\n"
+"  n += (uB2[0].xyz * rn.x + uB2[1].xyz * rn.y + uB2[2].xyz * rn.z) * w2;\n"
+"#endif\n"
+"#endif\n"
+"  oPos = uM[0] * p.x + uM[1] * p.y + uM[2] * p.z + uM[3];\n"
+"#if COLOUR == 0\n"
+"  float4 l = max(uL[0] * n.x + uL[1] * n.y + uL[2] * n.z, 0.0);\n"
+"  float4 c = uAmb + uLC[0] * l.x + uLC[1] * l.y + uLC[2] * l.z + uLC[3] * l.w;\n"
+"#elif COLOUR == 3\n"
+"  float4 c = uAmb;\n"
+"#else\n"
+"  float4 c = float4(uAmb.rgb + aCol.rgb, uAmb.a);\n"
+"#if COLOUR == 2\n"
+"  float3 to = uPoint.xyz - p; float d = dot(to, n);\n"
+"  if (d > 0.0) c.rgb += uPointC.rgb * saturate(d * uPoint.w - d * uPointC.w / length(to));\n"
+"#endif\n"
+"#endif\n"
+"  c.rgb = min(c.rgb, uMisc.y);\n"
+"  if (uMisc.z >= 0.0) c.a = uMisc.z;\n"
+"  oCol = c;\n"
+"  oFog = clamp(oPos.w * uFogV.x + uFogV.y, uFogV.z, uFogV.w);\n"
+"#if UV == 0\n"
+"  oUV = aUV * (1.0 / 4096.0);\n"
+"#else\n"
+"#if UV == 1\n"
+"  float3 e = rp - float3(uE[0].z, uE[1].z, uE[2].z);\n"
+"#else\n"
+"  float3 e = rn;\n"
+"#endif\n"
+"  oUV = uE[3].xy + uE[0].xy * e.x + uE[1].xy * e.y + uE[2].xy * e.z;\n"
+"#endif\n"
+"}\n"
+"#endif\n";
+
+static const char FS[] =
+"float4 main(float2 uv : TEXCOORD0, float4 c : COLOR0, float f : TEXCOORD1, uniform sampler2D tex, uniform float4 uFog, uniform float4 uTest) : COLOR\n"
+"{\n"
+"  float4 o;\n"
+"#if TEX\n"
+"  float4 t = tex2D(tex, uv);\n"
+"  o.rgb = min(t.rgb * c.rgb * (255.0 / 128.0), 1.0);\n"
+"#if TEXALPHA\n"
+"  o.a = t.a * c.a * (255.0 / 128.0);\n"
+"#else\n"
+"  o.a = c.a * (255.0 / 128.0);\n"
+"#endif\n"
+"#else\n"
+"  o = float4(c.rgb, c.a * (255.0 / 128.0));\n"
+"#endif\n"
+"#if TEST == 1\n"
+"  if (o.a < uTest.x) discard;\n"
+"#elif TEST == 2\n"
+"  if (o.a > uTest.y) discard;\n"
+"#elif TEST == 3\n"
+"  if (o.a < uTest.x || o.a > uTest.y) discard;\n"
+"#endif\n"
+"#if FOG\n"
+"  o.rgb = lerp(uFog.rgb, o.rgb, f);\n"
+"#endif\n"
+"#if FIXED\n"
+"  o.a = uTest.z;\n"
+"#endif\n"
+"  return o;\n"
+"}\n";
+
+static const void *program(const char *kind, const char *defs, int vp, const char *body)
+{
+    static char text[8192];
+    char name[32], err[200] = "";
+    int n = snprintf(text, sizeof text, "%s%s", defs, body);
+    snprintf(name, sizeof name, "zoe_%s", kind);
+    const void *g = gxv_shader_one(name, vp, text, (unsigned)n, SHADERS, err, sizeof err);
+    if (!g) LOG("zd_gxm: %s: %s\n--- options:\n%s", name, err, defs);
+    return g;
+}
+
+enum { U_M, U_SCALE, U_OFFSET, U_DEPTH, U_B, U_B2, U_L, U_LC, U_POINT, U_POINTC, U_E, U_AMB, U_FOGV, U_MISC, U_N };
+static const char *const U_NAME[U_N] = {"uM", "uScale", "uOffset", "uDepth", "uB", "uB2", "uL", "uLC", "uPoint", "uPointC", "uE", "uAmb", "uFogV", "uMisc"};
+typedef struct { int tried; const SceGxmProgram *gxp; SceGxmShaderPatcherId id; SceGxmVertexProgram *vp; const SceGxmProgramParameter *u[U_N]; } Vs;
+static Vs vss[64];                                       /* bones | colour << 2 | uv << 4; 63: flat */
+#define VS_FLAT 63
+
+static Vs *vertex_program(unsigned key)
+{
+    Vs *v = &vss[key];
+    if (v->tried) return v->vp ? v : NULL;
+    v->tried = 1;
+    char defs[128];
+    int flat = key == VS_FLAT;
+    snprintf(defs, sizeof defs, "#define FLAT %d\n#define BONES %u\n#define COLOUR %u\n#define UV %u\n", flat, flat ? 0 : key & 3, flat ? 0 : key >> 2 & 3, flat ? 0 : key >> 4 & 3);
+    v->gxp = program("v", defs, 1, VS);
+    if (!v->gxp || sceGxmShaderPatcherRegisterProgram(gxvi_patcher(), v->gxp, &v->id) < 0) return NULL;
+    for (int i = 0; i < U_N; i++) v->u[i] = sceGxmProgramFindParameterByName(v->gxp, U_NAME[i]);
+    static const struct { const char *n; uint8_t off, fmt, count; } I[4] = {{"aPos", 0, SCE_GXM_ATTRIBUTE_FORMAT_S16, 4}, {"aNrm", 8, SCE_GXM_ATTRIBUTE_FORMAT_S16, 4},
+        {"aUV", 16, SCE_GXM_ATTRIBUTE_FORMAT_S16, 2}, {"aCol", 20, SCE_GXM_ATTRIBUTE_FORMAT_U8N, 4}},
+        F[3] = {{"aPos", 0, SCE_GXM_ATTRIBUTE_FORMAT_F32, 3}, {"aUV", 12, SCE_GXM_ATTRIBUTE_FORMAT_F32, 3}, {"aCol", 24, SCE_GXM_ATTRIBUTE_FORMAT_U8N, 4}};
+    SceGxmVertexAttribute a[4];
+    int n = 0;
+    memset(a, 0, sizeof a);
+    for (int i = 0; i < (flat ? 3 : 4); i++) {
+        const SceGxmProgramParameter *p = sceGxmProgramFindParameterByName(v->gxp, flat ? F[i].n : I[i].n);
+        if (!p) continue;                                /* unused in this variant */
+        a[n].offset = flat ? F[i].off : I[i].off; a[n].format = flat ? F[i].fmt : I[i].fmt;
+        a[n].componentCount = flat ? F[i].count : I[i].count; a[n++].regIndex = (uint16_t)sceGxmProgramParameterGetResourceIndex(p);
+    }
+    SceGxmVertexStream st = {flat ? sizeof(ZdVertF) : sizeof(ZdVertI), SCE_GXM_INDEX_SOURCE_INDEX_16BIT};
+    int r = sceGxmShaderPatcherCreateVertexProgram(gxvi_patcher(), v->id, a, (unsigned)n, &st, 1, &v->vp);
+    if (r < 0) { LOG("zd_gxm: vertex program %u: %08x\n", key, (unsigned)r); v->vp = NULL; return NULL; }
+    return v;
+}
+
+/* fragment programs: TEX 1, TEXALPHA 2, TEST 4 8, FOG 16, FIXED 32 */
+static struct { int tried; const SceGxmProgram *gxp; SceGxmShaderPatcherId id; const SceGxmProgramParameter *fog, *test, *tex; } fss[64];
+static struct { uint32_t key; SceGxmFragmentProgram *fp; } fps[512];
+static unsigned nfp;
+enum { B_NONE, B_LERP, B_ADD, B_ADD_DEST, B_SUB, B_SCALE, B_MASKED };
+static SceGxmFragmentProgram *fragment_program(unsigned fk, unsigned blend, unsigned mask, unsigned vkey)
+{
+    uint32_t key = fk | blend << 6 | mask << 10 | vkey << 12 | 1u << 31;
+    for (unsigned i = 0; i < nfp; i++) if (fps[i].key == key) return fps[i].fp;
+    if (nfp == 512) return NULL;
+    if (!fss[fk].tried) {
+        fss[fk].tried = 1;
+        char defs[160];
+        snprintf(defs, sizeof defs, "#define TEX %u\n#define TEXALPHA %u\n#define TEST %u\n#define FOG %u\n#define FIXED %u\n", fk & 1, fk >> 1 & 1, fk >> 2 & 3, fk >> 4 & 1, fk >> 5 & 1);
+        fss[fk].gxp = program("f", defs, 0, FS);
+        if (fss[fk].gxp && sceGxmShaderPatcherRegisterProgram(gxvi_patcher(), fss[fk].gxp, &fss[fk].id) < 0) fss[fk].gxp = NULL;
+        if (fss[fk].gxp) {
+            fss[fk].fog = sceGxmProgramFindParameterByName(fss[fk].gxp, "uFog");
+            fss[fk].test = sceGxmProgramFindParameterByName(fss[fk].gxp, "uTest");
+            fss[fk].tex = sceGxmProgramFindParameterByName(fss[fk].gxp, "tex");
+        }
+    }
+    SceGxmFragmentProgram *fp = NULL;
+    if (fss[fk].gxp) {
+        static const uint8_t F[7][3] = {
+            {SCE_GXM_BLEND_FACTOR_ONE, SCE_GXM_BLEND_FACTOR_ZERO, SCE_GXM_BLEND_FUNC_ADD}, {SCE_GXM_BLEND_FACTOR_SRC_ALPHA, SCE_GXM_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, SCE_GXM_BLEND_FUNC_ADD},
+            {SCE_GXM_BLEND_FACTOR_SRC_ALPHA, SCE_GXM_BLEND_FACTOR_ONE, SCE_GXM_BLEND_FUNC_ADD}, {SCE_GXM_BLEND_FACTOR_DST_ALPHA, SCE_GXM_BLEND_FACTOR_ONE, SCE_GXM_BLEND_FUNC_ADD},
+            {SCE_GXM_BLEND_FACTOR_SRC_ALPHA, SCE_GXM_BLEND_FACTOR_ONE, SCE_GXM_BLEND_FUNC_REVERSE_SUBTRACT}, {SCE_GXM_BLEND_FACTOR_SRC_ALPHA, SCE_GXM_BLEND_FACTOR_ZERO, SCE_GXM_BLEND_FUNC_ADD},
+            {SCE_GXM_BLEND_FACTOR_ZERO, SCE_GXM_BLEND_FACTOR_ONE, SCE_GXM_BLEND_FUNC_ADD}};
+        SceGxmBlendInfo bi;
+        memset(&bi, 0, sizeof bi);
+        bi.colorMask = mask == 0 ? SCE_GXM_COLOR_MASK_NONE : mask == 1 ? SCE_GXM_COLOR_MASK_R | SCE_GXM_COLOR_MASK_G | SCE_GXM_COLOR_MASK_B : mask == 2 ? SCE_GXM_COLOR_MASK_A : SCE_GXM_COLOR_MASK_ALL;
+        bi.colorSrc = F[blend][0]; bi.colorDst = F[blend][1]; bi.colorFunc = F[blend][2];
+        bi.alphaSrc = SCE_GXM_BLEND_FACTOR_ONE; bi.alphaDst = SCE_GXM_BLEND_FACTOR_ZERO; bi.alphaFunc = SCE_GXM_BLEND_FUNC_ADD;
+        int r = sceGxmShaderPatcherCreateFragmentProgram(gxvi_patcher(), fss[fk].id, SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4, SCE_GXM_MULTISAMPLE_NONE,
+            blend == B_NONE && mask == 3 ? NULL : &bi, vss[vkey].gxp, &fp);
+        if (r < 0) { LOG("zd_gxm: fragment program %x: %08x\n", key, (unsigned)r); fp = NULL; }
+    }
+    fps[nfp].key = key; fps[nfp++].fp = fp;
+    return fp;
+}
+
+/* ------------------------------------------------------------------ textures */
+#define TEX_LIMIT (48u << 20)                            /* above it only the last frames' textures stay */
+#define NTEX 4096                                        /* a power of two */
+typedef struct { uint64_t key; uint32_t ver; int h; unsigned used; } Tx;     /* texels; key 0: free; h < 0: cannot */
+static Tx txs[NTEX];
+static uint32_t ntx;
+
+/* The game fades by changing palettes, so they are kept apart from the texels: slots of 256 colours, the oldest goes first. */
+#define NPAL 2048
+typedef struct { uint32_t key, ver; unsigned used; uint8_t amin, amax; } Pal;
+static Pal pals[NPAL];
+static uint32_t (*pal_mem)[256];
+static Pal *palette(uint64_t tex0)
+{
+    uint32_t key = (uint32_t)(tex0 >> 37 & 0x3FFFF) | (uint32_t)(tex0 >> 20 & 63) << 20 | 1u << 31, ver = zd_palette_version(tex0);
+    uint32_t set = ((key ^ ver) * 0x9E3779B1u >> 16) % (NPAL / 8) * 8;
+    Pal *o = NULL;
+    for (Pal *p = pals + set; p < pals + set + 8; p++) {
+        if (p->key == key && p->ver == ver) { p->used = S.frames; return p; }
+        if (!o || p->used < o->used) o = p;
+    }
+    if (o->key && S.frames - o->used < 4) return NULL;   /* the GPU may still need all eight */
+    uint32_t c[256], n = zd_palette(tex0, c);
+    o->key = key; o->ver = ver; o->used = S.frames; o->amin = 255; o->amax = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t a = c[i] >> 24;
+        if (a < o->amin) o->amin = (uint8_t)a;
+        if (a > o->amax) o->amax = (uint8_t)a;
+        c[i] = (c[i] & 0xFFFFFF) | (a >= 128 ? 255 : 2 * a) << 24;
+    }
+    memcpy(pal_mem[o - pals], c, 4 * n);
+    S.pal_new++;
+    return o;
+}
+
+static unsigned tex_bytes(void) { GxvStats g; gxv_stats(&g); return g.tex_bytes; }
+static uint32_t slot_of(uint64_t key, uint32_t ver) { return (uint32_t)((key ^ (uint64_t)ver << 20) * 0x9E3779B97F4A7C15ull >> 52); }
+static void tex_trim(void)                               /* forgets what was not drawn for a while; the table is made anew */
+{
+    static Tx keep[NTEX];
+    uint32_t n = 0, old = ntx > NTEX / 2 || tex_bytes() > TEX_LIMIT ? 4 : 300;
+    for (uint32_t i = 0; i < NTEX; i++) {
+        if (!txs[i].key) continue;
+        if (S.frames - txs[i].used > old) { if (txs[i].h > 0) gxv_tex_destroy(txs[i].h); }
+        else keep[n++] = txs[i];
+    }
+    memset(txs, 0, sizeof txs);
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t s = slot_of(keep[i].key, keep[i].ver);
+        while (txs[s & (NTEX - 1)].key) s++;
+        txs[s & (NTEX - 1)] = keep[i];
+    }
+    ntx = n;
+}
+static Tx *texture(uint64_t tex0, uint32_t lines)
+{
+    static struct { uint64_t key; uint32_t uploads, ver; } seen[1024];      /* what a TEX0 meant when it was last looked at */
+    uint64_t key = (tex0 & 0x3FFFFFFFFull) | (uint64_t)lines << 40 | 1ull << 63;
+    uint32_t m = (uint32_t)(key * 0x9E3779B97F4A7C15ull >> 54), ver;
+    if (seen[m].key == key && seen[m].uploads == zd_uploads) ver = seen[m].ver;
+    else { ver = zd_tex_version(tex0, lines); seen[m].key = key; seen[m].uploads = zd_uploads; seen[m].ver = ver; }
+    uint32_t s = slot_of(key, ver);
+    for (; txs[s & (NTEX - 1)].key; s++) {
+        Tx *t = &txs[s & (NTEX - 1)];
+        if (t->key == key && t->ver == ver) { t->used = S.frames; return t; }
+    }
+    if (ntx > NTEX * 3 / 4) return NULL;                 /* trimmed at the next frame */
+    int psm = tex0 >> 20 & 63, pal = psm == 0x13 || psm == 0x1B ? 256 : psm == 0x14 || psm == 0x24 || psm == 0x2C ? 16 : 0;
+    uint32_t w = 1u << (tex0 >> 26 & 15), h = 1u << (tex0 >> 30 & 15), stride = pal == 256 ? w : pal ? (w + 1) / 2 : 4 * w;
+    if (w > 1024 || h > 1024) return NULL;
+    static uint8_t px[1024 * 1024 * 4];
+    SceUInt64 t0 = sceKernelGetProcessTimeWide();
+    int g = gxv_tex_create_fmt(w, h, pal == 256 ? GXV_TEX_P8 : pal ? GXV_TEX_P4 : GXV_TEX_RGBA8);
+    if (g <= 0) { S.no_memory++; return NULL; }          /* again in the next frame */
+    zd_tex_read(tex0, lines, px, stride);
+    if (!pal) for (uint32_t i = 0; i < w * lines; i++) px[4 * i + 3] = px[4 * i + 3] >= 128 ? 255 : (uint8_t)(2 * px[4 * i + 3]);
+    gxv_tex_update(g, px, stride);
+    Tx *t = &txs[s & (NTEX - 1)];
+    t->key = key; t->ver = ver; t->used = S.frames; t->h = g;
+    ntx++; S.tex_new++;
+    S.us_tex += (unsigned)(sceKernelGetProcessTimeWide() - t0);
+    return t;
+}
+
+/* ------------------------------------------------------------------ the frame's vertices and indices */
+#define ARENA (3u << 20)                                 /* per frame; three frames */
+static uint8_t *arena;
+static uint32_t at_v, at_i, end_v, end_i;
+#define ARENA_I (1u << 20)
+
+static struct {                                          /* the draw being put together, and what the GPU has been told */
+    int open, lines, flat;
+    uint32_t base, first, n;                             /* vertex stream start, first index (bytes), indices */
+    uint32_t verts;                                      /* vertices since base */
+} D;
+static struct { int valid; SceGxmFragmentProgram *fp; SceGxmVertexProgram *vp; int tex, tmode, zfunc, zwrite, cull, lines; const Pal *pal; uint32_t base; float fog[4], test[4]; } C;
+static struct { uint32_t gen, vkey; uint8_t kind, base, bones, to_clip, flat, fixed4, bone[2]; uint32_t ofs; float hdr[3][4]; } UK;  /* the uniforms set */
+
+static void flush(void)
+{
+    if (D.open && D.n) {
+        int r = sceGxmDraw(gxvi_ctx(), D.lines ? SCE_GXM_PRIMITIVE_LINES : SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, arena + D.first, D.n);
+        if (r < 0) { static int once; if (!once++) LOG("zd_gxm: sceGxmDraw %08x\n", (unsigned)r); }
+        S.draws++;
+    }
+    D.open = 0;
+}
+
+static void set(void *ub, const Vs *v, int u, const void *f, unsigned n) { if (v->u[u]) sceGxmSetUniformDataF(ub, v->u[u], 0, n, f); }
+
+static void uniforms(const ZdDraw *d, const Vs *v)
+{
+    static const float ONE[4][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
+    void *ub;
+    if (sceGxmReserveVertexDefaultUniformBuffer(gxvi_ctx(), &ub) < 0) return;
+    const float (*k)[4] = d->k ? (const float (*)[4])d->k->m : ONE;
+    /* GS pixels -> the Vita's clip space; half lines of the interlaced offset are left out */
+    float ox = (float)((d->xyoffset & 0xFFFF) >> 4), oy = (float)((d->xyoffset >> 32 & 0xFFFF) >> 4);
+    float sc[4] = {2 / GW, -2 / GH, 2 / 16777216.f, 0}, of[4] = {-2 * ox / GW - 1, 2 * oy / GH + 1, -1, 0};
+    if (d->to_clip) for (int j = 0; j < 3; j++) { of[j] += sc[j] * k[0x3C][j]; sc[j] *= k[0x3B][j]; }
+    if (d->is_float) {
+        float dep[4] = {0, 0, 0, 1};
+        if (d->kind == ZD_SCREEN) { set(ub, v, U_M, ONE, 16); dep[3] = d->hdr[0][0] / 255; }
+        else {
+            set(ub, v, U_M, k[1], 16);
+            dep[0] = d->hdr[2][2]; dep[1] = d->hdr[2][2] * k[5][2]; dep[2] = d->kind == ZD_FLAT;
+        }
+        set(ub, v, U_SCALE, sc, 4); set(ub, v, U_OFFSET, of, 4); set(ub, v, U_DEPTH, dep, 4);
+        return;
+    }
+    float m[4][4];
+    for (int c = 0; c < 4; c++) { for (int j = 0; j < 3; j++) m[c][j] = k[1 + c][j] * sc[j] + k[1 + c][3] * of[j]; m[c][3] = k[1 + c][3]; }
+    set(ub, v, U_M, m, 16);
+    if (d->bones > 0) set(ub, v, U_B, k[d->bone[0]], 16);
+    if (d->bones > 1) set(ub, v, U_B2, k[d->bone[1]], 16);
+    const float *h0 = d->hdr[0], *h1 = d->hdr[1], t = 1 / 255.f;
+    float amb[4], misc[4] = {d->fixed4 ? 1 / 16.f : 1, k[0x3D][3] * t, -1, 0}, fog[4] = {0, 0, 0, 1};
+    if (d->flat) { for (int j = 0; j < 4; j++) amb[j] = d->flat_c[j] * t; }
+    else if (d->base == ZD_LIT) {
+        for (int j = 0; j < 4; j++) amb[j] = (j < 3 ? k[0x39][j] * h0[j] + h0[3] : k[0x39][3]) * t;
+        set(ub, v, U_L, k[5], 12);
+        float lc[4][4];
+        for (int l = 0; l < 4; l++) for (int j = 0; j < 4; j++) lc[l][j] = k[0x35 + l][j] * h1[j] * t;
+        set(ub, v, U_LC, lc, 16);
+    } else {
+        for (int j = 0; j < 4; j++) amb[j] = (j < 3 ? k[0x39][j] * h0[j] : k[0x39][3]) * t;
+        if (d->base == ZD_TINT_POINT) {
+            float p[4] = {k[5][0], k[5][1], k[5][2], k[6][1]}, c[4] = {h1[0] * k[0x35][0] * t, h1[1] * k[0x35][1] * t, h1[2] * k[0x35][2] * t, k[6][2]};
+            set(ub, v, U_POINT, p, 4); set(ub, v, U_POINTC, c, 4);
+        }
+    }
+    if (d->base == ZD_LIT) { uint32_t w; memcpy(&w, &k[8][3], 4); fog[1] = fog[2] = fog[3] = (float)(w >> 4 & 255) * t; }
+    else { fog[0] = k[8][3] * t; fog[1] = k[8][2] * t; fog[2] = k[8][0] * t; fog[3] = k[8][1] * t; }
+    if (d->kind == ZD_ENV_NORMAL) misc[2] = 48 * t;
+    set(ub, v, U_AMB, amb, 4); set(ub, v, U_FOGV, fog, 4); set(ub, v, U_MISC, misc, 4);
+    if (d->kind == ZD_ENV_POS) {
+        uint32_t w;
+        memcpy(&w, &k[0x1D][1], 4);
+        float sg = w & 0xFFFF ? 1 : -1, e[4][4] = {{0}};
+        for (int r = 0; r < 3; r++) { e[r][0] = sg * k[0x1F + r][0]; e[r][1] = k[0x1F + r][1]; e[r][2] = k[0x1E][r]; }
+        e[3][0] = k[0x1D][0];
+        set(ub, v, U_E, e, 16);
+    } else if (d->kind == ZD_ENV_NORMAL) {
+        float e[4][4] = {{0}};
+        for (int r = 0; r < 3; r++) for (int j = 0; j < 2; j++) e[r][j] = k[0x1A][j] * k[1 + r][j] + k[0x1B][j] * k[1 + r][3];
+        e[3][0] = e[3][1] = 0.5f;
+        set(ub, v, U_E, e, 16);
+    }
+}
+
+typedef struct { unsigned fk, blend, mask; int zfunc, zwrite; float test[4]; } Pass;
+static uint32_t odd_blend;
+
+static void one_pass(const ZdDraw *d, Vs *v, unsigned vkey, const Tx *t, const Pal *pal, const Pass *p, const void *verts, const uint16_t *idx)
+{
+    SceGxmContext *ctx = gxvi_ctx();
+    SceGxmFragmentProgram *fp = fragment_program(p->fk, p->blend, p->mask, vkey);
+    if (!fp) { S.no_program++; return; }
+    uint32_t size = d->is_float ? sizeof(ZdVertF) : sizeof(ZdVertI);
+    int tex = p->fk & 1 ? t->h : 0, tmode = (int)(d->clamp & 15) | (int)(d->tex1 >> 5 & 1) << 4, cull = d->cull ? 1 : 0;
+    float fog[4] = {(float)(d->fogcol & 255) / 255, (float)(d->fogcol >> 8 & 255) / 255, (float)(d->fogcol >> 16 & 255) / 255, 0};
+    /* what is needed changes: the draw so far goes out first */
+    int same_u = UK.gen == d->const_gen && UK.vkey == vkey && UK.kind == d->kind && UK.base == d->base && UK.to_clip == d->to_clip && UK.flat == d->flat && UK.fixed4 == d->fixed4 &&
+        UK.bone[0] == d->bone[0] && UK.bone[1] == d->bone[1] && UK.ofs == (uint32_t)(d->xyoffset ^ d->xyoffset >> 20) && !memcmp(UK.hdr, d->hdr, d->is_float ? 48 : 32) && d->kind != ZD_SCREEN;
+    int same = C.valid && C.fp == fp && C.vp == v->vp && C.tex == tex && C.pal == pal && C.tmode == tmode && C.zfunc == p->zfunc && C.zwrite == p->zwrite && C.cull == cull && C.lines == d->lines &&
+        !memcmp(C.fog, fog, 16) && !memcmp(C.test, p->test, 16) && same_u;
+    if (!same || !D.open || D.verts + d->nverts > 65000 || D.flat != d->is_float) flush();
+    else S.merged++;
+    if (at_v + size * d->nverts + 64 > end_v || at_i + 2 * d->nidx > end_i) { S.skipped++; return; }
+    if (!C.valid || C.vp != v->vp) sceGxmSetVertexProgram(ctx, v->vp);
+    if (!C.valid || C.fp != fp) sceGxmSetFragmentProgram(ctx, fp);
+    if (!C.valid || C.fp != fp || memcmp(C.fog, fog, 16) || memcmp(C.test, p->test, 16)) {
+        void *ub;
+        if ((fss[p->fk].fog || fss[p->fk].test) && sceGxmReserveFragmentDefaultUniformBuffer(ctx, &ub) >= 0) {
+            if (fss[p->fk].fog) sceGxmSetUniformDataF(ub, fss[p->fk].fog, 0, 4, fog);
+            if (fss[p->fk].test) sceGxmSetUniformDataF(ub, fss[p->fk].test, 0, 4, p->test);
+        }
+    }
+    if (tex && (!C.valid || C.fp != fp || C.tex != tex || C.pal != pal || C.tmode != tmode)) {
+        SceGxmTexture g;
+        if (gxvi_tex(tex, &g) == 0) {
+            /* GS wrap: 0 repeat, 1 clamp, 2 clamp to a region, 3 repeat a region */
+            static const SceGxmTextureAddrMode A[4] = {SCE_GXM_TEXTURE_ADDR_REPEAT, SCE_GXM_TEXTURE_ADDR_CLAMP, SCE_GXM_TEXTURE_ADDR_CLAMP, SCE_GXM_TEXTURE_ADDR_REPEAT};
+            SceGxmTextureFilter f = d->tex1 >> 5 & 1 ? SCE_GXM_TEXTURE_FILTER_LINEAR : SCE_GXM_TEXTURE_FILTER_POINT;
+            sceGxmTextureSetMinFilter(&g, f); sceGxmTextureSetMagFilter(&g, f);
+            if (pal) sceGxmTextureSetPalette(&g, pal_mem[pal - pals]);
+            sceGxmTextureSetUAddrMode(&g, A[d->clamp & 3]); sceGxmTextureSetVAddrMode(&g, A[d->clamp >> 2 & 3]);
+            sceGxmSetFragmentTexture(ctx, fss[p->fk].tex ? sceGxmProgramParameterGetResourceIndex(fss[p->fk].tex) : 0, &g);
+        }
+    }
+    if (!C.valid || C.zfunc != p->zfunc) sceGxmSetFrontDepthFunc(ctx, (SceGxmDepthFunc)p->zfunc);
+    if (!C.valid || C.zwrite != p->zwrite) sceGxmSetFrontDepthWriteEnable(ctx, p->zwrite ? SCE_GXM_DEPTH_WRITE_ENABLED : SCE_GXM_DEPTH_WRITE_DISABLED);
+    if (!C.valid || C.cull != cull) sceGxmSetCullMode(ctx, cull ? SCE_GXM_CULL_CW : SCE_GXM_CULL_NONE);
+    if (!C.valid || C.lines != d->lines) sceGxmSetFrontPolygonMode(ctx, d->lines ? SCE_GXM_POLYGON_MODE_LINE : SCE_GXM_POLYGON_MODE_TRIANGLE_FILL);
+    if (!same_u || !C.valid || C.vp != v->vp) {
+        uniforms(d, v);
+        UK.gen = d->const_gen; UK.vkey = vkey; UK.kind = d->kind; UK.base = d->base; UK.to_clip = d->to_clip; UK.flat = d->flat; UK.fixed4 = d->fixed4;
+        UK.bone[0] = d->bone[0]; UK.bone[1] = d->bone[1]; UK.ofs = (uint32_t)(d->xyoffset ^ d->xyoffset >> 20);
+        memcpy(UK.hdr, d->hdr, 48);
+    }
+    if (!D.open) {
+        D.open = 1; D.lines = d->lines; D.flat = d->is_float; D.n = 0; D.verts = 0;
+        at_v = (at_v + 15) & ~15u;
+        D.base = at_v; D.first = at_i;
+        sceGxmSetVertexStream(ctx, 0, arena + D.base);
+    }
+    C.valid = 1; C.fp = fp; C.vp = v->vp; C.tex = tex; C.pal = pal; C.tmode = tmode; C.zfunc = p->zfunc; C.zwrite = p->zwrite; C.cull = cull; C.lines = d->lines;
+    memcpy(C.fog, fog, 16); memcpy(C.test, p->test, 16);
+    memcpy(arena + at_v, verts, size * d->nverts);
+    uint16_t *o = (uint16_t *)(void *)(arena + at_i);
+    for (uint32_t i = 0; i < d->nidx; i++) o[i] = (uint16_t)(idx[i] + D.verts);
+    at_v += size * d->nverts; at_i += 2 * d->nidx;
+    D.verts += d->nverts; D.n += d->nidx;
+}
+
+void zd_be_draw(const ZdDraw *din, const void *verts, const uint16_t *idx)
+{
+    ZdDraw d = *din;
+    ZdVertF quad[4];
+    static const uint16_t QI[6] = {0, 1, 2, 2, 1, 3};
+    if (!gxvi_in_frame()) return;
+    if (d.kind == ZD_BEND || d.kind == ZD_BEND_EDGE) { S.skipped++; return; }      /* needs the picture behind: later */
+    if (d.kind == ZD_SCREEN) {
+        unsigned type = d.prim & 7;
+        if (type == 0) return;
+        if (type == 6) {
+            const ZdVertF *s = verts;
+            for (int i = 0; i < 4; i++) {
+                quad[i] = s[1];
+                if (!(i & 1)) { quad[i].p[0] = s[0].p[0]; quad[i].uv[0] = s[0].uv[0]; }
+                if (!(i & 2)) { quad[i].p[1] = s[0].p[1]; quad[i].uv[1] = s[0].uv[1]; }
+            }
+            verts = quad; idx = QI; d.nverts = 4; d.nidx = 6;
+        } else d.lines = type < 3;
+    }
+    if ((d.prim & 0x10) && (d.tex0 & 0x3FFF) < 0x1000) { S.skipped++; return; }     /* the frame buffers as a texture: later */
+    unsigned colour = d.flat ? 3 : d.base == ZD_LIT ? 0 : d.base == ZD_TINT ? 1 : 2;
+    unsigned vkey = d.is_float ? VS_FLAT : d.bones | colour << 2 | (d.kind == ZD_ENV_POS ? 1u : d.kind == ZD_ENV_NORMAL ? 2u : 0) << 4;
+    Vs *v = vertex_program(vkey);
+    if (!v) { S.no_program++; return; }
+    const Tx *t = NULL;
+    const Pal *pal = NULL;
+    int amin = 0, amax = 128;
+    Pass p;
+    memset(&p, 0, sizeof p);
+    if (d.prim & 0x10) { 
+        t = texture(d.tex0, zd_tex_lines(&d, verts));
+        if (!t) { S.skipped++; return; }
+        if ((d.tex0 >> 20 & 63) >= 0x13) { pal = palette(d.tex0); if (!pal) { S.skipped++; return; } amin = pal->amin; amax = pal->amax; }
+        p.fk = 1 | (unsigned)(d.tex0 >> 34 & 1) << 1; }
+    if (d.prim & 0x20) p.fk |= 16;
+    p.mask = ((d.frame >> 32 & 0xFFFFFF) == 0xFFFFFF ? 0 : 1) | ((d.frame >> 56) == 0xFF ? 0 : 2);
+    if (d.prim & 0x40) {
+        unsigned a = d.alpha & 3, b = d.alpha >> 2 & 3, c = d.alpha >> 4 & 3, e = d.alpha >> 6 & 3;
+        if (a == 0 && b == 1 && e == 1 && c != 1) p.blend = B_LERP;
+        else if (a == 0 && b == 2 && e == 1) p.blend = c == 1 ? B_ADD_DEST : B_ADD;
+        else if (a == 2 && b == 0 && e == 1 && c != 1) p.blend = B_SUB;
+        else if (a == 0 && b == 2 && e == 2 && c != 1) p.blend = B_SCALE;
+        else if (a == b && e == 0) p.blend = B_NONE;
+        else { if (odd_blend != (uint32_t)(d.alpha & 255)) LOG("zd_gxm: blending %02x not known\n", (unsigned)(odd_blend = d.alpha & 255)); p.blend = B_LERP; }
+        if (c == 2 && p.blend != B_NONE) { uint32_t fix = d.alpha >> 32 & 255; p.fk |= 32; p.test[2] = fix >= 128 ? 1 : (float)fix / 128; }
+    }
+    /* depth */
+    static const int ZF[4] = {SCE_GXM_DEPTH_FUNC_NEVER, SCE_GXM_DEPTH_FUNC_ALWAYS, SCE_GXM_DEPTH_FUNC_GREATER_EQUAL, SCE_GXM_DEPTH_FUNC_GREATER};
+    int zte = d.test >> 16 & 1;
+    p.zfunc = zte ? ZF[d.test >> 17 & 3] : SCE_GXM_DEPTH_FUNC_ALWAYS;
+    p.zwrite = zte && !(d.zbuf >> 32 & 1);
+    /* alpha test: the alphas possible are those of the palette times the vertices' */
+    int second = 0;
+    if (d.test & 1) {
+        int fn = d.test >> 1 & 7, ref = d.test >> 4 & 255, fail = d.test >> 12 & 3, lo = 0, hi = 255, all, none;
+        if (d.kind == ZD_ENV_NORMAL) lo = hi = 48;
+        else if (d.is_float) { const ZdVertF *f = verts; lo = 255; hi = 0; for (uint32_t i = 0; i < d.nverts; i++) { if (f[i].c[3] < lo) lo = f[i].c[3]; if (f[i].c[3] > hi) hi = f[i].c[3]; } }
+        else if (d.flat) lo = hi = (int)d.flat_c[3];
+        else lo = hi = (int)d.k->m[0x39][3];
+        if (p.fk & 2) { lo = lo * amin >> 7; hi = hi * amax >> 7; }
+        float r = (float)ref / 128;
+        switch (fn) {
+        case 0: all = 0; none = 1; break;
+        case 2: all = hi < ref; none = lo >= ref; p.test[1] = r - 1 / 256.f; break;
+        case 3: all = hi <= ref; none = lo > ref; p.test[1] = r + 1 / 256.f; break;
+        case 4: all = lo == ref && hi == ref; none = ref < lo || ref > hi; p.test[0] = r - 1 / 256.f; p.test[1] = r + 1 / 256.f; break;
+        case 5: all = lo >= ref; none = hi < ref; p.test[0] = r - 1 / 256.f; break;
+        case 6: all = lo > ref; none = hi <= ref; p.test[0] = r + 1 / 256.f; break;
+        default: all = 1; none = 0;
+        }
+        unsigned tk = fn == 2 || fn == 3 ? 2 : fn == 4 ? 3 : 1;
+        if (none) { if (fail == 0) return; if (fail == 1 || fail == 3) p.zwrite = 0; if (fail == 2) p.mask = 0; if (fail == 3) p.mask &= 1; }
+        else if (!all) {
+            if (fail == 1 && p.zwrite) second = (int)tk; /* those that fail are drawn all the same, only without depth */
+            else if (fail != 1) p.fk |= tk << 2;
+        }
+        if (all || none) p.test[0] = p.test[1] = 0;
+    }
+    if (second) {
+        Pass z = p;
+        p.zwrite = 0; p.test[0] = p.test[1] = 0;
+        one_pass(&d, v, vkey, t, pal, &p, verts, idx);
+        z.fk |= (unsigned)second << 2; z.mask = 0; z.blend = B_NONE;
+        one_pass(&d, v, vkey, t, pal, &z, verts, idx);
+    } else one_pass(&d, v, vkey, t, pal, &p, verts, idx);
+}
+
+/* ------------------------------------------------------------------ frames */
+static struct { unsigned from, to, step; char prefix[96]; } shot;
+static void zd_gxm_shots(const char *s)
+{
+    const char *p = strchr(s, ':');
+    if (p && sscanf(s, "%u-%u/%u", &shot.from, &shot.to, &shot.step) == 3) snprintf(shot.prefix, sizeof shot.prefix, "%s", p + 1);
+}
+static uint32_t frame_pass;                              /* the main-loop pass the frame was queued in */
+static uint32_t pass_now;
+static void save_shot(void)
+{
+    static unsigned next;
+    if (!shot.step || frame_pass < shot.from || frame_pass > shot.to || frame_pass < next) return;
+    next = frame_pass - (frame_pass - shot.from) % shot.step + shot.step;
+    uint8_t *px = malloc(960 * 544 * 4);
+    if (!px) return;
+    if (gxv_readback(px) >= 0) {
+        char name[128];
+        snprintf(name, sizeof name, "%s%05u.ppm", shot.prefix, (unsigned)frame_pass);
+        for (int i = 0; i < 960 * 544; i++) { px[3 * i] = px[4 * i]; px[3 * i + 1] = px[4 * i + 1]; px[3 * i + 2] = px[4 * i + 2]; }
+        FILE *f = fopen(name, "wb");
+        if (f) { fprintf(f, "P6 960 544 255\n"); fwrite(px, 3, 960 * 544, f); fclose(f); }
+    }
+    free(px);
+}
+static void begin(void)
+{
+    if (gxv_frame_begin() < 0) return;
+    S.frames++;
+    uint32_t slot = gxv_epoch() % 3;
+    at_v = slot * (ARENA + ARENA_I); end_v = at_v + ARENA; at_i = end_v; end_i = at_i + ARENA_I;
+    C.valid = 0; D.open = 0; UK.gen = 0;
+    if (S.frames % 60 == 0 || ntx > NTEX / 2 || tex_bytes() > TEX_LIMIT) tex_trim();
+}
+void zd_be_flip(void)
+{
+    if (gxvi_in_frame()) { flush(); gxv_frame_end(); save_shot(); }
+    frame_pass = pass_now;
+    begin();
+}
+
+/* ------------------------------------------------------------------ the thread and its queue */
+#define NQ 4096
+static struct { int ch; uint32_t chcr, madr, qwc, tadr, pass; } q[NQ];
+static volatile uint32_t q_in, q_out;
+static SceUID q_sema;
+
+static void barrier(void) { __asm__ volatile("dmb ish" : : : "memory"); }
+static int draw_thread(SceSize n, void *a)
+{
+    (void)n; (void)a;
+    char err[200] = "";
+    GxvConfig cfg;
+    memset(&cfg, 0, sizeof cfg);
+    cfg.vp_gxp = gxv_shader_one(GXV_SHADER_SRC[0].name, 1, GXV_SHADER_SRC[0].text, GXV_SHADER_SRC[0].len, SHADERS, err, sizeof err);
+    cfg.fp_gxp = gxv_shader_one(GXV_SHADER_SRC[1].name, 0, GXV_SHADER_SRC[1].text, GXV_SHADER_SRC[1].len, SHADERS, err, sizeof err);
+    cfg.guest_w = (unsigned)GW; cfg.guest_h = (unsigned)GH;
+    cfg.vertex_arena_bytes = 64 << 10;                   /* gxv's own, not used here */
+    cfg.clear_depth = 0;
+    cfg.vertex_ring = 4u << 20;
+    cfg.debug = GXV_DBG_NO_VSYNC;
+    int r = cfg.vp_gxp && cfg.fp_gxp ? gxv_init(&cfg) : -1;
+    if (r >= 0) {
+        SceUID u = sceKernelAllocMemBlock("zd_arena", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, 3 * (ARENA + ARENA_I) + sizeof(uint32_t[NPAL][256]), NULL);
+        void *b = NULL;
+        if (u >= 0) sceKernelGetMemBlockBase(u, &b);
+        r = b ? sceGxmMapMemory(b, 3 * (ARENA + ARENA_I) + sizeof(uint32_t[NPAL][256]), SCE_GXM_MEMORY_ATTRIB_READ) : u;
+        arena = b;
+        pal_mem = (void *)(arena + 3 * (ARENA + ARENA_I));
+    }
+    if (r < 0) { LOG("zd_gxm: no picture: %08x %s\n", (unsigned)r, err); alive = -1; return 0; }
+    LOG("zd_gxm: ready\n");
+    alive = 1;
+    begin();
+    for (;;) {
+        SceUInt64 t0 = sceKernelGetProcessTimeWide();
+        sceKernelWaitSema(q_sema, 1, NULL);
+        SceUInt64 t1 = sceKernelGetProcessTimeWide();
+        barrier();
+        uint32_t i = q_out % NQ;
+        pass_now = q[i].pass;
+        zd_kick(q[i].ch, q[i].chcr, q[i].madr, q[i].qwc, q[i].tadr);
+        barrier();
+        q_out++;
+        S.us_wait += (unsigned)(t1 - t0); S.us_busy += (unsigned)(sceKernelGetProcessTimeWide() - t1);
+    }
+}
+
+static void enqueue(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)
+{
+    static uint32_t half;                                /* the game builds one frame's lists in 1e00000.., the next in 1f00000.. */
+    if (alive < 0) return;
+    if (tadr >> 20 != half) {                            /* a new frame: the other half is about to be written again */
+        half = tadr >> 20;
+        if (q_in != q_out) S.late++;
+        while (q_in != q_out && alive >= 0) sceKernelDelayThread(100);
+    }
+    while (q_in - q_out >= NQ) sceKernelDelayThread(100);
+    uint32_t i = q_in % NQ;
+    q[i].ch = ch; q[i].chcr = chcr; q[i].madr = madr; q[i].qwc = qwc; q[i].tadr = tadr; q[i].pass = (uint32_t)hle_mainloop_iters;
+    barrier();
+    q_in++;
+    sceKernelSignalSema(q_sema, 1);
+}
+
+static void start(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)     /* the first list */
+{
+    hle_gfx_dma = NULL;
+    q_sema = sceKernelCreateSema("zd_queue", 0, 0, NQ + 1, NULL);
+    SceUID t = sceKernelCreateThread("zoe_draw", draw_thread, 0x10000100 - 16, 1 << 20, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
+    if (t < 0 || sceKernelStartThread(t, 0, NULL) < 0) { LOG("zd_gxm: no thread %08x\n", (unsigned)t); return; }
+    while (!alive) sceKernelDelayThread(1000);
+    if (alive < 0) return;
+    hle_gfx_dma = enqueue;
+    enqueue(ch, chcr, madr, qwc, tadr);
+}
+static void report(void)
+{
+    static unsigned f0, d0, m0, b0, w0, n0, l0;
+    GxvStats g;
+    gxv_stats(&g);
+    unsigned f = S.frames - f0;
+    if (!f) return;
+    LOG("DRAW frames %u: draws %u merged %u, core 1 busy %.2f ms, waits %.2f ms per frame; textures new %u live %u (%u KB, refused %u), palettes new %u, late %u, skipped %u, no program %u, gxv %d\n", f, (S.draws - d0) / f,
+        (S.merged - m0) / f, (float)(S.us_busy - b0) / 1000.f / (float)f, (float)(S.us_wait - w0) / 1000.f / (float)f, S.tex_new - n0, (unsigned)ntx, g.tex_bytes >> 10, S.no_memory, S.pal_new, S.late - l0, S.skipped, S.no_program, g.last_error);
+    static GxvStats o;
+    static unsigned t0;
+#define PER(x) ((float)(g.x - o.x) / 1000.f / (float)f)
+    LOG("DRAW   of core 1, ms per frame: new textures %.2f, gxv: begin %.2f fence %.2f end %.2f queue %.2f\n", (float)(S.us_tex - t0) / 1000.f / (float)f, PER(us_begin), PER(us_wait), PER(us_end), PER(us_dq));
+    o = g; t0 = S.us_tex;
+    f0 = S.frames; d0 = S.draws; m0 = S.merged; b0 = S.us_busy; w0 = S.us_wait; n0 = S.tex_new; l0 = S.late;
+}
+
+/* options: --draw 1; --shots FROM-TO/STEP:PREFIX (main-loop passes; the picture as shown, 960x544) */
+int zoe_ref_arg(int argc, char **argv, int *i)
+{
+    if (*i + 1 >= argc) return 0;
+    if (!strcmp(argv[*i], "--draw")) { if (atoi(argv[++*i])) hle_gfx_dma = start; return 1; }
+    if (!strcmp(argv[*i], "--shots")) { zd_gxm_shots(argv[++*i]); return 1; }
+    return 0;
+}
+void zoe_ref_tick(void) { if (alive > 0 && hle_mainloop_iters % 250 == 0) report(); }
