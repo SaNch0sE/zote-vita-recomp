@@ -555,7 +555,7 @@ static int pending_work(void)
 {
     if (hle_intc_stat & hle_intc_mask) return 1;
     if ((hle_dmac_stat & 0x3FF) & (hle_dmac_stat >> 16)) return 1;
-#ifndef HLE_PSP
+#if !defined(HLE_PSP) && !defined(__vita__)
     {   /* host: the counter must agree with the table (checked at every call; a mismatch is logged once) */
         int n = 0;
         static int warned;
