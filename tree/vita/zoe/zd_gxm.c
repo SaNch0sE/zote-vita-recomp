@@ -6,7 +6,7 @@
  *
  * Numbers: a GS colour or alpha of 128 is "1.0" when it multiplies. Alpha here is always twice the GS's (128 -> 1.0),
  * in palettes, blending and the frame buffer; colours stay 0..255 -> 0..1 and the texture program multiplies by 255/128.
- * Depth: the GS's 24 bits as z / 2^24, larger is nearer, as there. */
+ * Depth: 1 - z / 2^24, so smaller is nearer, unlike the GS's. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,7 +23,7 @@
 
 #define SHADERS VITA_ROOT "shaders"
 #define GW 512.f                                         /* the game's picture */
-#define GH 256.f
+#define GH 255.6f                                        /* 256 lines; the game's full-height shapes end a quarter line early */
 
 typedef struct { const char *name; int vp; const char *text; unsigned len; } GxvShaderSrc;
 extern const GxvShaderSrc GXV_SHADER_SRC[];              /* gxv_shader_src.c */
@@ -31,20 +31,20 @@ extern const GxvShaderSrc GXV_SHADER_SRC[];              /* gxv_shader_src.c */
 static uint8_t gs_memory[0x400000] __attribute__((aligned(16)));
 uint8_t *zd_gsm = gs_memory;
 
-static struct { unsigned frames, draws, merged, tex_new, pal_new, no_memory, no_program, skipped, late; unsigned us_wait, us_busy, us_tex; } S;
+static struct { unsigned frames, draws, merged, tex_new, pal_new, no_memory, no_program, skipped, late, outside; unsigned us_wait, us_busy, us_tex; } S;
 static int alive;
 
 /* ------------------------------------------------------------------ programs */
 static const char VS[] =
 "#if FLAT\n"
-"void main(float3 aPos, float3 aUV, float4 aCol, uniform float4 uM[4], uniform float4 uScale, uniform float4 uOffset, uniform float4 uDepth,\n"
+"void main(float3 aPos, float3 aUV, float4 aCol, uniform float4 uM[4], uniform float4 uScale, uniform float4 uOffset, uniform float4 uDepth, uniform float4 uTile,\n"
 "  out float4 oPos : POSITION, out float4 oCol : COLOR0, out float2 oUV : TEXCOORD0, out float oFog : TEXCOORD1)\n"
 "{\n"
 "  float4 c = uM[0] * aPos.x + uM[1] * aPos.y + uM[2] * aPos.z + uM[3];\n"
 "  float h = c.w + uDepth.x;\n"
 "  c.z = uDepth.z > 0.0 ? (c.z + uDepth.y) / h * c.w : c.z - uDepth.y / h;\n"
 "  oPos = float4(c.xyz * uScale.xyz + uOffset.xyz * c.w, c.w);\n"
-"  oCol = aCol; oUV = aUV.xy / aUV.z; oFog = uDepth.w;\n"
+"  oCol = aCol; oUV = aUV.xy / aUV.z * uTile.xy; oFog = uDepth.w;\n"
 "}\n"
 "#else\n"
 "void main(float4 aPos, float4 aNrm, float2 aUV, float4 aCol, uniform float4 uM[4],\n"
@@ -63,7 +63,7 @@ static const char VS[] =
 "#if UV > 0\n"
 "  uniform float4 uE[4],\n"
 "#endif\n"
-"  uniform float4 uAmb, uniform float4 uFogV, uniform float4 uMisc,\n"
+"  uniform float4 uAmb, uniform float4 uFogV, uniform float4 uMisc, uniform float4 uTile,\n"
 "  out float4 oPos : POSITION, out float4 oCol : COLOR0, out float2 oUV : TEXCOORD0, out float oFog : TEXCOORD1)\n"
 "{\n"
 "  float3 p = aPos.xyz * uMisc.x, n = aNrm.xyz * (1.0 / 4096.0), rp = p, rn = n;\n"
@@ -99,7 +99,7 @@ static const char VS[] =
 "  oCol = c;\n"
 "  oFog = clamp(oPos.w * uFogV.x + uFogV.y, uFogV.z, uFogV.w);\n"
 "#if UV == 0\n"
-"  oUV = aUV * (1.0 / 4096.0);\n"
+"  oUV = aUV * (1.0 / 4096.0) * uTile.xy;\n"
 "#else\n"
 "#if UV == 1\n"
 "  float3 e = rp - float3(uE[0].z, uE[1].z, uE[2].z);\n"
@@ -107,6 +107,7 @@ static const char VS[] =
 "  float3 e = rn;\n"
 "#endif\n"
 "  oUV = uE[3].xy + uE[0].xy * e.x + uE[1].xy * e.y + uE[2].xy * e.z;\n"
+"  oUV *= uTile.xy;\n"
 "#endif\n"
 "}\n"
 "#endif\n";
@@ -153,8 +154,8 @@ static const void *program(const char *kind, const char *defs, int vp, const cha
     return g;
 }
 
-enum { U_M, U_SCALE, U_OFFSET, U_DEPTH, U_B, U_B2, U_L, U_LC, U_POINT, U_POINTC, U_E, U_AMB, U_FOGV, U_MISC, U_N };
-static const char *const U_NAME[U_N] = {"uM", "uScale", "uOffset", "uDepth", "uB", "uB2", "uL", "uLC", "uPoint", "uPointC", "uE", "uAmb", "uFogV", "uMisc"};
+enum { U_M, U_SCALE, U_OFFSET, U_DEPTH, U_B, U_B2, U_L, U_LC, U_POINT, U_POINTC, U_E, U_AMB, U_FOGV, U_MISC, U_TILE, U_N };
+static const char *const U_NAME[U_N] = {"uM", "uScale", "uOffset", "uDepth", "uB", "uB2", "uL", "uLC", "uPoint", "uPointC", "uE", "uAmb", "uFogV", "uMisc", "uTile"};
 typedef struct { int tried; const SceGxmProgram *gxp; SceGxmShaderPatcherId id; SceGxmVertexProgram *vp; const SceGxmProgramParameter *u[U_N]; } Vs;
 static Vs vss[64];                                       /* bones | colour << 2 | uv << 4; 63: flat */
 #define VS_FLAT 63
@@ -284,13 +285,14 @@ static void tex_trim(void)                               /* forgets what was not
     }
     ntx = n;
 }
-static Tx *texture(uint64_t tex0, uint32_t lines)
+static Tx *texture(uint64_t tex0, ZdRect r, int tiled)       /* tiled: r.h is all of it, not only the lines used */
 {
     static struct { uint64_t key; uint32_t uploads, ver; } seen[1024];      /* what a TEX0 meant when it was last looked at */
-    uint64_t key = (tex0 & 0x3FFFFFFFFull) | (uint64_t)lines << 40 | 1ull << 63;
+    /* 34 bits of TEX0, then the part of it: mixed, for the width of the key; the contents' number has the size too */
+    uint64_t key = ((tex0 & 0x3FFFFFFFFull) | (uint64_t)(r.x ^ r.y << 10 ^ r.h * 0x2F0B4C47u ^ r.w * 0x9E3779B1u) << 34) | 1ull << 63;
     uint32_t m = (uint32_t)(key * 0x9E3779B97F4A7C15ull >> 54), ver;
     if (seen[m].key == key && seen[m].uploads == zd_uploads) ver = seen[m].ver;
-    else { ver = zd_tex_version(tex0, lines); seen[m].key = key; seen[m].uploads = zd_uploads; seen[m].ver = ver; }
+    else { ver = zd_tex_version(tex0, r); seen[m].key = key; seen[m].uploads = zd_uploads; seen[m].ver = ver; }
     uint32_t s = slot_of(key, ver);
     for (; txs[s & (NTEX - 1)].key; s++) {
         Tx *t = &txs[s & (NTEX - 1)];
@@ -298,14 +300,14 @@ static Tx *texture(uint64_t tex0, uint32_t lines)
     }
     if (ntx > NTEX * 3 / 4) return NULL;                 /* trimmed at the next frame */
     int psm = tex0 >> 20 & 63, pal = psm == 0x13 || psm == 0x1B ? 256 : psm == 0x14 || psm == 0x24 || psm == 0x2C ? 16 : 0;
-    uint32_t w = 1u << (tex0 >> 26 & 15), h = 1u << (tex0 >> 30 & 15), stride = pal == 256 ? w : pal ? (w + 1) / 2 : 4 * w;
+    uint32_t w = r.w, h = tiled ? r.h : 1u << (tex0 >> 30 & 15), stride = pal == 256 ? w : pal ? (w + 1) / 2 : 4 * w;
     if (w > 1024 || h > 1024) return NULL;
     static uint8_t px[1024 * 1024 * 4];
     SceUInt64 t0 = sceKernelGetProcessTimeWide();
     int g = gxv_tex_create_fmt(w, h, pal == 256 ? GXV_TEX_P8 : pal ? GXV_TEX_P4 : GXV_TEX_RGBA8);
     if (g <= 0) { S.no_memory++; return NULL; }          /* again in the next frame */
-    zd_tex_read(tex0, lines, px, stride);
-    if (!pal) for (uint32_t i = 0; i < w * lines; i++) px[4 * i + 3] = px[4 * i + 3] >= 128 ? 255 : (uint8_t)(2 * px[4 * i + 3]);
+    zd_tex_read(tex0, r, px, stride);
+    if (!pal) for (uint32_t i = 0; i < w * r.h; i++) px[4 * i + 3] = px[4 * i + 3] >= 128 ? 255 : (uint8_t)(2 * px[4 * i + 3]);
     gxv_tex_update(g, px, stride);
     Tx *t = &txs[s & (NTEX - 1)];
     t->key = key; t->ver = ver; t->used = S.frames; t->h = g;
@@ -326,7 +328,7 @@ static struct {                                          /* the draw being put t
     uint32_t verts;                                      /* vertices since base */
 } D;
 static struct { int valid; SceGxmFragmentProgram *fp; SceGxmVertexProgram *vp; int tex, tmode, zfunc, zwrite, cull, lines; const Pal *pal; uint32_t base; float fog[4], test[4]; } C;
-static struct { uint32_t gen, vkey; uint8_t kind, base, bones, to_clip, flat, fixed4, bone[2]; uint32_t ofs; float hdr[3][4]; } UK;  /* the uniforms set */
+static struct { uint32_t gen, vkey; uint8_t kind, base, bones, to_clip, flat, fixed4, bone[2]; uint32_t ofs; float hdr[3][4], uvs[2]; } UK;  /* the uniforms set */
 
 static void flush(void)
 {
@@ -340,15 +342,16 @@ static void flush(void)
 
 static void set(void *ub, const Vs *v, int u, const void *f, unsigned n) { if (v->u[u]) sceGxmSetUniformDataF(ub, v->u[u], 0, n, f); }
 
-static void uniforms(const ZdDraw *d, const Vs *v)
+static void uniforms(const ZdDraw *d, const Vs *v, const float *uvs)
 {
     static const float ONE[4][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
     void *ub;
     if (sceGxmReserveVertexDefaultUniformBuffer(gxvi_ctx(), &ub) < 0) return;
+    set(ub, v, U_TILE, uvs, 4);
     const float (*k)[4] = d->k ? (const float (*)[4])d->k->m : ONE;
     /* GS pixels -> the Vita's clip space; half lines of the interlaced offset are left out */
     float ox = (float)((d->xyoffset & 0xFFFF) >> 4), oy = (float)((d->xyoffset >> 32 & 0xFFFF) >> 4);
-    float sc[4] = {2 / GW, -2 / GH, 2 / 16777216.f, 0}, of[4] = {-2 * ox / GW - 1, 2 * oy / GH + 1, -1, 0};
+    float sc[4] = {2 / GW, -2 / GH, 1 / 16777216.f, 0}, of[4] = {-2 * ox / GW - 1, 2 * oy / GH + 1, 0, 0};
     if (d->to_clip) for (int j = 0; j < 3; j++) { of[j] += sc[j] * k[0x3C][j]; sc[j] *= k[0x3B][j]; }
     if (d->is_float) {
         float dep[4] = {0, 0, 0, 1};
@@ -402,6 +405,7 @@ static void uniforms(const ZdDraw *d, const Vs *v)
 
 typedef struct { unsigned fk, blend, mask; int zfunc, zwrite; float test[4]; } Pass;
 static uint32_t odd_blend;
+static float uvs[4] = {1, 1};                            /* sheet -> tile */
 
 static void one_pass(const ZdDraw *d, Vs *v, unsigned vkey, const Tx *t, const Pal *pal, const Pass *p, const void *verts, const uint16_t *idx)
 {
@@ -413,7 +417,7 @@ static void one_pass(const ZdDraw *d, Vs *v, unsigned vkey, const Tx *t, const P
     float fog[4] = {(float)(d->fogcol & 255) / 255, (float)(d->fogcol >> 8 & 255) / 255, (float)(d->fogcol >> 16 & 255) / 255, 0};
     /* what is needed changes: the draw so far goes out first */
     int same_u = UK.gen == d->const_gen && UK.vkey == vkey && UK.kind == d->kind && UK.base == d->base && UK.to_clip == d->to_clip && UK.flat == d->flat && UK.fixed4 == d->fixed4 &&
-        UK.bone[0] == d->bone[0] && UK.bone[1] == d->bone[1] && UK.ofs == (uint32_t)(d->xyoffset ^ d->xyoffset >> 20) && !memcmp(UK.hdr, d->hdr, d->is_float ? 48 : 32) && d->kind != ZD_SCREEN;
+        UK.bone[0] == d->bone[0] && UK.bone[1] == d->bone[1] && UK.ofs == (uint32_t)(d->xyoffset ^ d->xyoffset >> 20) && !memcmp(UK.hdr, d->hdr, d->is_float ? 48 : 32) && UK.uvs[0] == uvs[0] && UK.uvs[1] == uvs[1] && d->kind != ZD_SCREEN;
     int same = C.valid && C.fp == fp && C.vp == v->vp && C.tex == tex && C.pal == pal && C.tmode == tmode && C.zfunc == p->zfunc && C.zwrite == p->zwrite && C.cull == cull && C.lines == d->lines &&
         !memcmp(C.fog, fog, 16) && !memcmp(C.test, p->test, 16) && same_u;
     if (!same || !D.open || D.verts + d->nverts > 65000 || D.flat != d->is_float) flush();
@@ -445,10 +449,10 @@ static void one_pass(const ZdDraw *d, Vs *v, unsigned vkey, const Tx *t, const P
     if (!C.valid || C.cull != cull) sceGxmSetCullMode(ctx, cull ? SCE_GXM_CULL_CW : SCE_GXM_CULL_NONE);
     if (!C.valid || C.lines != d->lines) sceGxmSetFrontPolygonMode(ctx, d->lines ? SCE_GXM_POLYGON_MODE_LINE : SCE_GXM_POLYGON_MODE_TRIANGLE_FILL);
     if (!same_u || !C.valid || C.vp != v->vp) {
-        uniforms(d, v);
+        uniforms(d, v, uvs);
         UK.gen = d->const_gen; UK.vkey = vkey; UK.kind = d->kind; UK.base = d->base; UK.to_clip = d->to_clip; UK.flat = d->flat; UK.fixed4 = d->fixed4;
         UK.bone[0] = d->bone[0]; UK.bone[1] = d->bone[1]; UK.ofs = (uint32_t)(d->xyoffset ^ d->xyoffset >> 20);
-        memcpy(UK.hdr, d->hdr, 48);
+        memcpy(UK.hdr, d->hdr, 48); memcpy(UK.uvs, uvs, 8);
     }
     if (!D.open) {
         D.open = 1; D.lines = d->lines; D.flat = d->is_float; D.n = 0; D.verts = 0;
@@ -496,7 +500,10 @@ void zd_be_draw(const ZdDraw *din, const void *verts, const uint16_t *idx)
     Pass p;
     memset(&p, 0, sizeof p);
     if (d.prim & 0x10) { 
-        t = texture(d.tex0, zd_tex_lines(&d, verts));
+        ZdRect r = zd_tex_rect(&d, verts);
+        uint32_t th = 1u << (d.tex0 >> 30 & 15);
+        uvs[0] = (float)(1u << (d.tex0 >> 26 & 15)) / (float)r.w; uvs[1] = (d.clamp >> 2 & 3) == 3 ? (float)th / (float)r.h : 1;
+        t = texture(d.tex0, r, (d.clamp >> 2 & 3) == 3);
         if (!t) { S.skipped++; return; }
         if ((d.tex0 >> 20 & 63) >= 0x13) { pal = palette(d.tex0); if (!pal) { S.skipped++; return; } amin = pal->amin; amax = pal->amax; }
         p.fk = 1 | (unsigned)(d.tex0 >> 34 & 1) << 1; }
@@ -513,7 +520,7 @@ void zd_be_draw(const ZdDraw *din, const void *verts, const uint16_t *idx)
         if (c == 2 && p.blend != B_NONE) { uint32_t fix = d.alpha >> 32 & 255; p.fk |= 32; p.test[2] = fix >= 128 ? 1 : (float)fix / 128; }
     }
     /* depth */
-    static const int ZF[4] = {SCE_GXM_DEPTH_FUNC_NEVER, SCE_GXM_DEPTH_FUNC_ALWAYS, SCE_GXM_DEPTH_FUNC_GREATER_EQUAL, SCE_GXM_DEPTH_FUNC_GREATER};
+    static const int ZF[4] = {SCE_GXM_DEPTH_FUNC_NEVER, SCE_GXM_DEPTH_FUNC_ALWAYS, SCE_GXM_DEPTH_FUNC_LESS_EQUAL, SCE_GXM_DEPTH_FUNC_LESS};
     int zte = d.test >> 16 & 1;
     p.zfunc = zte ? ZF[d.test >> 17 & 3] : SCE_GXM_DEPTH_FUNC_ALWAYS;
     p.zwrite = zte && !(d.zbuf >> 32 & 1);
@@ -544,12 +551,14 @@ void zd_be_draw(const ZdDraw *din, const void *verts, const uint16_t *idx)
         }
         if (all || none) p.test[0] = p.test[1] = 0;
     }
-    if (second) {
-        Pass z = p;
-        p.zwrite = 0; p.test[0] = p.test[1] = 0;
+    if (second) {                                        /* those that pass write colour and depth, the others only colour */
+        Pass f = p;
+        p.fk |= (unsigned)second << 2;
         one_pass(&d, v, vkey, t, pal, &p, verts, idx);
-        z.fk |= (unsigned)second << 2; z.mask = 0; z.blend = B_NONE;
-        one_pass(&d, v, vkey, t, pal, &z, verts, idx);
+        f.zwrite = 0;
+        f.fk |= (second == 1 ? 2u : 1u) << 2;
+        f.test[1] = p.test[0]; f.test[0] = p.test[1];
+        if (second != 3) one_pass(&d, v, vkey, t, pal, &f, verts, idx);
     } else one_pass(&d, v, vkey, t, pal, &p, verts, idx);
 }
 
@@ -582,6 +591,7 @@ static void begin(void)
 {
     if (gxv_frame_begin() < 0) return;
     S.frames++;
+    sceGxmSetViewport(gxvi_ctx(), 480, 480, 272, -272, 1, -1);
     uint32_t slot = gxv_epoch() % 3;
     at_v = slot * (ARENA + ARENA_I); end_v = at_v + ARENA; at_i = end_v; end_i = at_i + ARENA_I;
     C.valid = 0; D.open = 0; UK.gen = 0;
@@ -598,7 +608,8 @@ void zd_be_flip(void)
 #define NQ 4096
 static struct { int ch; uint32_t chcr, madr, qwc, tadr, pass; } q[NQ];
 static volatile uint32_t q_in, q_out;
-static SceUID q_sema;
+static SceUID q_sema, q_thread;
+static volatile int quit;
 
 static void barrier(void) { __asm__ volatile("dmb ish" : : : "memory"); }
 static int draw_thread(SceSize n, void *a)
@@ -609,9 +620,9 @@ static int draw_thread(SceSize n, void *a)
     memset(&cfg, 0, sizeof cfg);
     cfg.vp_gxp = gxv_shader_one(GXV_SHADER_SRC[0].name, 1, GXV_SHADER_SRC[0].text, GXV_SHADER_SRC[0].len, SHADERS, err, sizeof err);
     cfg.fp_gxp = gxv_shader_one(GXV_SHADER_SRC[1].name, 0, GXV_SHADER_SRC[1].text, GXV_SHADER_SRC[1].len, SHADERS, err, sizeof err);
-    cfg.guest_w = (unsigned)GW; cfg.guest_h = (unsigned)GH;
+    cfg.guest_w = (unsigned)GW; cfg.guest_h = 256;
     cfg.vertex_arena_bytes = 64 << 10;                   /* gxv's own, not used here */
-    cfg.clear_depth = 0;
+    cfg.clear_depth = 1;
     cfg.vertex_ring = 4u << 20;
     cfg.debug = GXV_DBG_NO_VSYNC;
     int r = cfg.vp_gxp && cfg.fp_gxp ? gxv_init(&cfg) : -1;
@@ -632,6 +643,7 @@ static int draw_thread(SceSize n, void *a)
         sceKernelWaitSema(q_sema, 1, NULL);
         SceUInt64 t1 = sceKernelGetProcessTimeWide();
         barrier();
+        if (quit) break;
         uint32_t i = q_out % NQ;
         pass_now = q[i].pass;
         zd_kick(q[i].ch, q[i].chcr, q[i].madr, q[i].qwc, q[i].tadr);
@@ -639,16 +651,34 @@ static int draw_thread(SceSize n, void *a)
         q_out++;
         S.us_wait += (unsigned)(t1 - t0); S.us_busy += (unsigned)(sceKernelGetProcessTimeWide() - t1);
     }
+    if (gxvi_in_frame()) { flush(); gxv_frame_end(); }
+    sceGxmDisplayQueueFinish();
+    sceGxmFinish(gxvi_ctx());
+    sceGxmUnmapMemory(arena);
+    gxv_shutdown();
+    return 0;
+}
+void bare_gfx_stop(void)
+{
+    if (alive <= 0) return;
+    alive = -1;
+    quit = 1;
+    sceKernelSignalSema(q_sema, 1);
+    SceUInt timeout = 2000000;
+    sceKernelWaitThreadEnd(q_thread, NULL, &timeout);
 }
 
+static void drain(void) { while (q_in != q_out && alive > 0) sceKernelDelayThread(50); }
 static void enqueue(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)
 {
     static uint32_t half;                                /* the game builds one frame's lists in 1e00000.., the next in 1f00000.. */
+    uint32_t at = (chcr >> 2 & 3 ? tadr : madr) >> 20 & 31;
+    int frame = at == 0x1E || at == 0x1F;
     if (alive < 0) return;
-    if (tadr >> 20 != half) {                            /* a new frame: the other half is about to be written again */
-        half = tadr >> 20;
+    if (frame && at != half) {                           /* a new frame: the other half is about to be written again */
+        half = at;
         if (q_in != q_out) S.late++;
-        while (q_in != q_out && alive >= 0) sceKernelDelayThread(100);
+        drain();
     }
     while (q_in - q_out >= NQ) sceKernelDelayThread(100);
     uint32_t i = q_in % NQ;
@@ -656,13 +686,14 @@ static void enqueue(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t
     barrier();
     q_in++;
     sceKernelSignalSema(q_sema, 1);
+    if (!frame) { S.outside++; drain(); }                /* a buffer the game fills again as soon as it is sent: textures being loaded */
 }
 
 static void start(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)     /* the first list */
 {
     hle_gfx_dma = NULL;
     q_sema = sceKernelCreateSema("zd_queue", 0, 0, NQ + 1, NULL);
-    SceUID t = sceKernelCreateThread("zoe_draw", draw_thread, 0x10000100 - 16, 1 << 20, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
+    SceUID t = q_thread = sceKernelCreateThread("zoe_draw", draw_thread, 0x10000100 - 16, 1 << 20, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
     if (t < 0 || sceKernelStartThread(t, 0, NULL) < 0) { LOG("zd_gxm: no thread %08x\n", (unsigned)t); return; }
     while (!alive) sceKernelDelayThread(1000);
     if (alive < 0) return;
@@ -676,8 +707,8 @@ static void report(void)
     gxv_stats(&g);
     unsigned f = S.frames - f0;
     if (!f) return;
-    LOG("DRAW frames %u: draws %u merged %u, core 1 busy %.2f ms, waits %.2f ms per frame; textures new %u live %u (%u KB, refused %u), palettes new %u, late %u, skipped %u, no program %u, gxv %d\n", f, (S.draws - d0) / f,
-        (S.merged - m0) / f, (float)(S.us_busy - b0) / 1000.f / (float)f, (float)(S.us_wait - w0) / 1000.f / (float)f, S.tex_new - n0, (unsigned)ntx, g.tex_bytes >> 10, S.no_memory, S.pal_new, S.late - l0, S.skipped, S.no_program, g.last_error);
+    LOG("DRAW frames %u: draws %u merged %u, core 1 busy %.2f ms, waits %.2f ms per frame; textures new %u live %u (%u KB, refused %u), palettes new %u, late %u, sent at once %u, skipped %u, no program %u, gxv %d\n", f, (S.draws - d0) / f,
+        (S.merged - m0) / f, (float)(S.us_busy - b0) / 1000.f / (float)f, (float)(S.us_wait - w0) / 1000.f / (float)f, S.tex_new - n0, (unsigned)ntx, g.tex_bytes >> 10, S.no_memory, S.pal_new, S.late - l0, S.outside, S.skipped, S.no_program, g.last_error);
     static GxvStats o;
     static unsigned t0;
 #define PER(x) ((float)(g.x - o.x) / 1000.f / (float)f)

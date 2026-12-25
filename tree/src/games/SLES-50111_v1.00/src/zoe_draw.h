@@ -41,10 +41,12 @@ extern uint32_t zd_uploads;
 extern struct ZdStats { uint32_t batches, verts, tris, unknown, upload_bytes, blocks; } zd_stats;
 
 /* textures, by TEX0 */
-uint32_t zd_tex_lines(const ZdDraw *d, const void *verts);   /* how many of the declared lines are used: below may be something else */
-uint32_t zd_tex_version(uint64_t tex0, uint32_t lines);                  /* the same number: the same contents, without the palette */
+typedef struct { uint32_t x, y, w, h; } ZdRect;
+ZdRect zd_tex_rect(const ZdDraw *d, const void *verts);  /* the part used: a repeating tile of a sheet, or in 2D the lines down to the last one
+                                                         * the vertices reach (below may be something else) */
+uint32_t zd_tex_version(uint64_t tex0, ZdRect r);        /* the same number: the same contents, without the palette */
 uint32_t zd_palette_version(uint64_t tex0);
-void zd_tex_read(uint64_t tex0, uint32_t lines, uint8_t *out, uint32_t stride);     /* as indices (the low half first), or RGBA8 without a palette */
+void zd_tex_read(uint64_t tex0, ZdRect r, uint8_t *out, uint32_t stride);     /* as indices (the low half first), or RGBA8 without a palette */
 uint32_t zd_palette(uint64_t tex0, uint32_t *out);       /* 16 or 256 colours, alpha as stored; returns the number */
 
 /* the back end */

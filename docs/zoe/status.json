@@ -9,7 +9,7 @@
   {"group": "Picture", "name": "Exact reference renderer (PC)", "state": "done", "note": "to compare with"},
   {"group": "Picture", "name": "Display lists as draw calls", "state": "done", "note": "0.00 to 0.26 % of pixels off in the places compared"},
   {"group": "Picture", "name": "Title menu, 2D", "state": "done", "note": "on the Vita"},
-  {"group": "Picture", "name": "Models, lights, reflections", "state": "partial", "note": "on the Vita; far scenery can show through near walls"},
+  {"group": "Picture", "name": "Models, lights, reflections", "state": "done", "note": "on the Vita, six places compared by eye"},
   {"group": "Picture", "name": "Particles, beams, HUD", "state": "partial", "note": "seen on the Vita, not compared closely"},
   {"group": "Picture", "name": "Effects that read the picture (heat haze, blur)", "state": "todo", "note": "skipped on the Vita"},
   {"group": "Picture", "name": "Widescreen", "state": "todo", "note": "stretched to 16:9 now"},

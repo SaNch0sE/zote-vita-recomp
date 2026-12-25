@@ -4,7 +4,7 @@
 
 The game runs on a real Vita (test build) up to the first fight and draws the title menu and that fight. Much too slow yet, no sound, no real controls; nothing to install.
 
-**5 of 21 areas done, 6 in progress, 10 to do.** Areas are not equal in size, so this is no percentage of the work.
+**6 of 21 areas done, 5 in progress, 10 to do.** Areas are not equal in size, so this is no percentage of the work.
 
 ## Program
 
@@ -23,7 +23,7 @@ The game runs on a real Vita (test build) up to the first fight and draws the ti
 | Exact reference renderer (PC) | ✅ done | to compare with |
 | Display lists as draw calls | ✅ done | 0.00 to 0.26 % of pixels off in the places compared |
 | Title menu, 2D | ✅ done | on the Vita |
-| Models, lights, reflections | 🔶 in progress | on the Vita; far scenery can show through near walls |
+| Models, lights, reflections | ✅ done | on the Vita, six places compared by eye |
 | Particles, beams, HUD | 🔶 in progress | seen on the Vita, not compared closely |
 | Effects that read the picture (heat haze, blur) | ⬜ to do | skipped on the Vita |
 | Widescreen | ⬜ to do | stretched to 16:9 now |

@@ -18,6 +18,7 @@ Three layers, so that each can be checked against the one before:
 - GS memory in 256-byte blocks, each with a number made from its contents. The same number: the same texture.
 - A block stays in the order it was sent until something reads it in another format.
 - Palettes are kept apart from the texels, because the game fades with palettes.
+- Many materials repeat one tile of a sheet (the GS's "region repeat"): the tile becomes a texture of its own.
 - Of a 2D picture only the lines used count: below them may be something else.
 - Alpha is stored doubled, so that the GS's 128 is 1.0 and blending by the frame's alpha works as it is.
 - Alpha test "colour only" for those that fail: two draws, one for each side.

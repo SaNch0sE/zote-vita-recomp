@@ -169,26 +169,37 @@ static void image(const uint8_t *p, uint32_t n)
 }
 
 static inline uint32_t mix(uint32_t v, uint32_t b) { v = (v ^ b) * 0x9E3779B1u; return v ^ v >> 15; }
-uint32_t zd_tex_lines(const ZdDraw *d, const void *verts)
+static int tile(uint64_t clamp, int v, uint32_t size, uint32_t *at, uint32_t *len)       /* GS "region repeat": a tile of a sheet */
+{
+    uint32_t mask = clamp >> (v ? 24 : 4) & 1023, fix = clamp >> (v ? 34 : 14) & 1023;
+    if ((clamp >> (v ? 2 : 0) & 3) != 3 || (mask & (mask + 1)) || (fix & mask) || fix + mask + 1 > size) return 0;
+    *at = fix; *len = mask + 1;
+    return 1;
+}
+ZdRect zd_tex_rect(const ZdDraw *d, const void *verts)
 {
     uint32_t h = 1u << (d->tex0 >> 30 & 15);
-    if (!d->is_float) return h;
+    ZdRect r = {0, 0, 1u << (d->tex0 >> 26 & 15), h};
+    tile(d->clamp, 0, r.w, &r.x, &r.w);
+    if (tile(d->clamp, 1, h, &r.y, &r.h) || !d->is_float) return r;
     const ZdVertF *f = verts;
     float hi = 0;
     for (uint32_t i = 0; i < d->nverts; i++) {
         float v = f[i].uv[1] / f[i].uv[2];
-        if (!(v >= 0 && v <= 1)) return h;
+        if (!(v >= 0 && v <= 1)) return r;
         if (v > hi) hi = v;
     }
     uint32_t n = ((uint32_t)(hi * (float)h) + 1 + 15) & ~15u;
-    return n < h ? n : h;
+    if (n < h) r.h = n;
+    return r;
 }
-uint32_t zd_tex_version(uint64_t t, uint32_t h)
+uint32_t zd_tex_version(uint64_t t, ZdRect r)
 {
     int psm = t >> 20 & 63;
+    if (psm != P8 && psm != P4 && psm != P16 && psm != P16S) psm = P32;
     const Block *b = layout(psm);
-    uint32_t w = 1u << (t >> 26 & 15), bp = t & 0x3FFF, bw = t >> 14 & 63, v = h;
-    for (uint32_t y = 0; y < h; y += b->h) for (uint32_t x = 0; x < w; x += b->w) v = mix(v, zd_block_version[block_at(psm == P8 || psm == P4 || psm == P16 || psm == P16S ? psm : P32, b, bp, bw, x, y)]);
+    uint32_t bp = t & 0x3FFF, bw = t >> 14 & 63, v = r.w << 16 ^ r.h;
+    for (uint32_t y = r.y - r.y % b->h; y < r.y + r.h; y += b->h) for (uint32_t x = r.x - r.x % b->w; x < r.x + r.w; x += b->w) v = mix(v, zd_block_version[block_at(psm, b, bp, bw, x, y)]);
     return v;
 }
 uint32_t zd_palette_version(uint64_t t)
@@ -198,15 +209,15 @@ uint32_t zd_palette_version(uint64_t t)
     for (uint32_t i = 0; i < n; i++) v = mix(v, zd_block_version[(cbp + i) & 16383]);
     return v;
 }
-void zd_tex_read(uint64_t t, uint32_t h, uint8_t *out, uint32_t stride)
+void zd_tex_read(uint64_t t, ZdRect r, uint8_t *out, uint32_t stride)
 {
     int psm = t >> 20 & 63;
-    uint32_t w = 1u << (t >> 26 & 15), bp = t & 0x3FFF, bw = t >> 14 & 63;
+    uint32_t w = r.w, h = r.h, bp = t & 0x3FFF, bw = t >> 14 & 63;
     if (psm == P8 || psm == P4) {
         const Block *b = layout(psm);
-        if (w % b->w == 0 && h % b->h == 0) {
+        if (w % b->w == 0 && h % b->h == 0 && r.x % b->w == 0 && r.y % b->h == 0) {
             for (uint32_t y = 0; y < h; y += b->h) for (uint32_t x = 0; x < w; x += b->w) {
-                uint32_t at = block_at(psm, b, bp, bw, x, y);
+                uint32_t at = block_at(psm, b, bp, bw, r.x + x, r.y + y);
                 const uint8_t *s = zd_gsm + 256 * at;
                 const uint16_t *to = b->to;
                 uint8_t *d = out + y * stride + (psm == P8 ? x : x / 2);
@@ -220,8 +231,8 @@ void zd_tex_read(uint64_t t, uint32_t h, uint8_t *out, uint32_t stride)
         }
     }
     for (uint32_t y = 0; y < h; y++) for (uint32_t x = 0; x < w; x++) {
-        settle(block_of(psm, bp, bw, x, y));
-        uint32_t v = rd(psm, bp, bw, x, y);
+        settle(block_of(psm, bp, bw, r.x + x, r.y + y));
+        uint32_t v = rd(psm, bp, bw, r.x + x, r.y + y);
         uint8_t *d = out + y * stride;
         if (psm == P4 || psm == P4HL || psm == P4HH) d[x / 2] = (uint8_t)(x & 1 ? (d[x / 2] & 15) | v << 4 : v);
         else if (psm == P8 || psm == P8H) d[x] = (uint8_t)v;
