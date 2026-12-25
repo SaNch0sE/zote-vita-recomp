@@ -687,6 +687,12 @@ static void vif_words(const uint32_t *p, uint32_t n)
     while (n) {
         if (part.need) {
             uint32_t k = part.need - part.have;
+            if (!part.direct && !part.have && k <= n) {  /* the command was in the tag and all its words follow: used where they lie */
+                part.need = 0;
+                command(part.code, p);
+                p += k; n -= k;
+                continue;
+            }
             if (k > n) k = n;
             if (part.direct) {                           /* whole quadwords as they come */
                 uint32_t h = part.have & 3, all = k;
@@ -700,6 +706,7 @@ static void vif_words(const uint32_t *p, uint32_t n)
             if (!part.direct) command(part.code, part.buf);
             continue;
         }
+        if (!*p) { p++; n--; continue; }                 /* a third of the words are NOPs */
         uint32_t w = *p++, l = length(w), cmd = w >> 24 & 0x7F;
         n--;
         if (l && (l > n || cmd == 0x50 || cmd == 0x51)) { part.need = l; part.have = 0; part.code = w; part.direct = cmd == 0x50 || cmd == 0x51; continue; }
