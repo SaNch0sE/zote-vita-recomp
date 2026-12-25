@@ -8,6 +8,7 @@ int zoe_vu0(R5900Ctx *c, uint32_t addr);
 
 void hle_pack_vcallms(R5900Ctx *c, uint32_t pc, uint32_t addr)
 {
+    HLE_FID_SCOPE(3);
     hle_stat_vcallms_hle++;
     if (zoe_vu0(c, addr)) hle_die(c, "VCALLMS at %08x: %04x is not an entry of the VU0 program", pc, addr);
 }

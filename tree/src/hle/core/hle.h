@@ -206,6 +206,15 @@ void hle_wait_vsync(void);           /* block the current thread until the next 
 void hle_sched_dump(void);
 void hle_intc_raise(int cause);      /* INTC cause 0..14 */
 void hle_dmac_raise(int channel);    /* DMA channel 0..9 completed */
+/* sampling profiler of a translation with lever fidst (-DHLE_FIDST): until the end of the block the current function is
+   0xE0000000 | n - 1 hardware registers, 2 scratchpad and RAM mirrors out of line, 3 VU0 program */
+#ifdef HLE_FIDST
+extern volatile uint32_t g_cur_fn;
+static inline void hle_fid_restore(uint32_t *p) { g_cur_fn = *p; }
+#define HLE_FID_SCOPE(n) uint32_t fid_scope_ __attribute__((cleanup(hle_fid_restore))) = g_cur_fn; g_cur_fn = 0xE0000000u | (n)
+#else
+#define HLE_FID_SCOPE(n) ((void)0)
+#endif
 void hle_deliver_interrupts(void);   /* run pending INTC/DMAC handlers if allowed (+ preemption check) */
 int hle_add_intc_handler(int cause, uint32_t fn, int next, uint32_t arg, uint32_t gp);
 int hle_remove_intc_handler(int cause, int id);

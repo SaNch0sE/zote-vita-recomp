@@ -72,6 +72,37 @@ int hle_plat_shot(const char *tag, char *why, unsigned why_n)
 }
 
 /* ------------------------------------------------------------------ profiler */
+#ifdef HLE_FIDST
+/* --sample FROM-TO: which function runs, every 250 us from another core, during these main-loop passes */
+static unsigned smp_from, smp_to, smp_n;
+static struct { uint32_t id, n; } smp[4096];
+static int sampler_thread(SceSize n, void *p)
+{
+    (void)n; (void)p;
+    for (;;) {
+        sceKernelDelayThread(250);
+        if (hle_mainloop_iters < smp_from) continue;
+        if (hle_mainloop_iters >= smp_to) return 0;
+        uint32_t id = g_cur_fn, h = (id * 2654435761u) >> 20;
+        for (int k = 0; k < 4096; k++, h = (h + 1) & 4095)
+            if (!smp[h].n || smp[h].id == id) { smp[h].id = id; smp[h].n++; smp_n++; break; }
+    }
+}
+static void sampler_start(void)
+{
+    if (!smp_to) return;
+    SceUID t = sceKernelCreateThread("zoe_sampler", sampler_thread, 0x10000100 - 32, 0x4000, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
+    if (t >= 0) sceKernelStartThread(t, 0, NULL);
+}
+static void sampler_report(void)
+{
+    for (int i = 0; smp_n && i < 4096; i++)
+        if (smp[i].n) LOG("SAMPLE %08x %u\n", (unsigned)smp[i].id, (unsigned)smp[i].n);
+}
+#else
+static void sampler_start(void) {}
+static void sampler_report(void) {}
+#endif
 int hle_plat_hw_totals(uint64_t tot[20], uint64_t *us) { (void)tot; (void)us; return 0; }
 int hle_plat_hw_door(uint32_t raw[20]) { (void)raw; return 0; }
 void *hle_plat_prof_alloc(size_t n) { return malloc(n); }
@@ -269,6 +300,7 @@ void hle_alias_check(uint32_t a) { (void)a; }
 
 void hle_plat_exit(int code)
 {
+    sampler_report();
     hle_disc_usage_dump(disc_usage_path);
     if (logf_) { fflush(logf_); fclose(logf_); logf_ = NULL; }
     char b[32];
@@ -401,6 +433,9 @@ int main(void)
         else if (!strcmp(argv[i], "--stuck-seconds") && i + 1 < argc) stuck_seconds = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--pad") && i + 1 < argc) pad_script(argv[++i]);
         else if (!strcmp(argv[i], "--memcard") && i + 1 < argc) hle_mc_host_dir = argv[++i];
+#ifdef HLE_FIDST
+        else if (!strcmp(argv[i], "--sample") && i + 1 < argc) sscanf(argv[++i], "%u-%u", &smp_from, &smp_to);
+#endif
         else if (!strcmp(argv[i], "--clock") && i + 1 < argc) set_clocks = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--disc-usage") && i + 1 < argc) disc_usage_path = argv[++i];
         else if (!strcmp(argv[i], "--prof")) hle_pz_opt_on = 1;
@@ -426,6 +461,7 @@ int main(void)
     __asm__ volatile("vmrs %0, fpscr" : "=r"(s));
     s |= (3u << 22) | (1u << 24);
     __asm__ volatile("vmsr fpscr, %0" : : "r"(s));
+    sampler_start();
     if ((rc = vita_uc_init()) < 0) { LOG("SceFiber: %08x\n", (unsigned)rc); hle_plat_exit(4); }
     hle_ram = alloc_ram();
     if (!hle_ram) { LOG("cannot allocate guest RAM\n"); hle_plat_exit(4); }

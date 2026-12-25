@@ -469,6 +469,7 @@ static inline uint8_t *fast_plain(uint32_t a, uint32_t size)
 static __attribute__((noinline)) uint64_t mem_read_slow(R5900Ctx *c, uint32_t a, int size, void *ra)
 {
     PZ_SCOPE(memtrap);
+    HLE_FID_SCOPE(1);
     uint8_t *p = plain(a, size);
     if (p) {
         uint64_t v = 0;
@@ -481,6 +482,7 @@ static __attribute__((noinline)) uint64_t mem_read_slow(R5900Ctx *c, uint32_t a,
 
 uint64_t hle_mem_read(R5900Ctx *c, uint32_t a, int size)
 {
+    HLE_FID_SCOPE(2);
     uint8_t *p = fast_plain(a, (uint32_t)size);
     if (__builtin_expect(p != NULL, 1)) {
         hle_memtrap_fast++;
@@ -498,6 +500,7 @@ uint64_t hle_mem_read(R5900Ctx *c, uint32_t a, int size)
 static __attribute__((noinline)) void mem_write_slow(R5900Ctx *c, uint32_t a, int size, uint64_t v, void *ra)
 {
     PZ_SCOPE(memtrap);
+    HLE_FID_SCOPE(1);
     uint8_t *p = plain(a, size);
     if (p) { memcpy(p, &v, size); return; }
     hle_plat_note_mmio(ra, a);
@@ -506,6 +509,7 @@ static __attribute__((noinline)) void mem_write_slow(R5900Ctx *c, uint32_t a, in
 
 void hle_mem_write(R5900Ctx *c, uint32_t a, int size, uint64_t v)
 {
+    HLE_FID_SCOPE(2);
     uint8_t *p = fast_plain(a, (uint32_t)size);
     if (__builtin_expect(p != NULL, 1)) {
         hle_memtrap_fast++;
@@ -523,6 +527,7 @@ void hle_mem_write(R5900Ctx *c, uint32_t a, int size, uint64_t v)
 static __attribute__((noinline)) void mem_read128_slow(R5900Ctx *c, uint32_t a, R5900Reg128 *d, void *ra)
 {
     PZ_SCOPE(memtrap);
+    HLE_FID_SCOPE(1);
     uint8_t *p = plain(a, 16);
     if (p) { memcpy(d, p, 16); return; }
     hle_plat_note_mmio(ra, a);
@@ -532,6 +537,7 @@ static __attribute__((noinline)) void mem_read128_slow(R5900Ctx *c, uint32_t a, 
 
 void hle_mem_read128(R5900Ctx *c, uint32_t a, R5900Reg128 *d)
 {
+    HLE_FID_SCOPE(2);
     uint8_t *p = fast_plain(a, 16);
     if (__builtin_expect(p != NULL, 1)) { hle_memtrap_fast++; memcpy(d, p, 16); return; }
     mem_read128_slow(c, a, d, __builtin_return_address(0));
@@ -541,6 +547,7 @@ static __attribute__((noinline)) void mem_write128_slow(R5900Ctx *c, uint32_t a,
 
 void hle_mem_write128(R5900Ctx *c, uint32_t a, const R5900Reg128 *s)
 {
+    HLE_FID_SCOPE(2);
     uint8_t *p = fast_plain(a, 16);
     if (__builtin_expect(p != NULL, 1)) { hle_memtrap_fast++; memcpy(p, s, 16); return; }
     mem_write128_slow(c, a, s, __builtin_return_address(0));
@@ -549,6 +556,7 @@ void hle_mem_write128(R5900Ctx *c, uint32_t a, const R5900Reg128 *s)
 static __attribute__((noinline)) void mem_write128_slow(R5900Ctx *c, uint32_t a, const R5900Reg128 *s, void *ra)
 {
     PZ_SCOPE(memtrap);
+    HLE_FID_SCOPE(1);
     uint8_t *p = plain(a, 16);
     if (p) { memcpy(p, s, 16); return; }
     hle_plat_note_mmio(ra, a);

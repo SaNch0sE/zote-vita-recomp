@@ -60,6 +60,7 @@ def main():
     ap.add_argument("--y", default="")
     ap.add_argument("--alias", default="call", choices=("call", "inline"), help="scratchpad and mirror addresses: patch_rt_header.py")
     ap.add_argument("--vitasdk")
+    ap.add_argument("--fidst", action="store_true", help="the translation has lever fidst: --sample FROM-TO works")
     a = ap.parse_args()
     sdk, _ = toolchain.detect(a.vitasdk)
     out, host = os.path.abspath(a.out), os.path.abspath(a.host)
@@ -82,6 +83,7 @@ def main():
     cflags = {"gen": a.gen_opt.split() + ["-w"],
               "hle": ["-O2", "-g", "-Wall", "-Wno-unused-function", "-Wno-unused-variable", "-Wno-format-truncation",
                       "-include", os.path.join(VITA, "inc", "vita_compat.h"), '-DVITA_ROOT="%s/"' % a.root.rstrip("/")]
+              + (["-DHLE_FIDST"] if a.fidst else [])
               + [d for d in open(os.path.join(host, "hle_defs.txt")).read().split() if "HLE_TRANSLATION" not in d]
               if os.path.exists(os.path.join(host, "hle_defs.txt")) else None}
     if cflags["hle"] is None:
