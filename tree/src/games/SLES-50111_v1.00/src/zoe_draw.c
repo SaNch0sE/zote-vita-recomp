@@ -52,7 +52,10 @@ static uint32_t hash(const void *p, uint32_t n)          /* n: a multiple of 16 
 {
     const V4 *w = p;
     V4 h = {n, 0x9E3779B9u, 0x7F4A7C15u, 0x94D049BBu};
-    for (uint32_t i = 0; i < n / 16; i++) { h ^= w[i] * 0xCC9E2D51u; h = (h << 13 | h >> 19) * 5 + 0xE6546B64u; }
+    for (uint32_t i = 0; i < n / 16; i++) {
+        if (!(i & 1)) __builtin_prefetch(w + i + 16);    /* the Vita fetches nothing ahead by itself */
+        h ^= w[i] * 0xCC9E2D51u; h = (h << 13 | h >> 19) * 5 + 0xE6546B64u;
+    }
     uint32_t r = 0;
     for (int k = 0; k < 4; k++) { r = (r ^ h[k]) * 0x85EBCA6Bu; r ^= r >> 15; }
     return r;
