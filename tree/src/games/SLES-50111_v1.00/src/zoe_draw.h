@@ -38,6 +38,9 @@ void zd_kick(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr);
 void zd_vertex(const ZdDraw *d, const void *verts, uint32_t i, ZdOut *o);   /* what the vertex shader has to do */
 extern uint32_t zd_block_version[16384];                 /* per 256 bytes of GS memory: a number made from its contents */
 extern uint32_t zd_uploads;
+enum { ZD_AT_LISTS, ZD_AT_UPLOAD, ZD_AT_BATCH, ZD_AT_DRAW, ZD_AT_TEXTURE, ZD_AT_PALETTE, ZD_AT_STATE, ZD_AT_UNIFORMS, ZD_AT_COPY, ZD_AT_GPU, ZD_AT_FRAME, ZD_AT_WAIT, ZD_AT_CONVERT, ZD_AT_INDICES, ZD_AT_N };
+extern uint64_t (*zd_bench)(void);
+extern volatile uint8_t zd_at;                           /* what the drawing thread is doing: read by a sampler */
 extern struct ZdStats { uint32_t batches, verts, tris, unknown, upload_bytes, blocks; } zd_stats;
 
 /* textures, by TEX0 */

@@ -9,6 +9,7 @@
 #include "hle.h"
 #include "zoe_draw.h"
 
+volatile uint8_t zd_at;
 #define GS_MEM zd_gsm
 #include "gs_mem.h"
 
@@ -148,7 +149,8 @@ static void image(const uint8_t *p, uint32_t n)
     int b = bpp(tx.psm);
     static uint32_t ver;
     zd_stats.upload_bytes += n;
-    if (image_blocks(p, n)) return;
+    zd_at = ZD_AT_UPLOAD;
+    if (image_blocks(p, n)) { zd_at = ZD_AT_LISTS; return; }
     ver = (tx.x || tx.y ? ver : 0) * 31 + hash(p, n);
     while (n && tx.on) {
         uint32_t v[2], k = 1;
@@ -435,8 +437,34 @@ static const Q *packets(uint32_t top)                    /* the batch's state pa
 
 /* bones: 0, 1 or 2 matrices besides the model's own, at constants b0 and b1. morph: 1 position, 2 and normal, 3 texture,
  * between this batch and the one in the other half */
+/* the VU's vertices (texture and bone weights, normal, position; colours after them all, 28.4) to 24 bytes each */
+static __attribute__((noinline)) void convert(ZdVertI *o, const Q *v, const Q *c, uint32_t n, int col, uint32_t cat)
+{
+    for (uint32_t i = 0; i < n; i++, v += 3, o++) {
+        for (int k = 0; k < 3; k++) { o->p[k] = (int16_t)v[2].w[k]; o->n[k] = (int16_t)v[1].w[k]; }
+        o->uv[0] = (int16_t)v[0].w[0]; o->uv[1] = (int16_t)v[0].w[1]; o->w1 = (int16_t)v[0].w[2]; o->w2 = (int16_t)v[0].w[3];
+        if (col && cat + i < 1024) for (int k = 0; k < 4; k++) { int32_t x = (int32_t)c[i].w[k] >> 4; o->c[k] = (uint8_t)(x < 0 ? 0 : x > 255 ? 255 : x); }
+    }
+}
+uint64_t (*zd_bench)(void);                              /* set: the parts of one batch are timed, many times over (everything in the cache) */
+static void bench(const Q *v, uint32_t type, uint32_t n, uint32_t at)
+{
+    uint64_t (*us)(void) = zd_bench, t[4];
+    zd_bench = NULL;
+    static Q from[256], to[256];
+    t[0] = us();
+    for (int i = 0; i < 2000; i++) convert(cur.i, v, v + 3 * n, n, 1, at + 3 * n);
+    t[1] = us();
+    for (int i = 0; i < 2000; i++) triangles(type, n, NULL);
+    t[2] = us();
+    for (int i = 0; i < 2000; i++) { memcpy(to, from, 48 * n); __asm__ volatile("" ::: "memory"); }
+    t[3] = us();
+    LOG("zoe_draw: in the cache, ns per vertex: convert %u, triangles %u, copy of 48 bytes %u (%u vertices, type %u)\n", (unsigned)((t[1] - t[0]) / 2 / n),
+        (unsigned)((t[2] - t[1]) / 2 / n), (unsigned)((t[3] - t[2]) / 2 / n), n, type);
+}
 static void batch(uint32_t top, int bones, uint32_t b0, uint32_t b1, int morph)
 {
+    zd_at = ZD_AT_BATCH;
     int kind = kind_of(main_prog);
     uint32_t n = vum[top + 2].w[0] & 0x7FFF, at = top + 0xF0 + vum[top + 2].w[1];
     if (kind < 0) { if (!zd_stats.unknown++) LOG("zoe_draw: unknown VU1 program %03x\n", main_prog); return; }
@@ -483,11 +511,9 @@ static void batch(uint32_t top, int bones, uint32_t b0, uint32_t b1, int morph)
     } else {
         ZdVertI *o = cur.i;
         const Q *c = v + 3 * n;
-        for (uint32_t i = 0; i < n; i++, v += 3, o++) {
-            for (int k = 0; k < 3; k++) { o->p[k] = (int16_t)v[2].w[k]; o->n[k] = (int16_t)v[1].w[k]; }
-            o->uv[0] = (int16_t)v[0].w[0]; o->uv[1] = (int16_t)v[0].w[1]; o->w1 = (int16_t)v[0].w[2]; o->w2 = (int16_t)v[0].w[3];
-            if (kind != ZD_LIT && at + 3 * n + i < 1024) for (int k = 0; k < 4; k++) { int32_t x = (int32_t)c[i].w[k] >> 4; o->c[k] = (uint8_t)(x < 0 ? 0 : x > 255 ? 255 : x); }
-        }
+        zd_at = ZD_AT_CONVERT;
+        convert(o, v, c, n, kind != ZD_LIT, at + 3 * n);
+        zd_at = ZD_AT_BATCH;
         if (morph && last_n) {                           /* the other half holds the second shape */
             uint32_t other = top == vif.base ? vif.base + vif.ofst : vif.base;
             const Q *b = &vum[(other + 0xF0 + vum[top + 2].w[1]) & 1023];
@@ -499,13 +525,18 @@ static void batch(uint32_t top, int bones, uint32_t b0, uint32_t b1, int morph)
                 if (morph == 3) for (int k = 0; k < 2; k++) o->uv[k] = s16((float)o->uv[k] * (1 - t) + (float)(int32_t)b[0].w[k] * t);
             }
         }
+        if (zd_bench && n >= 40 && at + 4 * n < 1024) bench(&vum[at], type, n, at);
+        zd_at = ZD_AT_INDICES;
         d.nidx = triangles(type, n, NULL);
+        zd_at = ZD_AT_BATCH;
     }
     d.lines = type == 1 || type == 2;
     state(&d, prim);
     zd_stats.batches++; zd_stats.verts += n; zd_stats.tris += d.nidx / 3;
     if (d.nidx) zd_be_draw(&d, &cur, idx);
+    zd_at = ZD_AT_BATCH;
     prev = cur; last = d; last_n = n;
+    zd_at = ZD_AT_LISTS;
 }
 
 static void again(uint32_t top, int kind)                /* the previous batch with a texture position made from something else */
