@@ -162,33 +162,47 @@ static inline uint32_t block_of(int psm, uint32_t bp, uint32_t bw, uint32_t x, u
     return addr(psm, bp, bw, x, y) * (uint32_t)b / 2048 & 16383;
 }
 
-/* a whole transfer in one piece that starts at a block's corner; 0: not that */
+/* A piece laid over a part of a block changes nothing if it did not the last time and the block is still the same. */
+static struct { uint32_t at, piece, version; } nothing_new[2048];
+
+/* a whole transfer in one piece, at any place; 0: not that */
 static int image_blocks(const uint8_t *p, uint32_t n)
 {
     int psm = tx.psm, bits = bpp(psm);
     if (psm != P32 && psm != P16 && psm != P16S && psm != P8 && psm != P4) return 0;
     const Block *b = layout(psm);
-    uint32_t bytes = tx.w * tx.h * (uint32_t)bits / 8;
-    if (tx.x || tx.y || tx.nrest || n < bytes || (bytes & 15) || (tx.w * (uint32_t)bits & 7) || tx.x0 % b->w || tx.y0 % b->h) return 0;
-    uint32_t ver = (of_frame && p >= hle_ram && p + bytes <= hle_ram + hle_ram_end ? sent_check(p, bytes) : hash(p, bytes)) ^ (uint32_t)psm * 0x10001u ^ tx.w << 8, row = tx.w * (uint32_t)bits / 8, k = 0, line = b->w * (uint32_t)bits / 8;
+    uint32_t bytes = ((tx.w * tx.h * (uint32_t)bits + 7) / 8 + 15) & ~15u, ox = tx.x0 % b->w, oy = tx.y0 % b->h, k = 0;
+    if (tx.x || tx.y || tx.nrest || n < bytes || tx.x0 + tx.w > 2048 || tx.y0 + tx.h > 2048) return 0;
+    uint32_t ver = (of_frame && p >= hle_ram && p + bytes <= hle_ram + hle_ram_end ? sent_check(p, bytes) : hash(p, bytes)) ^ (uint32_t)psm * 0x10001u ^ tx.w << 8 ^ (ox << 6 | oy) * 0x85EBCA6Bu;
     zd_uploads++;
-    for (uint32_t y = 0; y < tx.h; y += b->h) for (uint32_t x = 0; x < tx.w; x += b->w, k++) {
-        uint32_t at = block_at(psm, b, tx.bp, tx.bw, tx.x0 + x, tx.y0 + y), v = (ver + k) * 0x9E3779B1u;
-        uint32_t lines = tx.h - y, len = row - x * (uint32_t)bits / 8;
-        int part = lines < b->h || len < line;           /* the rest of the block stays as it is */
-        if (lines > b->h) lines = b->h;
-        if (len > line) len = line;
-        if (part) unsettle(at, psm);
-        else {
+    for (uint32_t by = 0; by < oy + tx.h; by += b->h) for (uint32_t bx = 0; bx < ox + tx.w; bx += b->w, k++) {
+        uint32_t at = block_at(psm, b, tx.bp, tx.bw, tx.x0 - ox + bx, tx.y0 - oy + by), v = (ver + k) * 0x9E3779B1u;
+        uint32_t l = bx < ox ? ox - bx : 0, t = by < oy ? oy - by : 0;                                     /* the part of the block that is sent */
+        uint32_t r = ox + tx.w - bx < b->w ? ox + tx.w - bx : b->w, e = oy + tx.h - by < b->h ? oy + tx.h - by : b->h;
+        int part = l || t || r < b->w || e < b->h;
+        uint32_t slot = (v ^ at) >> 21;
+        if (part) {
+            if (nothing_new[slot].at == at && nothing_new[slot].piece == v && nothing_new[slot].version == zd_block_version[at]) continue;
+            unsettle(at, psm);
+        } else {
             if (zd_block_version[at] == v) continue;
             zd_block_version[at] = v;
             lines_of[at] = (uint8_t)(1 + psm);
-            zd_stats.blocks++;
         }
-        const uint8_t *s = p + y * row + x * (uint32_t)bits / 8;
+        zd_stats.blocks++;
         uint8_t *d = zd_gsm + 256 * at;
-        for (uint32_t j = 0; j < lines; j++, s += row, d += line) memcpy(d, s, len);
-        if (part) zd_block_version[at] = hash(zd_gsm + 256 * at, 256) ^ (uint32_t)psm;
+        for (uint32_t y = t; y < e; y++) {
+            uint32_t from = (by + y - oy) * tx.w + bx + l - ox, to = y * b->w + l, len = r - l;            /* in pixels */
+            if (bits > 4 || !((from | to | len) & 1)) memcpy(d + to * (uint32_t)bits / 8, p + from * (uint32_t)bits / 8, len * (uint32_t)bits / 8);
+            else for (; len; len--, from++, to++) {
+                uint32_t c = p[from >> 1] >> 4 * (from & 1) & 15;
+                d[to >> 1] = (uint8_t)((d[to >> 1] & 0xF0 >> 4 * (to & 1)) | c << 4 * (to & 1));
+            }
+        }
+        if (part) {
+            zd_block_version[at] = hash(d, 256) ^ (uint32_t)psm;
+            nothing_new[slot].at = at; nothing_new[slot].piece = v; nothing_new[slot].version = zd_block_version[at];
+        }
     }
     tx.on = 0;
     return 1;

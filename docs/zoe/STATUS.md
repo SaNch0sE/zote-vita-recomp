@@ -1,6 +1,6 @@
 # Where it stands
 
-*Updated 2026-12-25. Made from `status.json` by `scripts/status.py`.*
+*Updated 2026-12-26. Made from `status.json` by `scripts/status.py`.*
 
 The game runs on a real Vita (test build) up to the first fight and draws the title menu and that fight. Much too slow yet, no sound, no real controls; nothing to install.
 
@@ -24,7 +24,7 @@ The game runs on a real Vita (test build) up to the first fight and draws the ti
 | Display lists as draw calls | ✅ done | 0.00 to 0.26 % of pixels off in the places compared |
 | Title menu, 2D | ✅ done | on the Vita |
 | Models, lights, reflections | ✅ done | on the Vita, six places compared by eye |
-| Particles, beams, HUD | 🔶 in progress | seen on the Vita, not compared closely |
+| Particles, beams, HUD | 🔶 in progress | a fight and the cockpit compared on the Vita, six places by eye |
 | Effects that read the picture (heat haze, blur) | ⬜ to do | skipped on the Vita |
 | Widescreen | ⬜ to do | stretched to 16:9 now |
 
@@ -33,7 +33,7 @@ The game runs on a real Vita (test build) up to the first fight and draws the ti
 | Area | State | Notes |
 | --- | --- | --- |
 | Game logic on core 0 | 🔶 in progress | first level 7.7 to 13.5 ms per update without drawing |
-| Drawing on core 1 | 🔶 in progress | 23 to 30 ms of work per frame in the first level; the GPU is the limit there, about 47 ms |
+| Drawing on core 1 | 🔶 in progress | 13 to 25 ms per frame in the first level, the GPU about 22; goal 20 |
 | Core 3 (CapUnlocker) | ⬜ to do | optional; sound, disc and log there |
 | Profile-guided build | ⬜ to do |  |
 
@@ -61,4 +61,7 @@ The game runs on a real Vita (test build) up to the first fight and draws the ti
 | 2026-12-26 | first level, passes 2750-3000 | core 1 | 40 ms | f61d7a9: models kept |
 | 2026-12-26 | first level, passes 2750-3000 | core 1 | 23 ms | shiny models kept too |
 | 2026-12-26 | first level, passes 3000-3500 | core 1 | 47 ms, 17-20 of it waiting for the GPU | shiny models kept too |
+| 2026-12-26 | first level, passes 3000-3500 | GPU | 34-37 to 21-22 ms | ec6d789: a leaner pixel program |
+| 2026-12-26 | first level, passes 3000-3500 | core 1 | 21.5-24.5 ms | core 2 checks ahead |
+| 2026-12-26 | cockpit scene, passes 5250-6250 | core 1 | 13.4-16.6 ms | small transfers in rows |
 | 2026-12-25 | first level, passes 3001-4250, nothing drawn | core 0 | 10.4 to 13.5 ms | medians |

@@ -73,8 +73,12 @@ First level, passes 3000-3500, 444 MHz; `--draw 2` logs what the thread is doing
 - The processor's own counters cannot be used: `libScePerf` does not load on a retail console
 - About 87 % of the batches are in called model lists, and 99.9 % of their bytes are the same as the time before. They are
   decoded once and kept in vertex buffers, one draw per material: 3100 batches a frame to 170-700, 2500 draws to 800-1200
-- Kept lists: checked by a hash of all their bytes each time (about 6 ms a frame: next to improve). The reflection's matrix changes
-  every frame and is read anew
+- Kept lists and textures are checked by a hash of all their bytes, once a frame. The reflection's matrix changes every frame and is
+  read anew. Fetching ahead (`pld`) helps here: 11 to 7 ms
+- Core 2 does those checks: when a frame starts it hashes what the frame before used, and is ahead of the drawing 99 % of the time.
+  24-27 to 21-24 ms; `--ahead 0` turns it off
+- Subtitles and small marks come as transfers of about 180 bytes that start inside a block. They went pixel by pixel and always counted
+  as new textures (230 in 250 frames). Now in rows, with a version made from the block's contents: 21-25 to 13-17 ms in the cockpit scene
 - Order: solid batches may go to any group; blended and second passes stay behind the batch they followed
 
 ## The GPU
