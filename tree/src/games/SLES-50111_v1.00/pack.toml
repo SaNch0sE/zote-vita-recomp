@@ -1,0 +1,42 @@
+# Game pack SLES-50111 v1.00 (PAL). games/_template/pack.toml documents every key.
+format = 1
+
+[id]
+serial = "SLES-50111"
+version = "1.00"
+region = "PAL"
+boot_elf = "SLES_501.11"
+psp_title = "PS2RC SLES-50111"
+
+[verify]
+system_cnf_boot2 = 'cdrom0:\SLES_501.11;1'
+elf_size = 3013592
+elf_sha256 = "1422981a965199f3b1bd43903c7336d0b0492ada5842e82fde1c072435de1830"
+
+[memory]
+code = [0x00200000, 0x0048F684]            # .text
+data_end = 0x004DA284                      # end of the program's file data
+bss_end = 0x004EB5CC
+ram_end_psp = 0x02000000                   # all 32 MB: the Vita has room for it
+
+[runtime]
+main_loop = ""
+cfg = "ps2rc.cfg"
+psp_module = "PS2RC"
+
+[translate]
+variant = "v0"                             # exact everywhere, until the game boots
+unit = "main"
+
+[build]
+translation = "{work}/zoe_pal/trans"
+hooks = "hooks.def"
+pkg_out = "{work}/zoe_pal/pkg"
+y_hdr = ""
+y_gen = ""
+sources = ["src"]
+trapset = "{work}/zoe_pal/trapset.txt"      # tools/trapset.py
+
+[run]
+discmap = "{work}/zoe_pal/discmap.txt"
+out = "{work}/zoe_pal/runs"
