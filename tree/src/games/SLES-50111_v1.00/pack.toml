@@ -32,6 +32,7 @@ actor_lists = 0x004AAD50                   # 9 lists of 12 bytes (src/zoe_debug.
 variant = "v0"                             # exact everywhere, until the game boots
 unit = "main"
 extra_functions = [0x00435C68, 0x0048D118]  # a movie thread; sceSifRpcLoop
+non_abi = "{work}/zoe_pal/non_abi.json"     # tools/non_abi.py; for the faster variants (--exempt)
 
 [build]
 translation = "{work}/zoe_pal/trans"
