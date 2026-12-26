@@ -82,6 +82,11 @@ Passes 3001-3250, 3251-3500, 3501-3750, 3751-4000 and 4001-4250, median ms per p
   and 860 spinning pieces a pass. Written natively (`zoe_debris.c`): model cycles a piece 1147 to 178, 1059 to 285, 189 to 152;
   at most 2.9 ms a pass. 3,000 runs on random memory (also infinities, NaN, -0) and 25 hashes of the game are equal
 - `fn_00200370`, 5.8 % in the profiles, is no work of the game: `--timing` hashes the memory every 250 passes
+- The city outside the hangar is one object of 1961 parts, walked every pass (`fn_00450308`): 911 have nothing to draw, 905 are out of view, about
+  145 are drawn. The walk, its matrices and the test of each box were 27 % of core 0 there and nearly nothing in the first level. Written
+  natively (`zoe_parts.c`): the matrix in use is a pointer, not a copy on a stack; whatever may be in view goes through the original. First
+  fight outside, passes 10501-12500, average 21.2 to 20.3 ms a pass, core 0 waits 0.6 to 1.4 ms for core 1, which is the limit now. The
+  memory is equal at 133 checks on the PC and, before and after, at all 50 on the Vita; only the virtual time differs (fewer loop ends)
 - Slow memory path, counted in passes 3751-4750: 3,260 scratchpad accesses and 890 hardware registers a pass; 750 of the
   latter are `fn_00469860` starting DMA. Too little to be worth the work now
 - How: `qemu-arm` runs both versions on the same input; its trace goes through `llvm-mca -mcpu=cortex-a9`. It knows neither
