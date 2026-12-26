@@ -684,7 +684,7 @@ void zd_be_flip(void)
 static struct { int ch; uint32_t chcr, madr, qwc, tadr, pass; } q[NQ];
 static volatile uint32_t q_in, q_out;
 static SceUID q_sema, q_thread;
-static volatile int quit;
+static volatile int quit, asleep;
 static SceUID ck_sema, ck_thread;
 static int ck_on = 1;
 void zd_be_yield(void) { sceKernelDelayThread(50); }
@@ -731,20 +731,28 @@ static int draw_thread(SceSize n, void *a)
     LOG("zd_gxm: ready\n");
     alive = 1;
     begin();
+    SceUInt64 t1 = sceKernelGetProcessTimeWide();
     for (;;) {
-        SceUInt64 t0 = sceKernelGetProcessTimeWide();
-        zd_at = ZD_AT_WAIT;
-        sceKernelWaitSema(q_sema, 1, NULL);
-        zd_at = ZD_AT_LISTS;
-        SceUInt64 t1 = sceKernelGetProcessTimeWide();
-        barrier();
+        if (q_out == q_in) {                             /* the game sends 200 lists a frame, all at once: no waking up for each */
+            SceUInt64 t0 = sceKernelGetProcessTimeWide();
+            S.us_busy += (unsigned)(t0 - t1);
+            zd_at = ZD_AT_WAIT;
+            while (q_out == q_in && !quit) {
+                __atomic_store_n(&asleep, 1, __ATOMIC_SEQ_CST);
+                if (q_out == q_in && !quit) sceKernelWaitSema(q_sema, 1, NULL);
+            }
+            __atomic_store_n(&asleep, 0, __ATOMIC_SEQ_CST);
+            zd_at = ZD_AT_LISTS;
+            t1 = sceKernelGetProcessTimeWide();
+            S.us_wait += (unsigned)(t1 - t0);
+        }
         if (quit) break;
+        barrier();
         uint32_t i = q_out % NQ;
         pass_now = q[i].pass;
         zd_kick(q[i].ch, q[i].chcr, q[i].madr, q[i].qwc, q[i].tadr);
         barrier();
         q_out++;
-        S.us_wait += (unsigned)(t1 - t0); S.us_busy += (unsigned)(sceKernelGetProcessTimeWide() - t1);
     }
     if (gxvi_in_frame()) { flush(); gxv_frame_end(); }
     sceGxmDisplayQueueFinish();
@@ -787,8 +795,8 @@ static void enqueue(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t
     uint32_t i = q_in % NQ;
     q[i].ch = ch; q[i].chcr = chcr; q[i].madr = madr; q[i].qwc = qwc; q[i].tadr = tadr; q[i].pass = (uint32_t)hle_mainloop_iters;
     barrier();
-    q_in++;
-    sceKernelSignalSema(q_sema, 1);
+    __atomic_store_n(&q_in, q_in + 1, __ATOMIC_SEQ_CST);
+    if (__atomic_exchange_n(&asleep, 0, __ATOMIC_SEQ_CST)) sceKernelSignalSema(q_sema, 1);
     if (first) done_to(q_in - 1);                        /* the frame before; core 1 goes on with this one meanwhile */
     if (!frame) { S.outside++; drain(); }                /* a buffer the game fills again as soon as it is sent: textures being loaded */
 }
