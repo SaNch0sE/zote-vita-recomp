@@ -22,6 +22,7 @@
 #include <psp2/power.h>
 #include <psp2/sysmodule.h>
 #include "hle.h"
+#include "pace.h"
 #include "hle_memcard.h"
 #include "hle_prof.h"
 
@@ -60,14 +61,10 @@ uint64_t hle_plat_pace_now_us(void) { return sceKernelGetProcessTimeWide() - t0_
 void hle_plat_pace_adjust(int64_t us) { (void)us; }
 void hle_plat_pace(uint64_t vtime)                       /* the game has nothing to do until vtime */
 {
-    static int64_t base;
-    static int running;
+    static Pace pace;
     if (!vita_paced) return;
-    int64_t now = (int64_t)hle_plat_pace_now_us(), at = (int64_t)(vtime * 1000u / (EE_HZ / 1000u));
-    if (!running++) base = now - at;
-    int64_t late = now - (at + base);
-    if (late < 0) sceKernelDelayThread((SceUInt)(late < -100000 ? 100000 : -late));
-    else if (late > 20000) base += late - 20000;         /* one late frame is caught up with, more is not */
+    int64_t wait = pace_wait(&pace, (int64_t)hle_plat_pace_now_us(), (int64_t)(vtime * 1000u / (EE_HZ / 1000u)));
+    if (wait) sceKernelDelayThread((SceUInt)(wait > 100000 ? 100000 : wait));
 }
 
 /* the file table below: the sound's reader thread uses it too */

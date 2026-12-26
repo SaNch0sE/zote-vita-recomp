@@ -79,8 +79,9 @@ def main():
     keep_hle = sync(os.path.join(host, "hle"), hle, () if a.draw else DRAW_ONLY)
     for f in ("vita_ucontext.c", "vita_ucontext.S"):
         shutil.copyfile(os.path.join(VITA, "hle", f), os.path.join(hle, f))
-    shutil.copyfile(os.path.join(HERE, "hle_vita_bare.c"), os.path.join(hle, "hle_vita_bare.c"))
-    keep_hle |= {"vita_ucontext.c", "vita_ucontext.S", "hle_vita_bare.c"}
+    for f in ("hle_vita_bare.c", "pace.h"):
+        shutil.copyfile(os.path.join(HERE, f), os.path.join(hle, f))
+    keep_hle |= {"vita_ucontext.c", "vita_ucontext.S", "hle_vita_bare.c", "pace.h"}
     if a.draw:
         for f in [os.path.join(VITA, "hle", f) for f in DRAW_FILES] + glob.glob(os.path.join(VITA, a.draw, "*.[ch]")):
             shutil.copyfile(f, os.path.join(hle, os.path.basename(f)))
