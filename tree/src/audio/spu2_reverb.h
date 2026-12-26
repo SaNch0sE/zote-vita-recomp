@@ -21,7 +21,8 @@ extern const Spu2RevPreset spu2_rev_hall;
 typedef struct Spu2Reverb {
     const Spu2RevPreset *p;             /* 0 = off */
     uint32_t pos, phase, quiet;         /* quiet: input samples since the last one that was not 0 */
-    int16_t in[2][64], out[2][32];      /* histories of the two filters */
+    int16_t in[2][2][64], out[2][64];   /* histories of the two filters: 32 samples each, twice in a row, so that the last 20 always lie
+                                         * together. in: [side][odd or even sample] */
     uint32_t in_pos, out_pos;
     int16_t mem[SPU2_REV_WORDS];
 } Spu2Reverb;

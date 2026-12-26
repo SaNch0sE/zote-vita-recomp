@@ -766,7 +766,7 @@ static uint32_t gauss_resample(Spu2 *s, Spu2Voice *v, unsigned vi, int16_t *o, u
 #ifdef SPU2_NEON
         int32x4_t m = vmull_s16(vld1_s16(v->line + idx), vld1_s16(gauss[counter >> 4]));
         int32x2_t a = vpadd_s32(vget_low_s32(m), vget_high_s32(m));
-        o[i] = (int16_t)(vget_lane_s32(vpadd_s32(a, a), 0) >> 15);
+        vst1_lane_s16(o + i, vreinterpret_s16_s32(vshr_n_s32(vpadd_s32(a, a), 15)), 0);     /* not through a core register: the A9 waits 20 cycles for that */
 #else
         const int16_t *l = v->line + idx, *g = gauss[counter >> 4];
         o[i] = (int16_t)((l[0] * g[0] + l[1] * g[1] + l[2] * g[2] + l[3] * g[3]) >> 15);

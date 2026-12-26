@@ -1,6 +1,10 @@
 /* spu2_reverb.c - see spu2_reverb.h */
 #include "spu2_reverb.h"
 #include <string.h>
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+#include <arm_neon.h>
+#define REV_NEON 1
+#endif
 
 /* "hall" */
 const Spu2RevPreset spu2_rev_hall = {
@@ -49,6 +53,29 @@ static int32_t side(Spu2Reverb *r, uint32_t pos, uint32_t c1, uint32_t c2, uint3
     return sat(MUL(w, p->vAPF2) + d);
 }
 
+/* the 20 outer taps over 20 samples in a row (the taps are symmetric: either end first), for the left and the right one */
+static void fir(const int16_t *a, const int16_t *b, int32_t mid_a, int32_t mid_b, int shift, int32_t *oa, int32_t *ob)
+{
+#ifdef REV_NEON
+    int32x4_t x = vdupq_n_s32(0), y = x;
+    for (int k = 0; k < 20; k += 4) {
+        int16x4_t h = vld1_s16(FIR + k);
+        x = vmlal_s16(x, vld1_s16(a + k), h);
+        y = vmlal_s16(y, vld1_s16(b + k), h);
+    }
+    int32x2_t s = vpadd_s32(vpadd_s32(vget_low_s32(x), vget_high_s32(x)), vpadd_s32(vget_low_s32(y), vget_high_s32(y)));
+    const int32_t m[2] = {mid_a, mid_b};
+    s = vshl_s32(vadd_s32(s, vld1_s32(m)), vdup_n_s32(-shift));
+    s = vget_low_s32(vmovl_s16(vqmovn_s32(vcombine_s32(s, s))));
+    vst1_lane_s32(oa, s, 0);
+    vst1_lane_s32(ob, s, 1);
+#else
+    for (int k = 0; k < 20; k++) { mid_a += FIR[k] * a[k]; mid_b += FIR[k] * b[k]; }
+    *oa = sat(mid_a >> shift);
+    *ob = sat(mid_b >> shift);
+#endif
+}
+
 void spu2_rev_run(Spu2Reverb *r, int32_t *l, int32_t *rr, uint32_t n)
 {
     const Spu2RevPreset *p = r->p;
@@ -60,16 +87,13 @@ void spu2_rev_run(Spu2Reverb *r, int32_t *l, int32_t *rr, uint32_t n)
     else r->quiet += n;
     for (uint32_t i = 0; i < n; i++) {
         uint32_t ip = r->in_pos = (r->in_pos + 1) & 63u;
-        r->in[0][ip] = (int16_t)sat(l[i]);
-        r->in[1][ip] = (int16_t)sat(rr[i]);
+        const uint32_t odd = ip & 1u, at = ip >> 1;
+        r->in[0][odd][at] = r->in[0][odd][at + 32] = (int16_t)sat(l[i]);
+        r->in[1][odd][at] = r->in[1][odd][at + 32] = (int16_t)sat(rr[i]);
         if (r->phase ^= 1u) {                              /* every second sample: one step of the unit */
             int32_t x[2];
-            for (int c = 0; c < 2; c++) {
-                const int16_t *h = r->in[c];
-                int32_t a = h[(ip - 19u) & 63u] * 0x4000;
-                for (uint32_t k = 0; k < 20; k++) a += FIR[k] * h[(ip - 2u * k) & 63u];
-                x[c] = sat(a >> 15);
-            }
+            const uint32_t mid = ((ip - 19u) & 63u) >> 1;
+            fir(r->in[0][odd] + at + 13, r->in[1][odd] + at + 13, r->in[0][odd ^ 1][mid] * 0x4000, r->in[1][odd ^ 1][mid] * 0x4000, 15, &x[0], &x[1]);
             uint32_t pos = r->pos;
             int32_t li = MUL(x[0], p->vLIN), ri = MUL(x[1], p->vRIN);
             int32_t ls = reflect(r, pos, li, p->mLSAME, p->dLSAME), rs = reflect(r, pos, ri, p->mRSAME, p->dRSAME);
@@ -79,14 +103,10 @@ void spu2_rev_run(Spu2Reverb *r, int32_t *l, int32_t *rr, uint32_t n)
             M(p->mLDIFF * 4u) = (int16_t)ld;
             M(p->mRDIFF * 4u) = (int16_t)rd;
             uint32_t op = r->out_pos = (r->out_pos + 1) & 31u;
-            r->out[0][op] = (int16_t)side(r, pos, p->mLCOMB1, p->mLCOMB2, p->mLCOMB3, p->mLCOMB4, p->mLAPF1, p->mLAPF2);
-            r->out[1][op] = (int16_t)side(r, pos, p->mRCOMB1, p->mRCOMB2, p->mRCOMB3, p->mRCOMB4, p->mRAPF1, p->mRAPF2);
+            r->out[0][op] = r->out[0][op + 32] = (int16_t)side(r, pos, p->mLCOMB1, p->mLCOMB2, p->mLCOMB3, p->mLCOMB4, p->mLAPF1, p->mLAPF2);
+            r->out[1][op] = r->out[1][op + 32] = (int16_t)side(r, pos, p->mRCOMB1, p->mRCOMB2, p->mRCOMB3, p->mRCOMB4, p->mRAPF1, p->mRAPF2);
             r->pos = (pos + 1u) & MASK;
-            for (int c = 0; c < 2; c++) {                    /* back to 48 kHz: on this sample the 20 outer taps */
-                int32_t a = 0;
-                for (uint32_t k = 0; k < 20; k++) a += FIR[k] * r->out[c][(op - k) & 31u];
-                (c ? rr : l)[i] = sat(a >> 14);
-            }
+            fir(r->out[0] + op + 13, r->out[1] + op + 13, 0, 0, 14, &l[i], &rr[i]);      /* back to 48 kHz: on this sample the 20 outer taps */
         } else {                                           /* and on the other the middle one */
             uint32_t op = r->out_pos;
             l[i] = r->out[0][(op - 9u) & 31u];

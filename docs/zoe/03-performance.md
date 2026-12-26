@@ -164,6 +164,8 @@ First level, passes 3000-3500, 444 MHz; `--draw 2` logs what the thread is doing
   37 voices. 30 ms are kept ready; the output never ran dry
 - It comes before the drawing's work there. With sound in real time, passes 2751-4250: 1.1 ms per step, 3.4 at most, never dry; telling the GPU takes
   3.3-5.8 ms a frame with the interruptions, core 1 waits 0.4-0.9 ms for it. A pass takes 20 ms (full speed), 21.9 in passes 3751-4000 (medians)
+- The reverb's filters in NEON, and a voice's samples stored without the way through a core register (the A9 waits about 20 cycles for that):
+  outside, 1.56 to 1.37 ms per 5 ms step. The filters give the same samples as before: 180,000 on ARM code (Unicorn), 2,400,000 on the PC
 - Speed tests use `--snd 0`: not paced, repeatable; the driver then runs on core 0, without mixing
 - Outside, up to 39 voices, it is 1.56 ms per 5 ms step: 31 % of core 2. Runs with sound in real time do not play the same twice, so builds are
   compared with `--snd 2`: as `--snd 0`, with a thread that keeps core 2 busy for as long as the sound would. That alone makes a pass outside
