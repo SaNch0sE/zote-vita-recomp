@@ -8,6 +8,7 @@ static uint32_t buffer(uint32_t i) { return gw(HLE_SYM_spr_buffers + 4 * i); }
 /* a0 = quadwords filled; copies them, returns the other buffer. 0: returns the current one */
 HLE_FN(zoeSprFlush)
 {
+    HLE_FID_SCOPE(5);
     uint32_t n = (uint32_t)c->r[4].d[0], i = gw(HLE_SYM_spr_index), to = gw(HLE_SYM_packet_end);
     if (c->r[4].d[0] == 0) { RET(buffer(i)); return; }
     sw_(HLE_SYM_spr_index, i ^ 1);
@@ -20,6 +21,7 @@ HLE_FN(zoeSprFlush)
 /* the current buffer, once the last copy is finished */
 HLE_FN(zoeSprBuffer)
 {
+    HLE_FID_SCOPE(6);
     if (!hle_in_intr) hle_safe_point(c, 50);
     RET(buffer(gw(HLE_SYM_spr_index)));
 }

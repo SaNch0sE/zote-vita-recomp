@@ -726,7 +726,15 @@ void bare_gfx_stop(void)
     sceKernelWaitThreadEnd(q_thread, NULL, &timeout);
 }
 
-static void drain(void) { while (q_in != q_out && alive > 0) sceKernelDelayThread(50); }
+static unsigned us_held;                                 /* core 0 waiting for core 1 */
+static void drain(void)
+{
+    if (q_in == q_out) return;
+    HLE_FID_SCOPE(4);
+    uint64_t t = sceKernelGetProcessTimeWide();
+    while (q_in != q_out && alive > 0) sceKernelDelayThread(50);
+    us_held += (unsigned)(sceKernelGetProcessTimeWide() - t);
+}
 static void enqueue(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)
 {
     static uint32_t half;                                /* the game builds one frame's lists in 1e00000.., the next in 1f00000.. */
@@ -795,6 +803,9 @@ static void report(void)
     LOG("DRAW   per frame: batches %u, vertices %u; models %u in %u groups; so far recorded %u, refused %u, %u KB\n", (zd_stats.batches - zb) / f, (zd_stats.verts - zv) / f,
         (zd_stats.models - zm) / f, (zd_stats.groups - zg) / f, zd_stats.recorded, zd_stats.refused, kept_n >> 10);
     zm = zd_stats.models; zg = zd_stats.groups;
+    static unsigned h0;
+    LOG("DRAW   core 0 waits for core 1: %.2f ms per frame\n", (float)(us_held - h0) / 1000.f / (float)f);
+    h0 = us_held;
     if (only_gpu) LOG("DRAW   the GPU alone: %.2f ms per frame (core 1 waits for it)\n", PER(us_gpu));
     zb = zd_stats.batches; zv = zd_stats.verts;
     if (with_sampler) {
