@@ -96,6 +96,9 @@ Passes 3001-3250, 3251-3500, 3501-3750, 3751-4000 and 4001-4250, median ms per p
   made of them are known by version. A sheet that comes a second time is kept once (8 places of 200 KB) and its blocks only say where they are;
   the bytes follow when something reads them. Uploads 1.70 to 0.91 ms on core 1, the pass 0.5 ms. A sheet in use is not replaced: without
   that rule a busier part of the fight got slower. 21 pictures equal
+- Core 2 looks at the models and sheets of the frame before ahead of the drawing (8.7 ms of work a frame), but both started at the first one and
+  went on side by side: of 236, 36 were done twice and 70 by core 1. Marking what is taken changed nothing. Now the big sheets come first and the
+  rest an eighth of the way in, and it goes on ahead when the drawing is close: checks on core 1 2.17 to 1.83 ms, the pass 0.1 ms
 - Slow memory path, counted in passes 3751-4750: 3,260 scratchpad accesses and 890 hardware registers a pass; 750 of the
   latter are `fn_00469860` starting DMA. Too little to be worth the work now
 - How: `qemu-arm` runs both versions on the same input; its trace goes through `llvm-mca -mcpu=cortex-a9`. It knows neither

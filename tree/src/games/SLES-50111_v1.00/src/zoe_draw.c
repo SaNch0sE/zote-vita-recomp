@@ -101,15 +101,23 @@ static uint32_t check(Check *c, uint32_t (*of)(const void *), const void *what)
     if (njobs[k] < 8192) { jobs[k][njobs[k]].of = of; jobs[k][njobs[k]].what = what; jobs[k][njobs[k]++].c = c; }
     return c->h;
 }
+static void check_one(uint32_t k, uint32_t i, uint32_t f)
+{
+    Check *c = jobs[k][i].c;
+    if (c->done == f || c->ahead == f) return;           /* the drawing was faster; or it was a big one */
+    c->h_ahead = jobs[k][i].of(jobs[k][i].what);
+    __sync_synchronize();
+    c->ahead = f;
+}
 void zd_check_ahead(void)
 {
-    uint32_t f = frame_no, k = ~f & 1;
-    for (uint32_t i = 0; i < njobs[k] && !ahead_stop; i++) {
-        Check *c = jobs[k][i].c;
-        if (c->done == f) continue;                      /* the drawing was faster */
-        c->h_ahead = jobs[k][i].of(jobs[k][i].what);
-        __sync_synchronize();
-        c->ahead = f;
+    uint32_t f = frame_no, k = ~f & 1, n = njobs[k];
+    for (uint32_t i = 0; i < n && !ahead_stop; i++)      /* the few big sheets first: half of the work, and the drawing comes to them some ms later */
+        if (jobs[k][i].of == sent_hash && ((const Sent *)jobs[k][i].what)->n >= 16384) check_one(k, i, f);
+    for (uint32_t i = n / 8; i < n && !ahead_stop; i++) {                    /* the drawing has started too: side by side both would do the same ones */
+        uint32_t at = __atomic_load_n(&njobs[f & 1], __ATOMIC_RELAXED) + 4;                         /* it is nearly here: on, ahead of it */
+        if (i < at && (i = at) >= n) break;
+        check_one(k, i, f);
     }
     __sync_synchronize();
     ahead_busy = 0;
