@@ -858,7 +858,8 @@ void zd_be_draw(const ZdDraw *din, const void *verts, const uint16_t *idx)
 {
     gone = 0;
     if (pass_now < draw_from) return;
-    if (cull && din->k && din->kind != ZD_SCREEN && (din->is_float ? din->nverts <= 64 : din->fixed && din->box) && away(din, verts)) { gone = 1; S.away++; return; }
+    zd_at = ZD_AT_AWAY;
+    if (cull && din->k && din->kind != ZD_SCREEN && (din->is_float ? din->nverts <= 64 : din->fixed && din->box) && away(din, verts)) { gone = 1; S.away++; zd_at = ZD_AT_LISTS; return; }
     ZdDraw d = *din;
     ZdVertF quad[4];
     appended = 0; outlined = NULL;
@@ -1272,9 +1273,9 @@ static void report(void)
     zb = zd_stats.batches; zv = zd_stats.verts;
     if (with_sampler) {
         if (tl2.draws - d0 > 1000 * f) zd_bench = us_now;
-        static const char *const N[ZD_AT_N] = {"lists", "uploads", "batches", "draws", "textures", "palettes", "state", "uniforms", "copy", "gpu", "frame", "wait", "convert", "indices", "tags", "unpack", "start", "gif", "again", "corners"};
+        static const char *const N[ZD_AT_N] = {"lists", "uploads", "batches", "draws", "textures", "palettes", "state", "uniforms", "copy", "gpu", "frame", "wait", "convert", "indices", "tags", "unpack", "start", "gif", "again", "corners", "hash", "find", "replay", "away"};
         static unsigned was[ZD_AT_N];
-        char b[320];
+        char b[640];
         unsigned sum = 0, at = 0;
         float ms = (float)(S.us_busy - b0 + S.us_wait - w0) / 1000.f / (float)f;
         for (int i = 0; i < ZD_AT_N; i++) sum += at_n[i] - was[i];

@@ -95,7 +95,7 @@ static uint32_t check(Check *c, uint32_t (*of)(const void *), const void *what)
     uint32_t f = frame_no;
     if (c->done == f) return c->h;
     if (c->ahead == f) { __sync_synchronize(); c->h = c->h_ahead; zd_stats.ahead++; }
-    else { c->done = f; c->h = of(what); zd_stats.self++; }
+    else { uint8_t was = zd_at; zd_at = ZD_AT_HASH; c->done = f; c->h = of(what); zd_stats.self++; zd_at = was; }
     c->done = f;
     uint32_t k = f & 1;
     if (njobs[k] < 8192) { jobs[k][njobs[k]].of = of; jobs[k][njobs[k]].what = what; jobs[k][njobs[k]++].c = c; }
@@ -1120,6 +1120,7 @@ static void replay(const Model *m)
         d.box = d.bones ? NULL : g->box;
         if (d.flat) memcpy(d.flat_c, K.m[0x1C], 16);
         if (seen) zd_be_draw(&d, g->v, g->i);
+        zd_at = ZD_AT_REPLAY;
     }
     while (nk < m->ncon) set_const(&consts[m->con + nk++]);
     if (m->mask_set) vif.mask = m->mask;
@@ -1287,8 +1288,10 @@ void zd_kick(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)
         if (m && !asp) { rec_end(m); m = NULL; }
         else if (ch == 1 && asp == 1 && (w[0] >> 28 & 7) == 5) {
             int draw;
+            zd_at = ZD_AT_FIND;
             m = model(a, &draw);
-            if (draw) { replay(m); m = NULL; tadr = ret[--asp]; }
+            zd_at = ZD_AT_TAGS;
+            if (draw) { zd_at = ZD_AT_REPLAY; replay(m); zd_at = ZD_AT_TAGS; m = NULL; tadr = ret[--asp]; }
             else if (m) rec_begin();
         } else if (m && asp > 1) rec_bad();
         if (end || ((w[0] >> 31) && (chcr & 0x80))) return;
