@@ -37,7 +37,8 @@ static uint32_t q_in, q_out;                             /* one writer, one read
 static uint32_t status;                                  /* EE address of the status block */
 static int want_real = 1;
 static struct { volatile int state; uint32_t lsn, bytes; void *to; } job;   /* 0 none, 1 wanted, 2 done, 3 failed */
-static struct { uint32_t sent, lost, loads, bytes, voices; } stat;
+static struct { uint32_t sent, lost, loads, bytes, voices, streams, late; } stat;
+static struct { uint32_t channels, sent; } stream;       /* the open voice or movie: bytes sent for all channels */
 static FILE *wav;
 static uint32_t wav_bytes;
 
@@ -212,8 +213,25 @@ void zoe_snd_step(int16_t *out)
 }
 
 /* ------------------------------------------------------------------ the game's side */
+/* The game sends a stream in blocks of 16 KB, the next one while the last one plays. After that one's end is too late: the voice
+ * stutters. The game holds blocks back when its frames fall 100 ms behind the voice (vita/bare/pace.h). */
+static void stream_command(uint32_t fno)
+{
+    switch (fno >> 24) {
+    case 0xF2: stream.sent = 0; break;
+    case 0xF4: stream.channels = fno >> 16 & 255; stat.streams++; break;
+    case 0xF3:
+        if (stream.sent && status && gw(status + 12) * stream.channels >= stream.sent) {
+            stat.late++;
+            LOG("sound: block %u of stream %u came too late, pass %llu\n", stream.sent >> 14, stat.streams, (unsigned long long)hle_mainloop_iters);
+        }
+        stream.sent += 0x4000;
+    }
+}
+
 void zoe_snd_send(uint32_t fno, uint32_t data)
 {
+    stream_command(fno);
     if (q_in - LOAD(q_out) >= NQ) { stat.lost++; return; }
     q[q_in % NQ].fno = fno;
     q[q_in % NQ].data = data;
@@ -258,6 +276,7 @@ void zoe_snd_report(void)
 {
     if (rt) LOG("sound: %u commands (%u lost), %u steps, %u disc reads (%u KB), %u notes, at most %u voices\n", stat.sent, stat.lost,
                 steps, stat.loads, stat.bytes >> 10, stat.voices, spu.peak_voices);
+    if (stat.streams) LOG("sound: %u streams, %u blocks of them too late\n", stat.streams, stat.late);
     if (zoe_snd_platform_report) zoe_snd_platform_report();
     if (wav) { wav_head(); fclose(wav); wav = NULL; }
 }
