@@ -460,11 +460,13 @@ static float uvs[4] = {1, 1};                            /* sheet -> tile */
 
 /* Smoke and sparks: hundreds of batches of one sprite, each with its own matrix and all else the same. With the corners put in
  * their place here they need no constants, and are one draw. The same sums as the vertex program's. */
+static const float (*own_m)[4];                          /* a sprite's matrix, if not that of the constants */
+static unsigned appended;                                /* what the last draw came to: 1 added to the open one; 0 nothing to see; else more than that */
 static const ZdVertF *placed(const ZdDraw *d, const ZdVertF *v)
 {
     static const float ONE[4][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
     static ZdVertF out[256];
-    const float (*k)[4] = (const float (*)[4])d->k->m, (*m)[4] = d->kind == ZD_SCREEN ? ONE : k + 1;
+    const float (*k)[4] = (const float (*)[4])d->k->m, (*m)[4] = d->kind == ZD_SCREEN ? ONE : own_m ? own_m : k + 1;
     float ox = (float)((d->xyoffset & 0xFFFF) >> 4), oy = (float)((d->xyoffset >> 32 & 0xFFFF) >> 4), da = 0, db = 0;
     float sc[3] = {2 / GW, -2 / GH, 1 / 16777216.f}, of[3] = {-2 * ox / GW - 1, 2 * oy / GH + 1, 0};
     if (d->to_clip) for (int j = 0; j < 3; j++) { of[j] += sc[j] * k[0x3C][j]; sc[j] *= k[0x3B][j]; }
@@ -576,6 +578,7 @@ static void one_pass(const ZdDraw *d, Vs *v, unsigned vkey, const Tx *t, const P
     for (uint32_t i = 0; i < d->nidx; i++) o[i] = (uint16_t)(idx[i] + D.verts);
     at_v += size * d->nverts; at_i += 2 * d->nidx;
     D.verts += d->nverts; D.n += d->nidx;
+    appended++;
     zd_at = ZD_AT_DRAW;
 }
 
@@ -583,6 +586,7 @@ void zd_be_draw(const ZdDraw *din, const void *verts, const uint16_t *idx)
 {
     ZdDraw d = *din;
     ZdVertF quad[4];
+    appended = 0;
     static const uint16_t QI[6] = {0, 1, 2, 2, 1, 3};
     zd_at = ZD_AT_DRAW;
     if (!gxvi_in_frame()) return;
@@ -672,6 +676,63 @@ void zd_be_draw(const ZdDraw *din, const void *verts, const uint16_t *idx)
         f.test[1] = p.test[0]; f.test[0] = p.test[1];
         if (second != 3) one_pass(&d, v, vkey, t, pal, &f, verts, idx);
     } else one_pass(&d, v, vkey, t, pal, &p, verts, idx);
+}
+
+/* A run of sprites: the first with a new alpha or another part of the texture is drawn as any other, and settles what those after it with the
+ * same need; they are only put behind it. The same sums as placed()'s. */
+void zd_be_sprites(const ZdDraw *d, const ZdSprite *s, uint32_t n)
+{
+    static const uint16_t QI[6] = {0, 1, 2, 2, 1, 3};
+    const float (*k)[4] = (const float (*)[4])d->k->m;
+    float ox = (float)((d->xyoffset & 0xFFFF) >> 4), oy = (float)((d->xyoffset >> 32 & 0xFFFF) >> 4), sc[3] = {2 / GW, -2 / GH, 1 / 16777216.f}, of[3] = {-2 * ox / GW - 1, 2 * oy / GH + 1, 0};
+    if (d->to_clip) for (int j = 0; j < 3; j++) { of[j] += sc[j] * k[0x3C][j]; sc[j] *= k[0x3B][j]; }
+    const float32x4_t xs = {sc[0], sc[1], 1, 1}, xo = {of[0], of[1], 0, 0}, zs = {1, 1, sc[2], 1}, zo = {0, 0, of[2], 0};
+    const float *like = NULL;                            /* the sprite that was drawn in full */
+    uint32_t like_c = 0;
+    unsigned came = 2;
+    for (; n; n--, s++) {
+        const float *a = s->v, *b = a + 12;
+        uint32_t col;
+        uint16x4_t c4 = vmovn_u32(vreinterpretq_u32_s32(vcvtq_s32_f32(vld1q_f32(b + 4))));
+        vst1_lane_u32(&col, vreinterpret_u32_u8(vmovn_u16(vcombine_u16(c4, c4))), 0);
+        int same = like && !((col ^ like_c) >> 24) && a[0] == like[0] && a[1] == like[1] && b[0] == like[12] && b[1] == like[13] && b[2] == like[14];
+        if (same && came == 0) { S.unseen++; continue; }
+        if (!same || came != 1 || !D.open || D.verts + 4 > 65000 || at_v + 4 * sizeof(ZdVertF) + 64 > end_v || at_i + 12 > end_i) {
+            ZdVertF q[4];
+            for (int i = 0; i < 4; i++) {
+                const float *x = i & 1 ? b : a, *y = i & 2 ? b : a;
+                q[i].uv[0] = x[0]; q[i].uv[1] = y[1]; q[i].uv[2] = b[2];
+                q[i].p[0] = x[8]; q[i].p[1] = y[9]; q[i].p[2] = b[10];
+                memcpy(q[i].c, &col, 4);
+            }
+            own_m = (const float (*)[4])(const void *)s->m;
+            zd_be_draw(d, q, QI);
+            own_m = NULL;
+            like = a; like_c = col; came = appended;
+            continue;
+        }
+        zd_at = ZD_AT_CORNERS;
+        float32x4_t c[4], t[2], r;
+        for (int i = 0; i < 4; i++) { float32x4_t x = vld1q_f32(s->m + 4 * i); c[i] = vmlaq_lane_f32(vmulq_f32(x, xs), xo, vget_high_f32(x), 1); }
+        t[0] = vmlaq_n_f32(c[3], c[0], a[8]); t[1] = vmlaq_n_f32(c[3], c[0], b[8]);
+        float q = b[2], u[2] = {a[0], b[0]}, v[2] = {a[1], b[1]};
+        if (q != 1) { q = 1 / q; u[0] *= q; u[1] *= q; v[0] *= q; v[1] *= q; }
+        u[0] *= uvs[0]; u[1] *= uvs[0]; v[0] *= uvs[1]; v[1] *= uvs[1];
+        ZdVertF o[4];
+        for (int i = 0; i < 4; i++) {
+            r = vmlaq_n_f32(vmlaq_n_f32(t[i & 1], c[1], i & 2 ? b[9] : a[9]), c[2], b[10]);
+            float32x2_t w = vget_high_f32(r);
+            vst1q_f32(o[i].p, vmlaq_lane_f32(vmulq_f32(r, zs), zo, w, 1));       /* its fourth word is written over */
+            o[i].uv[0] = u[i & 1]; o[i].uv[1] = v[i >> 1];
+            vst1_lane_f32(&o[i].uv[2], w, 1);
+            memcpy(o[i].c, &col, 4);
+        }
+        memcpy(arena + at_v, o, sizeof o);
+        uint16_t *x = (uint16_t *)(void *)(arena + at_i);
+        for (int i = 0; i < 6; i++) x[i] = (uint16_t)(QI[i] + D.verts);
+        at_v += sizeof o; at_i += 12; D.verts += 4; D.n += 6;
+        S.merged++;
+    }
 }
 
 /* ------------------------------------------------------------------ frames */
@@ -882,12 +943,12 @@ static void report(void)
     static unsigned t0;
 #define PER(x) ((float)(g.x - o.x) / 1000.f / (float)f)
     LOG("DRAW   of core 1, ms per frame: new textures %.2f, gxv: begin %.2f fence %.2f end %.2f queue %.2f\n", (float)(S.us_tex - t0) / 1000.f / (float)f, PER(us_begin), PER(us_wait), PER(us_end), PER(us_dq));
-    static uint32_t zm, zg, za, zs;
+    static uint32_t zm, zg, za, zs, zr;
     LOG("DRAW   contents checked per frame: on core 2 %u, on core 1 %u\n", (zd_stats.ahead - za) / f, (zd_stats.self - zs) / f);
     za = zd_stats.ahead; zs = zd_stats.self;
-    LOG("DRAW   per frame: batches %u, vertices %u; models %u in %u groups; so far recorded %u, refused %u, %u KB\n", (zd_stats.batches - zb) / f, (zd_stats.verts - zv) / f,
-        (zd_stats.models - zm) / f, (zd_stats.groups - zg) / f, zd_stats.recorded, zd_stats.refused, kept_n >> 10);
-    zm = zd_stats.models; zg = zd_stats.groups;
+    LOG("DRAW   per frame: batches %u, vertices %u; models %u in %u groups; sprites in runs %u; so far recorded %u, refused %u, %u KB\n", (zd_stats.batches - zb) / f, (zd_stats.verts - zv) / f,
+        (zd_stats.models - zm) / f, (zd_stats.groups - zg) / f, (zd_stats.sprites - zr) / f, zd_stats.recorded, zd_stats.refused, kept_n >> 10);
+    zm = zd_stats.models; zg = zd_stats.groups; zr = zd_stats.sprites;
     static unsigned h0;
     static unsigned uz;
     LOG("DRAW   left out, nothing to see: %u per frame\n", (S.unseen - uz) / f);

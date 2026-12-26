@@ -1151,6 +1151,53 @@ static void send(int ch, uint32_t a, uint32_t n)
     else gif(&gif3, (const uint8_t *)p, n);
     zd_at = ZD_AT_TAGS;
 }
+/* Smoke is sent as single sprites, up to 240 one behind the other: 0x150 bytes each, the same ten commands, and their corners somewhere
+ * else. Where all but the matrix and the corners are the same as in the one before, they go to the back end together. The first and
+ * the last two are read as everything else is: they leave the VU's memory and the registers as all of them would. */
+enum { SPRITE = 0x150 };
+static uint32_t sprite_at;                               /* the one read last */
+static int is_sprite(const uint32_t *w)
+{
+    static const struct { uint8_t at; uint32_t is; } T[] = {{0, 0x10000012}, {2, 0x01000101}, {3, 0x6C060000}, {28, 0}, {29, 0}, {30, 0}, {31, 0x6C010008}, {36, 0x14000015}, {37, 0x14000000}, {38, 0}, {39, 0x6C038002},
+        {40, 2}, {41, 5}, {52, 0}, {53, 0}, {54, 0}, {55, 0x6C0580F0}, {76, 0x30000006}, {78, 0}, {79, 0x6C0680F5}, {80, 0x10000000}, {82, 0x13000000}, {83, 0x17000000}};
+    for (uint32_t i = 0; i < sizeof T / sizeof *T; i++) if (w[T[i].at] != T[i].is) return 0;
+    return !(w[35] & 0x8000);
+}
+static uint32_t sprites(uint32_t a)                      /* a run's sprites from a on that are done, 0: read it as usual */
+{
+    static ZdSprite s[256];
+    const uint32_t *w = qmem(a), *p;
+    if (!zd_be_sprites || zd_no_models || recording || part.need || vif.mode || !is_sprite(w)) return 0;
+    int next = sprite_at + SPRITE == a;
+    sprite_at = a;
+    float da;
+    memcpy(&da, &w[42], 4);
+    if (!next || last.kind != ZD_FLAT_CLIP || da != 0 || !qmem(a - SPRITE)) return 0;
+    uint32_t n = 0, k = 0;
+    for (p = qmem(a - SPRITE); n < 256 + 2; n++, p = w, w += SPRITE / 4) {
+        if (!qmem(a + n * SPRITE + SPRITE - 16)) break;
+        for (int i = 0; i < SPRITE; i += 32) __builtin_prefetch((const char *)w + 2 * SPRITE + i);
+        if (memcmp(w, p, 32) || memcmp(w + 28, p + 28, 49 * 4) || memcmp(w + 78, p + 78, 12) || w[82] != p[82] || w[83] != p[83]) break;
+        const uint32_t *v = qmem(w[77]);
+        if (!v || !qmem(w[77] + 80)) break;
+        for (int i = 0; i < 128; i += 32) __builtin_prefetch((const char *)v + i);
+        if (n < 256) { s[n].m = (const float *)(const void *)(w + 8); s[n].v = (const float *)(const void *)v; }
+    }
+    if (n < 4) return 0;
+    n -= 2;
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t adc;
+        memcpy(&adc, s[i].v + 23, 4);
+        if (!(adc & 0x8000)) s[k++] = s[i];
+    }
+    ZdDraw d = last;
+    d.k = &K; d.nverts = 4; d.nidx = 6; d.lines = 0;
+    if (k) zd_be_sprites(&d, s, k);
+    if (n & 1) { vif.dbf ^= 1; vif.tops = vif.base + (vif.dbf ? vif.ofst : 0); }       /* three programs each */
+    zd_stats.batches += n; zd_stats.verts += 2 * n; zd_stats.tris += 2 * k; zd_stats.sprites += n;
+    sprite_at = 0;
+    return n;
+}
 void zd_kick(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)
 {
     uint32_t ret[2];
@@ -1164,6 +1211,10 @@ void zd_kick(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)
     for (int guard = 0; guard < 200000; guard++) {
         const uint32_t *w = qmem(tadr);
         if (!w) return;
+        if (w[0] == 0x10000012 && w[3] == 0x6C060000 && ch == 1 && !m && (chcr & 0x40)) {
+            uint32_t k = sprites(tadr);
+            if (k) { tadr += k * SPRITE; continue; }
+        }
         uint32_t n = w[0] & 0xFFFF, a = w[1], data = tadr + 16;
         int end = 0;
         switch (w[0] >> 28 & 7) {

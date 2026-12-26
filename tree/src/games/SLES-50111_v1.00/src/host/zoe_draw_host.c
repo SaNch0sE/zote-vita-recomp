@@ -88,6 +88,24 @@ void *zd_be_alloc(uint32_t size)
     return kept + kept_n - size;
 }
 void zd_be_alloc_reset(void) { kept_n = 0; }
+void zd_be_sprites(const ZdDraw *d, const ZdSprite *s, uint32_t n)      /* one after the other */
+{
+    static const uint16_t idx[6] = {0, 1, 2, 2, 1, 3};
+    ZdConst k = *d->k;
+    ZdDraw e = *d;
+    e.k = &k;
+    for (; n; n--, s++) {
+        ZdVertF q[4];
+        memcpy(k.m[1], s->m, 64);
+        for (int i = 0; i < 4; i++) {
+            const float *x = i & 1 ? s->v + 12 : s->v, *y = i & 2 ? s->v + 12 : s->v, *b = s->v + 12;
+            q[i].uv[0] = x[0]; q[i].uv[1] = y[1]; q[i].uv[2] = b[2];
+            q[i].p[0] = x[8]; q[i].p[1] = y[9]; q[i].p[2] = b[10];
+            for (int j = 0; j < 4; j++) q[i].c[j] = (uint8_t)(int32_t)b[4 + j];
+        }
+        zd_be_draw(&e, q, idx);
+    }
+}
 void zd_be_draw(const ZdDraw *d, const void *verts, const uint16_t *idx)
 {
     static ZdOut o[65536];
