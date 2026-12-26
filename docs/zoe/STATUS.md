@@ -32,8 +32,8 @@ The game runs on a real Vita (test build) up to the first fight and draws the ti
 
 | Area | State | Notes |
 | --- | --- | --- |
-| Game logic on core 0 | 🔶 in progress | first level 7.7 to 13.5 ms per update without drawing |
-| Drawing on core 1 | 🔶 in progress | 13 to 25 ms per frame in the first level, the GPU about 22; goal 20 |
+| Game logic on core 0 | 🔶 in progress | 10 to 15.3 ms per update with drawing, waiting not counted |
+| Drawing on core 1 | 🔶 in progress | 13 to 23 ms per frame, the GPU 14 to 18; goal 20 |
 | Core 3 (CapUnlocker) | ⬜ to do | optional; sound, disc and log there |
 | Profile-guided build | ⬜ to do |  |
 
@@ -64,4 +64,9 @@ The game runs on a real Vita (test build) up to the first fight and draws the ti
 | 2026-12-26 | first level, passes 3000-3500 | GPU | 34-37 to 21-22 ms | ec6d789: a leaner pixel program |
 | 2026-12-26 | first level, passes 3000-3500 | core 1 | 21.5-24.5 ms | core 2 checks ahead |
 | 2026-12-26 | cockpit scene, passes 5250-6250 | core 1 | 13.4-16.6 ms | small transfers in rows |
+| 2026-12-26 | first level, passes 3000-3500 | GPU | 14.9-18.2 ms | b902759: draws that change nothing left out |
+| 2026-12-26 | first level, passes 3000-3500 | core 0 | 14.2-15.3 ms (was 17.2-19.1) | material packets native; core 1 woken only when it sleeps |
+| 2026-12-26 | first level, passes 3000-3500 | whole update | 19.5-21.9 ms (was 24.9-26.6) | medians |
+| 2026-12-26 | fight, passes 4500-5250 | whole update | 16.2-20.7 ms | medians |
+| 2026-12-26 | cockpit scene, passes 5250-6250 | whole update | 13.4-14.0 ms | medians |
 | 2026-12-25 | first level, passes 3001-4250, nothing drawn | core 0 | 10.4 to 13.5 ms | medians |

@@ -83,6 +83,10 @@ First level, passes 3000-3500, 444 MHz; `--draw 2` logs what the thread is doing
 - Subtitles and small marks come as transfers of about 180 bytes that start inside a block. They went pixel by pixel and always counted
   as new textures (230 in 250 frames). Now in rows, with a version made from the block's contents: 21-25 to 13-17 ms in the cockpit scene
 - Order: solid batches may go to any group; blended and second passes stay behind the batch they followed
+- Smoke and sparks: one batch per sprite, each with its own matrix, 720 of the 760 batches left at pass 3400. Their corners are put in
+  place on the processor, so they need no constants and join: 1195 to 612 draws a frame
+- The game sends about 200 lists a frame, all at once. Core 1 is woken only when it sleeps: 1 ms a pass on both cores
+- What a function costs may be somewhere else: the sampler counts a native helper for its caller unless it has a name of its own
 
 ## The GPU
 
@@ -91,4 +95,8 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
 - Geometry costs almost nothing; the time goes to layers of smoke and light over each other: 750-930 of 1050-1200 draws are blended
 - 34 and 37 to 21 and 22 ms: the pixel program in half precision, its scaling moved to the vertex program, no clamp where the output
   clamps anyway
+- By leaving kinds out in turn, frame by frame in one run (22 ms in all): smoke 9.5, blended models 5, alpha test 3.5 (2 of it the second
+  pass), all solid things 6
+- Half of that smoke has alpha 0 at every corner. Draws that change nothing are left out: 21.4 and 22.4 to 14.9 and 18.2 ms
+- Not done yet: 30 % of the smoke texture, its rim, is empty; an outline of eight corners would leave it out
 - No gain, removed again: textures in the GPU's own (swizzled) order
