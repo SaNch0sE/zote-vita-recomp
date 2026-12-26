@@ -43,7 +43,7 @@ Found by running the PC build and reading the modules on the disc. Addresses are
 - The game has two buffers for pictures and fills one again as soon as its upload is reported done, which is at once. Core 1 reads it later:
   the lower half showed the next picture but one. Now the game's thread waits for core 1 before a picture goes in (about 1 ms each); the log
   says so if halves differ
-- The decoder keeps one picture back: the first unit gives none
+- The decoder keeps five pictures back: the first units give none, and the last five never come. The one before them stays for that 0.2 s
 - The player's thread (0x435C68) calls its step function over and over, 730,000 times a frame when each turn counts 8 cycles: it is in
   `wait_loops`, as are its two waits for the DMA. Before: 107 ms a pass on the Vita. Now 20.0 (50 passes a second), cores at 10 to 20 %
 - The player's queue of time stamps has 1,024 places and is emptied by where the video chip reads (D4_MADR): without that every movie

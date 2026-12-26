@@ -73,7 +73,7 @@ static int work(SceSize n, void *p)
         pic.frame.opt.rgba.alpha = 0xFF;           /* the GS's 80h */
         pic.frame.pPicture[0] = zoe_movie_at(put);
         int r = fread(unit, 1, movie->size[i], movie->f) == movie->size[i] ? sceAvcdecDecode(&dec, &au, &out) : -1;
-        if (r >= 0 && !out.numOfOutput) {                /* it keeps one picture back: the next unit brings this one */
+        if (r >= 0 && !out.numOfOutput) {                /* it keeps some pictures back: later units bring them */
             sceKernelSignalSema(empty, 1);
             continue;
         }
@@ -90,7 +90,11 @@ static int work(SceSize n, void *p)
         last = put++;
         sceKernelSignalSema(full, 1);
     }
-    if (put != first && put - first < movie->n) sceKernelSignalSema(full, 1);      /* ... and the last one for good: the one before it again */
+    for (uint32_t i = put - first; i && i < movie->n; i++) {     /* ... and the last ones (5) for good: the one before them again */
+        sceKernelWaitSema(empty, 1, NULL);
+        if (quit) return 0;
+        sceKernelSignalSema(full, 1);
+    }
     return 0;
 }
 
