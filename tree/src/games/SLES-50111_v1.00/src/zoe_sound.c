@@ -74,11 +74,35 @@ static void jsif_to_ee(IopCpu *c)
     iop_ret(c, 1);
 }
 
+/* A voice of one channel plays from two halves of 2 KB in turn, and the driver counts its data in pieces of 4 KB that begin in the first
+ * half. When it has run dry for an odd number of halves, the next block begins in the second one: a piece is then taken for used up after
+ * its first half, and 2 KB of the block are never played. In the last block of a voice the driver waits for them for good, and the scene
+ * that waits for the voice with it. So a block that comes too late is handed over when the first half is next; the driver asks for the
+ * "done" word every 10 ms, in a thread of its own, and goes on with silence. Its variables, two of each, music and voice: */
+enum { D_BLOCKS = 0x10AF70, D_ONE_CHANNEL = 0x1F1D8, D_AT = 0x1F1F0, D_NEXT_HALF = 0x1F238, D_HALF_SILENT = 0x1F240, D_DRY = 0x1F258, D_PHASE = 0x1F268 };
+static struct { uint8_t *to; uint32_t at, from, n, steps; } held;
+static struct { uint32_t blocks, steps; } was_held;
+
+static int out_of_step(const uint8_t *m, uint32_t to)
+{
+    uint32_t i = (to - D_BLOCKS) >> 15;                  /* two blocks for each */
+    if (i > 1) return 0;
+#define V(a) IOP_LW(m, (a) + 4 * i)
+    return V(D_PHASE) > 2 && V(D_DRY) && V(D_ONE_CHANNEL) && !(V(D_NEXT_HALF) == 0x800 && !V(D_HALF_SILENT) && V(D_AT) < 0x400);
+#undef V
+}
+static void from_ee(uint8_t *m)
+{
+    memcpy(held.to, gptr(held.from, held.n), held.n);
+    held.n = 0;
+    IOP_SW(m, done_word, PENDING);
+}
 static void jsif_from_ee(IopCpu *c)
 {
-    uint32_t n = iop_arg(c, 2);
-    memcpy(iop_ptr(c, iop_arg(c, 0)), gptr(PHYS(iop_arg(c, 1)), n), n);
-    IOP_SW(c->mem, done_word, PENDING);
+    held.at = iop_arg(c, 0); held.to = iop_ptr(c, held.at); held.from = PHYS(iop_arg(c, 1)); held.n = iop_arg(c, 2); held.steps = 0;
+    IOP_SW(c->mem, done_word, 0);
+    if (!out_of_step(c->mem, held.at)) from_ee(c->mem);
+    else was_held.blocks++;
     iop_ret(c, done_word);
 }
 
@@ -201,6 +225,8 @@ void zoe_snd_step(int16_t *out)
         STORE(q_out, q_out + 1);
         iop_rt_call_handler(rt, on_command, on_command_gp, packet, on_command_arg, 0);
     }
+    if (held.n && (!out_of_step(iop_rt_mem(rt), held.at) || ++held.steps > 100)) from_ee(iop_rt_mem(rt));      /* 100: half a second, more than two halves */
+    else if (held.n) was_held.steps++;
     iop_rt_run(rt);
     if (++steps % STEPS_PER_VBLANK == 0) iop_rt_vblank(rt);
     iop_rt_advance_us(rt, STEP_US);
@@ -277,7 +303,7 @@ void zoe_snd_report(void)
 {
     if (rt) LOG("sound: %u commands (%u lost), %u steps, %u disc reads (%u KB), %u notes, at most %u voices\n", stat.sent, stat.lost,
                 steps, stat.loads, stat.bytes >> 10, stat.voices, spu.peak_voices);
-    if (stat.streams) LOG("sound: %u streams, %u blocks of them too late\n", stat.streams, stat.late);
+    if (stat.streams) LOG("sound: %u streams, %u blocks of them too late, %u handed over %u ms later in all\n", stat.streams, stat.late, was_held.blocks, was_held.steps * STEP_US / 1000);
     if (zoe_snd_platform_report) zoe_snd_platform_report();
     if (wav) { wav_head(); fclose(wav); wav = NULL; }
 }

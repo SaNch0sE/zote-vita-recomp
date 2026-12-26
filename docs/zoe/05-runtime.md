@@ -30,6 +30,13 @@ Found by running the PC build and reading the modules on the disc. Addresses are
 - The cause was the pacing: of a frame more than 20 ms late, the rest was given up, and those losses added up. Now all of it
   is made up, but for stops over 300 ms (`tree/vita/bare/pace.h`, `tests/test_pace.py`). The log names blocks that come too late
 
+- A block that comes late could stop a scene for good (cockpit, passes 5300-6100, three test runs of three on the Vita). It is a fault of the driver: a voice of
+  one channel plays from two halves of 2 KB, its data is counted in pieces of 4 KB from the first half on. Dry for an odd number of halves, it loses 2 KB of
+  the next block, and at the end of a voice waits for them without end (flag 0x40 stays, "played" stands 2 or 4 KB before the size). Now such a block is
+  handed over when the first half is next. On the PC, with the last block made 0 to 950 ms late: stuck at 720 and 760 before, all 12 delays go on now
+- `--timing 250` makes blocks late itself: every 250 passes it reads all memory for the STATE line and stops the game for a while. 7-17 late blocks a run with it,
+  none in 12500 passes without it. So: no `--timing` to judge voices
+
 ## Movies
 - 24 of the 535 `.pss` have video: MPEG-2, 512x384, 25 pictures a second, 22 different ones. The rest is voices and cutscene data
 - The game's own player reads the file, takes it apart, asks Sony's sceMpeg for one picture at a time, uploads it as blocks of 16 x 16 and draws
