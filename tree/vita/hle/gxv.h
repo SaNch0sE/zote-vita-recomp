@@ -114,6 +114,7 @@ int gxv_tex_create(unsigned w, unsigned h);    /* returns handle > 0 */
  *  source rows). Updates of indices or palette while the GPU may read them use a new generation (as RGBA8 textures). */
 enum { GXV_TEX_RGBA8 = 0, GXV_TEX_P8 = 1, GXV_TEX_P4 = 2 };
 int gxv_tex_create_fmt(unsigned w, unsigned h, int fmt);   /* v1.9; gxv_tex_create(w, h) = GXV_TEX_RGBA8 */
+int gxv_tex_wrap(void *base, unsigned w, unsigned h);     /* RGBA8 in the caller's memory (GPU mapped, 16-byte aligned, rows of w): for good, not destroyed */
 int gxv_tex_palette(int tex, const uint32_t *rgba8, unsigned n);   /* v1.9: n = 256 (P8) or 16 (P4); fewer -> rest black */
 /* v1.10 render-to-texture (PS2 radiosity / shadow rasters / mirrors / env maps):
  *  gxv_rt_create: an RGBA8 texture that can also be rendered into (handle usable as GxvState.tex; gxv_tex_update refuses it;

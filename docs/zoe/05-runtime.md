@@ -38,6 +38,11 @@ Found by running the PC build and reading the modules on the disc. Addresses are
   in the two compared. Named after the first 16 KB of video; five movies share their first 4 KB. `--movies DIR` says where they are; without
   a file the picture is black and the rest goes on
 - Vita: `tree/vita/zoe/zoe_movie_vita.c`, the hardware decoder, 4 pictures ahead. PC: an ffmpeg program
+- The game uploads each picture twice (every pass), 768 blocks of 1 KB, in two halves of 192 lines to the same place. On the Vita the blocks
+  hold only a stamp; the drawing knows it and lets the GPU read the decoder's picture. Reading video memory with the CPU took 100 ms each
+- The decoder keeps one picture back: the first unit gives none
+- The player's thread (0x435C68) calls its step function over and over, 730,000 times a frame when each turn counts 8 cycles: it is in
+  `wait_loops`, as are its two waits for the DMA. Before: 107 ms a pass on the Vita. Now 20.0 (50 passes a second), cores at 10 to 20 %
 - The player's queue of time stamps has 1,024 places and is emptied by where the video chip reads (D4_MADR): without that every movie
   stops after 40 s
 - A replaced function gets only the arguments that the original reads: the translation leaves out the others

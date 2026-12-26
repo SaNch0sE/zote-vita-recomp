@@ -11,6 +11,7 @@
 #include <arm_neon.h>
 #endif
 #include "hle.h"
+#include "zoe_movie.h"
 #include "zoe_draw.h"
 
 volatile uint8_t zd_at;
@@ -272,6 +273,17 @@ static void image(const uint8_t *p, uint32_t n)
 {
     int b = bpp(tx.psm);
     static uint32_t ver;
+    if (zd_be_picture) {                                 /* movies: only stamps, see zoe_movie.h */
+        static uint32_t at = ~0u;
+        uint32_t w[4] = {0};
+        if (tx.w == 16 && tx.h == 16 && n == 1024 && tx.psm == P32) memcpy(w, p, 16);
+        if (w[0] == ZOE_MOVIE_STAMP && w[3] == ~w[1]) {
+            if (!tx.x0 && !tx.y0) zd_be_picture(at = tx.bp, w[1], w[2] % ZOE_MOVIE_ROWS * 16);
+            tx.on = 0;
+            return;
+        }
+        if (at != ~0u && ((tx.bp - at) & 16383) < 0x600) zd_be_picture(at = ~0u, 0, 0);       /* something else is there now */
+    }
     zd_stats.upload_bytes += n;
     zd_at = ZD_AT_UPLOAD;
     if (image_blocks(p, n)) { zd_at = ZD_AT_LISTS; return; }

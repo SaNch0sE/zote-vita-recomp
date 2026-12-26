@@ -690,6 +690,22 @@ int gxv_tex_create_fmt(unsigned w, unsigned h, int fmt)
 	return -4;
 }
 
+int gxv_tex_wrap(void *base, unsigned w, unsigned h)
+{
+	if (!G.init || !base) return -1;
+	for (int i = 1; i < MAXTEX; i++)
+		if (!G.tex[i].live) {
+			Tex *t = &G.tex[i];
+			memset(t, 0, sizeof *t);
+			t->w = w; t->h = h; t->fmt = GXV_TEX_RGBA8; t->stride = tex_stride(GXV_TEX_RGBA8, w);
+			int r = sceGxmTextureInitLinear(&t->t, base, tex_gxm_fmt(GXV_TEX_RGBA8), w, h, 0);
+			if (r < 0) { note_tex_fail(r); return -3; }
+			t->live = 1; t->alias = 1; t->last_frame = ~0u;
+			return i;
+		}
+	return -4;
+}
+
 int gxv_tex_create(unsigned w, unsigned h) { return gxv_tex_create_fmt(w, h, GXV_TEX_RGBA8); }
 
 static void defer_block(TexMem *b)

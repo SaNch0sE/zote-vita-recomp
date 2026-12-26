@@ -20,6 +20,7 @@
 #include "gxv_int.h"
 #include "gxv_shaders.h"
 #include <arm_neon.h>
+#include "zoe_movie.h"
 #include "zoe_draw.h"
 #include "zoe.h"
 
@@ -314,9 +315,23 @@ static void tex_trim(void)                               /* forgets what was not
     }
     ntx = n;
 }
+static struct { uint32_t at; Tx t; } picture = {.at = ~0u};      /* a movie's: drawn from where the decoder put it */
+void zd_be_picture(uint32_t at, uint32_t n, uint32_t line)
+{
+    static struct { void *p; int h; } known[32];
+    void *p = at == ~0u ? NULL : zoe_movie_at(n);
+    picture.at = ~0u;
+    if (!p) return;
+    p = (uint8_t *)p + line * 512 * 4;
+    for (int i = 0; i < 32; i++) {
+        if (!known[i].p) { known[i].h = gxv_tex_wrap(p, 512, 256); known[i].p = p; }
+        if (known[i].p == p) { if (known[i].h > 0) { picture.at = at; picture.t.h = known[i].h; } return; }
+    }
+}
 static Tx *texture(uint64_t tex0, ZdRect r, int tiled)       /* tiled: r.h is all of it, not only the lines used */
 {
     static struct { uint64_t key; uint32_t uploads, ver, state; ZdBlocks at; } seen[1024];      /* what a TEX0 meant when it was last looked at */
+    if ((tex0 & 0x3FFF) == picture.at && !(tex0 >> 20 & 63) && r.w == 512) return &picture.t;
     /* 34 bits of TEX0, then the part of it: mixed, for the width of the key; the contents' number has the size too */
     uint64_t key = ((tex0 & 0x3FFFFFFFFull) | (uint64_t)(r.x ^ r.y << 10 ^ r.h * 0x2F0B4C47u ^ r.w * 0x9E3779B1u) << 34) | 1ull << 63;
     uint32_t m = (uint32_t)(key * 0x9E3779B97F4A7C15ull >> 54), ver;

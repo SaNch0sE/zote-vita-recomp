@@ -73,5 +73,7 @@ void *zd_be_alloc(uint32_t size);                        /* memory the back end 
 void zd_be_alloc_reset(void);                            /* all of it is free again; called between two frames */
 typedef struct { const float *m, *v; } ZdSprite;         /* a matrix (constants 1 to 4); two corners of texture, colour, position, four numbers each */
 void zd_be_sprites(const ZdDraw *d, const ZdSprite *s, uint32_t n) __attribute__((weak));     /* n quads (corner 0 1 2, 2 1 3), as d in all else */
+void zd_be_picture(uint32_t at, uint32_t picture, uint32_t line) __attribute__((weak));       /* from now on a texture at block `at` is that
+                                                         * picture of a movie, from that line on; at = ~0: no more */
 void zd_be_draw(const ZdDraw *d, const void *verts, const uint16_t *idx);   /* a list of triangles or lines (ZD_SCREEN: as prim says) */
 #endif

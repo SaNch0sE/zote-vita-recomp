@@ -30,6 +30,7 @@ What PS2RC itself builds on is in [NOTICE.md](../../NOTICE.md).
 | [tools-zoe](https://github.com/Joy-Division/tools-zoe) | Joy-Division | extractors for the game's files |
 | [NFSCVita-PS2](https://github.com/valentinorzusa/NFSCVita-PS2), [RampageRE](https://github.com/jjmhalew/RampageRE), [AstraRecomp](https://github.com/mirou1611/AstraRecomp) | valentinorzusa, jjmhalew, mirou1611 | other PS2 recompilations |
 | [daytona-arcade-recomp](https://github.com/alphanu1/daytona-arcade-recomp), [repentogxm](https://github.com/0xl0cal/repentogxm) | alphanu1, 0xl0cal | recompilations that run on a Vita; compared their speed |
+| [vita-moonlight](https://github.com/xyzz/vita-moonlight) | xyzz and the Moonlight developers (GPL-3.0) | the Vita's H.264 decoder is started without loading a module |
 
 ## Tools
 | Tool | Licence | For |
