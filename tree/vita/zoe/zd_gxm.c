@@ -12,6 +12,7 @@
 #include <string.h>
 #include <arm_neon.h>
 #include <psp2/gxm.h>
+#include <psp2/kernel/cpu.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
@@ -36,6 +37,7 @@ static uint8_t gs_memory[0x400000] __attribute__((aligned(16)));
 uint8_t *zd_gsm = gs_memory;
 
 static struct { unsigned frames, merged, tex_new, pal_new, no_memory, no_program, skipped, unseen, away, empty, late, outside; unsigned us_wait, us_busy, us_tex, us_tail; } S;
+int vita_spare_core(void);                               /* hle_vita_bare.c */
 static int alive, with_sampler;                          /* with_sampler: --draw 2 */
 static uint32_t pass_now;                                /* the game's, when it sent the list being read */
 
@@ -485,7 +487,7 @@ static Cmd *next_cmd(void)
     to2.open = 1;
     return &ring[to2.own % NCMD];
 }
-static void carried_out(void)                            /* until core 2 has told the GPU everything so far */
+static void finish_cmds(void)                            /* until core 2 has told the GPU all in the ring */
 {
     Cmd *c = next_cmd();
     c->fp = NULL; c->n = CMD_DONE;
@@ -568,6 +570,9 @@ static float uvs[4] = {1, 1};                            /* sheet -> tile */
 
 /* Smoke and sparks: hundreds of batches of one sprite, each with its own matrix and all else the same. With the corners put in
  * their place here they need no constants, and are one draw. The same sums as the vertex program's. */
+/* what the drawing half is doing: core 1's place, or its own if core 2 does it */
+static volatile uint8_t stage_at, *at_is = &zd_at;
+#define AT(x) (*at_is = (x))
 static const float (*own_m)[4];                          /* a sprite's matrix, if not that of the constants */
 static unsigned appended;                                /* what the last draw came to: 1 added to the open one; 0 nothing to see; else more than that */
 static const ZdVertF *placed(const ZdDraw *d, const ZdVertF *v)
@@ -700,9 +705,9 @@ static void tell(const Cmd *c)                           /* core 2, or core 1 wi
     if (!c->ub && !vp) C.c.ub = was;
 }
 
-static void one_pass(const ZdDraw *d, Vs *v, unsigned vkey, const Tx *t, const Pal *pal, const Pass *p, const void *verts, const uint16_t *idx)
+static void one_pass(const ZdDraw *d, Vs *v, unsigned vkey, int tex, const Pal *pal, const Pass *p, const void *verts, const uint16_t *idx)
 {
-    zd_at = ZD_AT_STATE;
+    AT(ZD_AT_STATE);
     SceGxmFragmentProgram *fp = fragment_program(p->fk, p->blend, p->mask, vkey);
     if (!fp) { S.no_program++; return; }
     uint32_t size = d->is_float ? sizeof(ZdVertF) : sizeof(ZdVertI);
@@ -710,10 +715,10 @@ static void one_pass(const ZdDraw *d, Vs *v, unsigned vkey, const Tx *t, const P
     if (vkey != VS_PLACED && !(UK.gen == d->const_gen && UK.vkey == vkey && UK.kind == d->kind && UK.base == d->base && UK.to_clip == d->to_clip && UK.flat == d->flat && UK.fixed4 == d->fixed4 &&
         UK.bone[0] == d->bone[0] && UK.bone[1] == d->bone[1] && UK.ofs == (uint32_t)(d->xyoffset ^ d->xyoffset >> 20) && !memcmp(UK.hdr, d->hdr, d->is_float ? 48 : 32) && UK.uvs[0] == uvs[0] && UK.uvs[1] == uvs[1] && d->kind != ZD_SCREEN)) {
         if (at_i + 2 * d->nidx + v->size > end_i) { S.skipped++; return; }
-        zd_at = ZD_AT_UNIFORMS;
+        AT(ZD_AT_UNIFORMS);
         end_i -= v->size;                                /* from the end of the indices' memory down */
         uniforms(d, v, uvs, arena + end_i);
-        zd_at = ZD_AT_STATE;
+        AT(ZD_AT_STATE);
         UK.at = arena + end_i;
         UK.gen = d->const_gen; UK.vkey = vkey; UK.kind = d->kind; UK.base = d->base; UK.to_clip = d->to_clip; UK.flat = d->flat; UK.fixed4 = d->fixed4;
         UK.bone[0] = d->bone[0]; UK.bone[1] = d->bone[1]; UK.ofs = (uint32_t)(d->xyoffset ^ d->xyoffset >> 20);
@@ -721,10 +726,10 @@ static void one_pass(const ZdDraw *d, Vs *v, unsigned vkey, const Tx *t, const P
     }
     Cmd *c = next_cmd();
     c->fp = fp; c->vp = v->vp; c->pal = pal; c->ub = vkey == VS_PLACED ? NULL : UK.at; c->n = d->nidx;
-    c->tex = p->fk & 1 ? t->h : 0; c->zfunc = p->zfunc; c->fog = (uint32_t)d->fogcol & 0xFFFFFF; memcpy(c->test, p->test, sizeof c->test);
+    c->tex = p->fk & 1 ? tex : 0; c->zfunc = p->zfunc; c->fog = (uint32_t)d->fogcol & 0xFFFFFF; memcpy(c->test, p->test, sizeof c->test);
     c->fk = (uint8_t)p->fk; c->tmode = (uint8_t)((d->clamp & 15) | (d->tex1 >> 5 & 1) << 4); c->zwrite = (uint8_t)p->zwrite; c->cull = d->cull ? 1 : 0; c->lines = d->lines;
-    if (d->fixed) { c->verts = verts; c->idx = idx; zd_at = ZD_AT_DRAW; return; }
-    zd_at = ZD_AT_COPY;
+    if (d->fixed) { c->verts = verts; c->idx = idx; AT(ZD_AT_DRAW); return; }
+    AT(ZD_AT_COPY);
     if (!D.open || D.flat != d->is_float || D.verts + d->nverts > 65000) {
         D.open = 1; D.flat = d->is_float; D.verts = 0;
         D.base = at_v = (at_v + 15) & ~15u;
@@ -736,20 +741,26 @@ static void one_pass(const ZdDraw *d, Vs *v, unsigned vkey, const Tx *t, const P
     at_v += size * d->nverts; at_i += 2 * d->nidx;
     D.verts += d->nverts;
     appended++;
-    zd_at = ZD_AT_DRAW;
+    AT(ZD_AT_DRAW);
 }
 
 /* Smoke is one round texture on hundreds of squares over each other, and a third of it, the rim, has alpha 0. An outline of eight corners
  * round what is not 0, found once for each texture and palette, is drawn instead of the square. */
 typedef struct { uint64_t tex; uint32_t ver, pkey, pver; int use; float st[8][2]; } Outline;
+static Outline outlines[256];                            /* one stays as it is until begin() */
+static uint8_t outline_of[256];                          /* 1 + which */
+static uint32_t noutline;
 static const Outline *outline(uint64_t tex0, ZdRect r, const Tx *t, const Pal *pal)
 {
-    static Outline all[64];
     static uint8_t px[128 * 128];
     int p8 = (tex0 >> 20 & 63) == 0x13;
     if (!pal || !(p8 || (tex0 >> 20 & 63) == 0x14) || r.x || r.y || r.w > 128 || r.h > 128) return NULL;
-    Outline *o = &all[((uint32_t)(t->key ^ t->key >> 32) * 0x9E3779B1u ^ (t->ver + pal->ver) * 0x85EBCA6Bu ^ pal->key * 0xC2B2AE35u) >> 26];
-    if (o->tex == t->key && o->ver == t->ver && o->pkey == pal->key && o->pver == pal->ver) return o->use ? o : NULL;
+    uint8_t *at = &outline_of[((uint32_t)(t->key ^ t->key >> 32) * 0x9E3779B1u ^ (t->ver + pal->ver) * 0x85EBCA6Bu ^ pal->key * 0xC2B2AE35u) >> 24];
+    Outline *o = outlines + *at - 1;
+    if (*at && o->tex == t->key && o->ver == t->ver && o->pkey == pal->key && o->pver == pal->ver) return o->use ? o : NULL;
+    if (noutline == 255) return NULL;
+    o = outlines + noutline++;
+    *at = (uint8_t)noutline;
     o->tex = t->key; o->ver = t->ver; o->pkey = pal->key; o->pver = pal->ver; o->use = 0;
     uint32_t c[256];
     zd_palette(tex0, c);
@@ -817,7 +828,7 @@ static void bars_near(const ZdDraw *like)
     Pass p;
     memset(&p, 0, sizeof p);
     p.zfunc = SCE_GXM_DEPTH_FUNC_ALWAYS; p.zwrite = 1;
-    one_pass(&d, v, VS_PLACED, NULL, NULL, &p, q, QI);
+    one_pass(&d, v, VS_PLACED, 0, NULL, &p, q, QI);
 }
 
 /* Is all of it beyond one edge of the picture, or behind the eye? A tenth of the models' groups and more than half of the effects are. An edge
@@ -861,76 +872,77 @@ static int away(const ZdDraw *d, const void *verts)
     return vget_lane_u32(vpmax_u32(any, any), 0) != 0;
 }
 
-void zd_be_draw(const ZdDraw *din, const void *verts, const uint16_t *idx)
+/* What a draw needs of the GS's memory: looked up on core 1, where that is as the draw has to see it. */
+typedef struct { int tex; const Pal *pal; const Outline *out; float uvs[2]; } Found;
+static int find(const ZdDraw *d, const void *verts, Found *f)        /* 0: not to be drawn */
 {
-    gone = 0;
-    if (pass_now < draw_from) return;
-    zd_at = ZD_AT_AWAY;
-    if (cull && din->k && din->kind != ZD_SCREEN && (din->is_float ? din->nverts <= 64 : din->fixed && din->box) && away(din, verts)) { gone = 1; S.away++; zd_at = ZD_AT_LISTS; return; }
-    ZdDraw d = *din;
-    ZdVertF quad[4];
+    memset(f, 0, sizeof *f);
+    if (d->kind == ZD_BEND || d->kind == ZD_BEND_EDGE) { S.skipped++; return 0; }      /* needs the picture behind: later */
+    if (!(d->prim & 0x10)) return 1;
+    if ((d->tex0 & 0x3FFF) < 0x1000) { S.skipped++; return 0; }          /* the frame buffers as a texture: later */
+    ZdRect r = zd_tex_rect(d, verts);
+    uint32_t th = 1u << (d->tex0 >> 30 & 15);
+    int tiled = (d->clamp >> 2 & 3) == 3 || r.part;
+    f->uvs[0] = (float)(1u << (d->tex0 >> 26 & 15)) / (float)r.w; f->uvs[1] = tiled ? (float)th / (float)r.h : 1;
+    zd_at = ZD_AT_TEXTURE;
+    const Tx *t = texture(d->tex0, r, tiled);
+    if (!t) { S.skipped++; return 0; }
+    f->tex = t->h;
+    zd_at = ZD_AT_PALETTE;
+    if ((d->tex0 >> 20 & 63) >= 0x13 && !(f->pal = palette(d->tex0))) { S.skipped++; return 0; }
+    const ZdVertF *v = verts;
+    if (d->kind == ZD_FLAT_CLIP && (d->prim & 7) == 6 && d->nidx == 6 && (d->tex0 >> 34 & 1) && f->uvs[0] == 1 && f->uvs[1] == 1 && v[0].uv[2] == 1 && v[0].uv[0] + v[1].uv[0] == 1 && v[0].uv[1] + v[2].uv[1] == 1 &&
+        (v[0].uv[0] == 0 || v[0].uv[0] == 1) && (v[0].uv[1] == 0 || v[0].uv[1] == 1) && zd_unseen(d, 0, 0)) f->out = outline(d->tex0, r, t, f->pal);      /* a whole texture, and alpha 0 changes nothing */
+    return 1;
+}
+static int beyond(const ZdDraw *d, const void *verts)
+{
+    AT(ZD_AT_AWAY);
+    gone = cull && d->k && d->kind != ZD_SCREEN && (d->is_float ? d->nverts <= 64 : d->fixed && d->box) && away(d, verts);
+    S.away += (unsigned)gone;
+    return gone;
+}
+static void lay(ZdDraw *d, const Found *f, const void *verts, const uint16_t *idx)       /* all the rest: d is written to */
+{
     appended = 0; outlined = NULL;
-    static const uint16_t QI[6] = {0, 1, 2, 2, 1, 3};
-    zd_at = ZD_AT_DRAW;
-    if (!gxvi_in_frame()) return;
-    if (d.kind == ZD_BEND || d.kind == ZD_BEND_EDGE) { S.skipped++; return; }      /* needs the picture behind: later */
-    if (d.kind == ZD_SCREEN) {
-        unsigned type = d.prim & 7;
-        if (type == 0) return;
-        if (type == 6) {
-            const ZdVertF *s = verts;
-            for (int i = 0; i < 4; i++) {
-                quad[i] = s[1];
-                if (!(i & 1)) { quad[i].p[0] = s[0].p[0]; quad[i].uv[0] = s[0].uv[0]; }
-                if (!(i & 2)) { quad[i].p[1] = s[0].p[1]; quad[i].uv[1] = s[0].uv[1]; }
-            }
-            verts = quad; idx = QI; d.nverts = 4; d.nidx = 6;
-        } else d.lines = type < 3;
-    }
-    if ((d.prim & 0x10) && (d.tex0 & 0x3FFF) < 0x1000) { S.skipped++; return; }     /* the frame buffers as a texture: later */
-    unsigned colour = d.flat ? 3 : d.base == ZD_LIT ? 0 : d.base == ZD_TINT ? 1 : 2;
-    unsigned vkey = d.is_float ? (d.kind == ZD_SCREEN && (d.prim & 0x20) ? VS_FLAT : VS_PLACED) : d.bones | colour << 2 | (d.kind == ZD_ENV_POS ? 1u : d.kind == ZD_ENV_NORMAL ? 2u : 0) << 4;
+    AT(ZD_AT_DRAW);
+    unsigned colour = d->flat ? 3 : d->base == ZD_LIT ? 0 : d->base == ZD_TINT ? 1 : 2;
+    unsigned vkey = d->is_float ? (d->kind == ZD_SCREEN && (d->prim & 0x20) ? VS_FLAT : VS_PLACED) : d->bones | colour << 2 | (d->kind == ZD_ENV_POS ? 1u : d->kind == ZD_ENV_NORMAL ? 2u : 0) << 4;
     Vs *v = vertex_program(vkey);
     if (!v) { S.no_program++; return; }
-    const Tx *t = NULL;
     const Pal *pal = NULL;
     int amin = 0, amax = 128;
-    ZdRect r = {0, 0, 0, 0, 0};
     Pass p;
     memset(&p, 0, sizeof p);
-    if (d.prim & 0x10) { 
-        r = zd_tex_rect(&d, verts);
-        uint32_t th = 1u << (d.tex0 >> 30 & 15);
-        uvs[0] = (float)(1u << (d.tex0 >> 26 & 15)) / (float)r.w; uvs[1] = (d.clamp >> 2 & 3) == 3 || r.part ? (float)th / (float)r.h : 1;
-        zd_at = ZD_AT_TEXTURE;
-        t = texture(d.tex0, r, (d.clamp >> 2 & 3) == 3 || r.part);
-        if (!t) { S.skipped++; return; }
-        zd_at = ZD_AT_PALETTE;
-        if ((d.tex0 >> 20 & 63) >= 0x13) { pal = palette(d.tex0); if (!pal) { S.skipped++; return; } amin = pal->amin; amax = pal->amax; }
-        p.fk = 1 | (unsigned)(d.tex0 >> 34 & 1) << 1; }
-    if (d.prim & 0x20) p.fk |= 16;
-    p.mask = ((d.frame >> 32 & 0xFFFFFF) == 0xFFFFFF ? 0 : 1) | ((d.frame >> 56) == 0xFF ? 0 : 2);
-    if (d.prim & 0x40) {
-        unsigned a = d.alpha & 3, b = d.alpha >> 2 & 3, c = d.alpha >> 4 & 3, e = d.alpha >> 6 & 3;
+    if (d->prim & 0x10) {
+        uvs[0] = f->uvs[0]; uvs[1] = f->uvs[1];
+        pal = f->pal;
+        if (pal) { amin = pal->amin; amax = pal->amax; }
+        p.fk = 1 | (unsigned)(d->tex0 >> 34 & 1) << 1;
+    }
+    if (d->prim & 0x20) p.fk |= 16;
+    p.mask = ((d->frame >> 32 & 0xFFFFFF) == 0xFFFFFF ? 0 : 1) | ((d->frame >> 56) == 0xFF ? 0 : 2);
+    if (d->prim & 0x40) {
+        unsigned a = d->alpha & 3, b = d->alpha >> 2 & 3, c = d->alpha >> 4 & 3, e = d->alpha >> 6 & 3;
         if (a == 0 && b == 1 && e == 1 && c != 1) p.blend = B_LERP;
         else if (a == 0 && b == 2 && e == 1) p.blend = c == 1 ? B_ADD_DEST : B_ADD;
         else if (a == 2 && b == 0 && e == 1 && c != 1) p.blend = B_SUB;
         else if (a == 0 && b == 2 && e == 2 && c != 1) p.blend = B_SCALE;
         else if (a == b && e == 0) p.blend = B_NONE;
-        else { if (odd_blend != (uint32_t)(d.alpha & 255)) LOG("zd_gxm: blending %02x not known\n", (unsigned)(odd_blend = d.alpha & 255)); p.blend = B_LERP; }
-        if (c == 2 && p.blend != B_NONE) { uint32_t fix = d.alpha >> 32 & 255; p.fk |= 32; p.test[2] = fix >= 128 ? 1 : (float)fix / 128; }
+        else { if (odd_blend != (uint32_t)(d->alpha & 255)) LOG("zd_gxm: blending %02x not known\n", (unsigned)(odd_blend = d->alpha & 255)); p.blend = B_LERP; }
+        if (c == 2 && p.blend != B_NONE) { uint32_t fix = d->alpha >> 32 & 255; p.fk |= 32; p.test[2] = fix >= 128 ? 1 : (float)fix / 128; }
     }
     /* depth */
     static const int ZF[4] = {SCE_GXM_DEPTH_FUNC_NEVER, SCE_GXM_DEPTH_FUNC_ALWAYS, SCE_GXM_DEPTH_FUNC_LESS_EQUAL, SCE_GXM_DEPTH_FUNC_LESS};
-    int zte = d.test >> 16 & 1;
-    p.zfunc = zte ? ZF[d.test >> 17 & 3] : SCE_GXM_DEPTH_FUNC_ALWAYS;
-    p.zwrite = zte && !(d.zbuf >> 32 & 1);
+    int zte = d->test >> 16 & 1;
+    p.zfunc = zte ? ZF[d->test >> 17 & 3] : SCE_GXM_DEPTH_FUNC_ALWAYS;
+    p.zwrite = zte && !(d->zbuf >> 32 & 1);
     /* alpha test: the alphas possible are those of the palette times the vertices' */
     int second = 0, lo, hi;
-    zd_alphas(&d, verts, &lo, &hi);
-    if (zd_unseen(&d, hi, !(p.fk & 2) ? 128 : amax)) { S.unseen++; return; }
-    if (d.test & 1) {
-        int fn = d.test >> 1 & 7, ref = d.test >> 4 & 255, fail = d.test >> 12 & 3, all, none;
+    zd_alphas(d, verts, &lo, &hi);
+    if (zd_unseen(d, hi, !(p.fk & 2) ? 128 : amax)) { S.unseen++; return; }
+    if (d->test & 1) {
+        int fn = d->test >> 1 & 7, ref = d->test >> 4 & 255, fail = d->test >> 12 & 3, all, none;
         if (p.fk & 2) { lo = lo * amin >> 7; hi = hi * amax >> 7; }
         float r = (float)ref / 128;
         switch (fn) {
@@ -950,41 +962,68 @@ void zd_be_draw(const ZdDraw *din, const void *verts, const uint16_t *idx)
         }
         if (all || none) p.test[0] = p.test[1] = 0;
     }
-    if (bars.wanted && d.kind != ZD_SCREEN) { bars_clip(1); bars_near(&d); }
+    if (bars.wanted && d->kind != ZD_SCREEN) { bars_clip(1); bars_near(d); }
     if (vkey == VS_PLACED) {
-        zd_at = ZD_AT_CORNERS;
-        const ZdVertF *f = verts;
+        AT(ZD_AT_CORNERS);
+        const ZdVertF *c = verts;
         static uint16_t seen[768];
-        if (d.nidx > 6 && d.nidx <= 768 && !d.lines && f[0].c[3] + f[d.nverts - 1].c[3] < 256 && zd_unseen(&d, 0, 128)) {     /* triangles with alpha 0 at all corners */
+        if (d->nidx > 6 && d->nidx <= 768 && !d->lines && c[0].c[3] + c[d->nverts - 1].c[3] < 256 && zd_unseen(d, 0, 128)) {     /* triangles with alpha 0 at all corners */
             uint32_t n = 0;
-            for (uint32_t i = 0; i + 2 < d.nidx; i += 3) if (f[idx[i]].c[3] | f[idx[i + 1]].c[3] | f[idx[i + 2]].c[3]) { seen[n] = idx[i]; seen[n + 1] = idx[i + 1]; seen[n + 2] = idx[i + 2]; n += 3; }
-            S.empty += (d.nidx - n) / 3;
-            idx = seen; d.nidx = n;
+            for (uint32_t i = 0; i + 2 < d->nidx; i += 3) if (c[idx[i]].c[3] | c[idx[i + 1]].c[3] | c[idx[i + 2]].c[3]) { seen[n] = idx[i]; seen[n + 1] = idx[i + 1]; seen[n + 2] = idx[i + 2]; n += 3; }
+            S.empty += (d->nidx - n) / 3;
+            idx = seen; d->nidx = n;
         }
-        int square = d.kind == ZD_FLAT_CLIP && (d.prim & 7) == 6 && d.nidx == 6 && (p.fk & 2) && uvs[0] == 1 && uvs[1] == 1 && f[0].uv[2] == 1 && f[0].uv[0] + f[1].uv[0] == 1 && f[0].uv[1] + f[2].uv[1] == 1 &&
-            (f[0].uv[0] == 0 || f[0].uv[0] == 1) && (f[0].uv[1] == 0 || f[0].uv[1] == 1) && zd_unseen(&d, hi, 0);      /* alpha 0 changes nothing */
-        verts = placed(&d, verts);
-        if (d.scissor != 0x00FF000001FF0000ull && !(d.prim & 0x10)) cut_to_scissor(d.scissor, (ZdVertF *)(uintptr_t)verts, d.nverts);
-        if (square && (outlined = outline(d.tex0, r, t, pal))) { verts = cut(outlined, verts); idx = OUTLINE_I; d.nverts = 8; d.nidx = 18; }
-        if (d.kind == ZD_FLAT && !(d.prim & 0x10) && (d.prim & 7) == 6 && (p.blend == B_LERP || p.blend == B_NONE) && !(p.fk & 32) && p.mask) bars_look(verts, d.nverts);
+        verts = placed(d, verts);
+        if (d->scissor != 0x00FF000001FF0000ull && !(d->prim & 0x10)) cut_to_scissor(d->scissor, (ZdVertF *)(uintptr_t)verts, d->nverts);
+        if ((outlined = f->out)) { verts = cut(outlined, verts); idx = OUTLINE_I; d->nverts = 8; d->nidx = 18; }
+        if (d->kind == ZD_FLAT && !(d->prim & 0x10) && (d->prim & 7) == 6 && (p.blend == B_LERP || p.blend == B_NONE) && !(p.fk & 32) && p.mask) bars_look(verts, d->nverts);
     }
     if (second) {                                        /* those that pass write colour and depth, the others only colour */
-        Pass f = p;
+        Pass o = p;
         p.fk |= (unsigned)second << 2;
-        one_pass(&d, v, vkey, t, pal, &p, verts, idx);
-        f.zwrite = 0;
-        f.fk |= (second == 1 ? 2u : 1u) << 2;
-        f.test[1] = p.test[0]; f.test[0] = p.test[1];
-        if (second != 3) one_pass(&d, v, vkey, t, pal, &f, verts, idx);
-    } else one_pass(&d, v, vkey, t, pal, &p, verts, idx);
+        one_pass(d, v, vkey, f->tex, pal, &p, verts, idx);
+        o.zwrite = 0;
+        o.fk |= (second == 1 ? 2u : 1u) << 2;
+        o.test[1] = p.test[0]; o.test[0] = p.test[1];
+        if (second != 3) one_pass(d, v, vkey, f->tex, pal, &o, verts, idx);
+    } else one_pass(d, v, vkey, f->tex, pal, &p, verts, idx);
+}
+
+static void later(const ZdDraw *d, const Found *f, const void *verts, const uint16_t *idx);
+static int staged = -1;                                  /* 1: lay() is core 2's */
+void zd_be_draw(const ZdDraw *din, const void *verts, const uint16_t *idx)
+{
+    static const uint16_t QI[6] = {0, 1, 2, 2, 1, 3};
+    ZdVertF quad[4];
+    ZdDraw d;
+    Found f;
+    if (pass_now < draw_from || !gxvi_in_frame()) return;
+    if (staged != 1 && beyond(din, verts)) { zd_at = ZD_AT_LISTS; return; }
+    zd_at = ZD_AT_DRAW;
+    d = *din;
+    if (d.kind == ZD_SCREEN) {
+        unsigned type = d.prim & 7;
+        if (type == 0) return;
+        if (type == 6) {
+            const ZdVertF *s = verts;
+            for (int i = 0; i < 4; i++) {
+                quad[i] = s[1];
+                if (!(i & 1)) { quad[i].p[0] = s[0].p[0]; quad[i].uv[0] = s[0].uv[0]; }
+                if (!(i & 2)) { quad[i].p[1] = s[0].p[1]; quad[i].uv[1] = s[0].uv[1]; }
+            }
+            verts = quad; idx = QI; d.nverts = 4; d.nidx = 6;
+        } else d.lines = type < 3;
+    }
+    if (!find(&d, verts, &f)) return;
+    if (staged == 1) later(&d, &f, verts, idx);
+    else lay(&d, &f, verts, idx);
 }
 
 /* A run of sprites: the first with a new alpha or another part of the texture is drawn as any other, and settles what those after it with the
  * same need; they are only put behind it. The same sums as placed()'s. */
-void zd_be_sprites(const ZdDraw *d, const ZdSprite *s, uint32_t n, int on)
+static void lay_sprites(const ZdDraw *d, const Found *f, const ZdSprite *s, uint32_t n, int on)      /* f: of all of them; NULL: to be looked up here */
 {
     static const uint16_t QI[6] = {0, 1, 2, 2, 1, 3};
-    if (pass_now < draw_from) return;
     const float (*k)[4] = (const float (*)[4])d->k->m;
     float ox = (float)((d->xyoffset & 0xFFFF) >> 4), oy = (float)((d->xyoffset >> 32 & 0xFFFF) >> 4), sc[3] = {2 / GW, -2 / GH, 1 / 16777216.f}, of[3] = {-2 * ox / GW - 1, 2 * oy / GH + 1, 0};
     if (d->to_clip) for (int j = 0; j < 3; j++) { of[j] += sc[j] * k[0x3C][j]; sc[j] *= k[0x3B][j]; }
@@ -1010,12 +1049,14 @@ void zd_be_sprites(const ZdDraw *d, const ZdSprite *s, uint32_t n, int on)
                 memcpy(q[i].c, &col, 4);
             }
             own_m = (const float (*)[4])(const void *)s->m;
-            zd_be_draw(d, q, QI);
+            Found own;
+            ZdDraw c = *d;
+            if (!beyond(d, q)) { appended = 0; if (f || find(d, q, &own)) lay(&c, f ? f : &own, q, QI); }
             own_m = NULL;
             liked = !gone; like[0] = a[0]; like[1] = a[1]; like[2] = b[0]; like[3] = b[1]; like[4] = b[2]; like_c = col; came = appended;
             continue;
         }
-        zd_at = ZD_AT_CORNERS;
+        AT(ZD_AT_CORNERS);
         float32x4_t c[4], t[2], r;
         for (int i = 0; i < 4; i++) { float32x4_t x = vld1q_f32(s->m + 4 * i); c[i] = vmlaq_lane_f32(vmulq_f32(x, xs), xo, vget_high_f32(x), 1); }
         t[0] = vmlaq_n_f32(c[3], c[0], a[8]); t[1] = vmlaq_n_f32(c[3], c[0], b[8]);
@@ -1046,6 +1087,182 @@ void zd_be_sprites(const ZdDraw *d, const ZdSprite *s, uint32_t n, int on)
     }
 }
 
+/* ------------------------------------------------------------------ core 2's share
+ * Decoding a list, and finding the textures, has to follow the list; all after that can be done later from a copy: is it in the picture, its
+ * state, its constants, its corners, telling the GPU. With the fourth core for the sound and the checks ahead core 2 has the time for it. What
+ * these functions keep between draws is core 2's while a frame is open and core 1's after carried_out(). */
+typedef struct { uint32_t size; uint8_t what, on, other, pad; uint32_t n, gen; uint64_t rows; uint32_t more[2]; } Job;       /* then what it needs, each part from a multiple of 16 on */
+_Static_assert(sizeof(Job) == 32, "Job");
+enum { JOB_SKIP, JOB_DRAW, JOB_SPRITES, JOB_DONE };
+#define WORK (128u << 10)                                /* not more: it goes round through the second level cache that all share */
+#define UP(x) (((uint32_t)(x) + 15) & ~15u)
+static uint8_t work[WORK] __attribute__((aligned(64)));
+static struct { uint32_t own, told, n; } wk __attribute__((aligned(64)));              /* core 1's: bytes written and told of, jobs not told of */
+static volatile uint32_t work_in __attribute__((aligned(64))), work_out __attribute__((aligned(64)));
+static volatile int work_asleep __attribute__((aligned(64))), work_quit;
+static SceUID work_sema, work_done, work_thread;
+static struct { unsigned us_busy; } wk2 __attribute__((aligned(64)));
+static void work_tell(void)
+{
+    if (wk.told == wk.own) return;
+    wk.told = wk.own; wk.n = 0;
+    __atomic_store_n(&work_in, wk.own, __ATOMIC_SEQ_CST);
+    if (__atomic_load_n(&work_asleep, __ATOMIC_SEQ_CST) && __atomic_exchange_n(&work_asleep, 0, __ATOMIC_SEQ_CST)) sceKernelSignalSema(work_sema, 1);
+}
+static void work_room(uint32_t size)
+{
+    if (wk.own + size - __atomic_load_n(&work_out, __ATOMIC_ACQUIRE) <= WORK) return;
+    work_tell();
+    while (wk.own + size - __atomic_load_n(&work_out, __ATOMIC_ACQUIRE) > WORK) sceKernelDelayThread(50);
+}
+static Job *job_new(int what, uint32_t size)             /* size: with the Job */
+{
+    size = (size + 31) & ~31u;
+    uint32_t at = wk.own % WORK;
+    if (at + size > WORK) {
+        work_room(WORK - at);
+        Job *j = (Job *)(void *)(work + at);
+        j->size = WORK - at; j->what = JOB_SKIP;
+        wk.own += WORK - at; at = 0;
+    }
+    work_room(size);
+    Job *j = (Job *)(void *)(work + at);
+    for (uint32_t i = 0; i < 448; i += 32) __builtin_prefetch(work + (at + size + i) % WORK, 1);       /* where the next one will be written */
+    memset(j, 0, sizeof *j);
+    j->size = size; j->what = (uint8_t)what;
+    return j;
+}
+static void job_end(const Job *j)
+{
+    wk.own += j->size;
+    if (++wk.n >= 32) work_tell();                       /* not each by itself: waking core 2 costs */
+}
+static uint8_t *put(uint8_t *to, const void *p, uint32_t n) { memcpy(to, p, n); return to + UP(n); }
+static uint32_t rows_size(const ZdDraw *d) { return !d->k ? 0 : d->k != zd_const ? (uint32_t)sizeof(ZdConst) : 16 * (uint32_t)__builtin_popcountll(zd_const_new); }
+static uint8_t *put_rows(Job *j, uint8_t *to, const ZdDraw *d)       /* the constants that core 2 does not know yet */
+{
+    if (!d->k) return to;
+    if (d->k != zd_const) { j->other = 1; return put(to, d->k, sizeof(ZdConst)); }
+    j->rows = zd_const_new;
+    for (uint64_t m = zd_const_new; m; m &= m - 1, to += 16) vst1q_f32((float *)(void *)to, vld1q_f32(d->k->m[__builtin_ctzll(m)]));
+    zd_const_new = 0;
+    return to;
+}
+static void later(const ZdDraw *d, const Found *f, const void *verts, const uint16_t *idx)
+{
+    zd_at = ZD_AT_COPY;
+    uint32_t nv = d->fixed ? 0 : d->nverts * (d->is_float ? (uint32_t)sizeof(ZdVertF) : (uint32_t)sizeof(ZdVertI)), ni = d->fixed ? 0 : 2 * d->nidx;
+    Job *j = job_new(JOB_DRAW, (uint32_t)sizeof *j + UP(sizeof *d) + UP(sizeof *f) + rows_size(d) + (d->fixed ? 16 : UP(nv) + UP(ni)));
+    uint8_t *to = put(put((uint8_t *)(j + 1), d, sizeof *d), f, sizeof *f);
+    to = put_rows(j, to, d);
+    if (d->fixed) { const void *at[2] = {verts, idx}; memcpy(to, at, sizeof at); }
+    else put(put(to, verts, nv), idx, ni);
+    job_end(j);
+    zd_at = ZD_AT_LISTS;
+}
+void zd_be_sprites(const ZdDraw *d, const ZdSprite *s, uint32_t n, int on)
+{
+    static Found f;
+    static float like[5];                                /* the corners f was looked up for */
+    static int known, ok, sent;                          /* sent: core 2 has this d */
+    if (pass_now < draw_from || !gxvi_in_frame()) return;
+    if (staged != 1) { lay_sprites(d, NULL, s, n, on); return; }
+    if (!on) known = sent = 0;
+    while (n) {
+        const float *a = s->v, *b = a + 12;
+        if (!known || a[0] != like[0] || a[1] != like[1] || b[0] != like[2] || b[1] != like[3] || b[2] != like[4]) {
+            ZdVertF q[4];
+            memset(q, 0, sizeof q);
+            for (int i = 0; i < 4; i++) { q[i].uv[0] = i & 1 ? b[0] : a[0]; q[i].uv[1] = i & 2 ? b[1] : a[1]; q[i].uv[2] = b[2]; }
+            ok = find(d, q, &f);
+            known = 1; like[0] = a[0]; like[1] = a[1]; like[2] = b[0]; like[3] = b[1]; like[4] = b[2];
+        }
+        zd_at = ZD_AT_COPY;
+        uint32_t k = 1;
+        while (k < n && k < 128 && !memcmp(s[k].v, a, 8) && !memcmp(s[k].v + 12, b, 12)) k++;
+        if (ok) {
+            Job *j = job_new(JOB_SPRITES, (uint32_t)sizeof *j + UP(sizeof f) + (sent ? 0 : UP(sizeof *d) + rows_size(d)) + 160 * k);
+            uint8_t *to = put((uint8_t *)(j + 1), &f, sizeof f);
+            j->n = k; j->on = (uint8_t)sent;
+            if (!sent) to = put_rows(j, put(to, d, sizeof *d), d);          /* those that follow have their own matrix, and need no other constant that is new */
+            for (uint32_t i = 0; i < k; i++) to = put(put(to, s[i].m, 64), s[i].v, 96);
+            job_end(j);
+            sent = 1;
+        }
+        s += k; n -= k;
+    }
+    zd_at = ZD_AT_LISTS;
+}
+static const uint8_t *take_rows(const Job *j, const uint8_t *p, ZdDraw *d)
+{
+    static ZdConst mine, other;                          /* as core 1's at this draw */
+    if (!d->k) return p;
+    if (j->other) { memcpy(&other, p, sizeof other); d->k = &other; return p + sizeof other; }
+    for (uint64_t m = j->rows; m; m &= m - 1, p += 16) vst1q_f32(mine.m[__builtin_ctzll(m)], vld1q_f32((const float *)(const void *)p));
+    d->k = &mine;
+    return p;
+}
+static void job_do(Job *j)
+{
+    static ZdDraw sd;                                    /* the sprites' */
+    uint8_t *p = (uint8_t *)(j + 1);
+    if (j->what == JOB_DRAW) {
+        ZdDraw *d = (ZdDraw *)(void *)p;
+        const Found *f = (const Found *)(const void *)(p + UP(sizeof *d));
+        const uint8_t *q = take_rows(j, (const uint8_t *)f + UP(sizeof *f), d);
+        const void *at[2] = {q, q + UP(d->nverts * (d->is_float ? sizeof(ZdVertF) : sizeof(ZdVertI)))};
+        if (d->fixed) memcpy(at, q, sizeof at);
+        if (!beyond(d, at[0])) lay(d, f, at[0], at[1]);
+    } else if (j->what == JOB_SPRITES) {
+        static ZdSprite s[256];
+        const Found *f = (const Found *)(const void *)p;
+        const uint8_t *q = p + UP(sizeof *f);
+        if (!j->on) { memcpy(&sd, q, sizeof sd); q = take_rows(j, q + UP(sizeof sd), &sd); }
+        for (uint32_t i = 0; i < j->n; i++, q += 160) { s[i].m = (const float *)(const void *)q; s[i].v = (const float *)(const void *)(q + 64); }
+        lay_sprites(&sd, f, s, j->n, j->on);
+    }
+}
+static int work_loop(SceSize n, void *a)
+{
+    (void)n; (void)a;
+    SceUInt64 t = sceKernelGetProcessTimeWide();
+    for (;;) {
+        uint32_t in = __atomic_load_n(&work_in, __ATOMIC_ACQUIRE), out = work_out;
+        if (in != out) {
+            for (; out != in;) {
+                Job *j = (Job *)(void *)(work + out % WORK);
+                uint32_t size = j->size;
+                for (uint32_t i = 0; i < 320; i += 32) __builtin_prefetch(work + (out + size + i) % WORK);       /* the next one */
+                int done = j->what == JOB_DONE;
+                if (done) finish_cmds();
+                else if (j->what != JOB_SKIP) job_do(j);
+                out += size;
+                __atomic_store_n(&work_out, out, __ATOMIC_RELEASE);
+                if (done) sceKernelSignalSema(work_done, 1);
+            }
+            continue;
+        }
+        AT(ZD_AT_WAIT);
+        wk2.us_busy += (unsigned)(sceKernelGetProcessTimeWide() - t);
+        while (__atomic_load_n(&work_in, __ATOMIC_SEQ_CST) == work_out && !work_quit) {
+            __atomic_store_n(&work_asleep, 1, __ATOMIC_SEQ_CST);
+            if (__atomic_load_n(&work_in, __ATOMIC_SEQ_CST) == work_out && !work_quit) sceKernelWaitSema(work_sema, 1, NULL);
+        }
+        __atomic_store_n(&work_asleep, 0, __ATOMIC_SEQ_CST);
+        if (work_quit) return 0;
+        t = sceKernelGetProcessTimeWide();
+    }
+}
+static void carried_out(void)                            /* until the GPU has been told everything so far */
+{
+    if (staged != 1) { finish_cmds(); return; }
+    job_end(job_new(JOB_DONE, sizeof(Job)));
+    work_tell();
+    SceUInt64 t = sceKernelGetProcessTimeWide();
+    sceKernelWaitSema(work_done, 1, NULL);
+    S.us_tail += (unsigned)(sceKernelGetProcessTimeWide() - t);
+}
+
 /* ------------------------------------------------------------------ frames */
 static struct { unsigned from, to, step; char prefix[96]; } shot;
 static void zd_gxm_shots(const char *s)
@@ -1073,6 +1290,7 @@ static void save_shot(void)
 /* --draw 2: the frames core 1 worked longest on since the last report, and what they had more of than others */
 static SceUInt64 busy_from;                              /* since when core 1 has had work */
 static struct Slow { unsigned pass, us, draws, tex, tex_us, pal, batches, blocks, recorded, self, at[ZD_AT_N]; } slowest[4];
+static unsigned at2_n[ZD_AT_N];                          /* core 2, if it has a share */
 static unsigned at_n[ZD_AT_N];                           /* what core 1 does, seen from core 2 */
 static void look_at_frame(void)
 {
@@ -1118,6 +1336,7 @@ static void begin(void)
     uint32_t slot = gxv_epoch() % 3;
     at_v = slot * (ARENA + ARENA_I); end_v = at_v + ARENA; at_i = end_v; end_i = at_i + ARENA_I;
     D.open = 0; UK.gen = 0; UK.vkey = ~0u;
+    if (noutline > 192) { noutline = 0; memset(outline_of, 0, sizeof outline_of); }
     bars.was_top = bars.top; bars.was_bottom = bars.bottom; bars.top = 0; bars.bottom = 544;
     if (bars.on) bars_clip(0);
     bars.wanted = bars.was_top >= 32 || bars.was_bottom <= 512;
@@ -1148,7 +1367,7 @@ static SceUID ck_sema, ck_thread;
 static int ck_on = 1;                                     /* --ahead 2: without the game's thread */
 void zd_be_yield(void) { sceKernelDelayThread(50); }
 void zd_be_check(void) { if (ck_thread > 0) sceKernelSignalSema(ck_sema, 1); else zd_check_none(); }
-static int check_thread(SceSize n, void *a)             /* core 2: models and textures looked at ahead of the drawing */
+static int check_thread(SceSize n, void *a)             /* core 2, or the fourth: models and textures looked at ahead of the drawing */
 {
     (void)n; (void)a;
     for (;;) {
@@ -1186,6 +1405,13 @@ static int draw_thread(SceSize n, void *a)
         else LOG("zd_gxm: no memory for models: %08x\n", (unsigned)u);
     }
     if (r < 0) { LOG("zd_gxm: no picture: %08x %s\n", (unsigned)r, err); alive = -1; return 0; }
+    if (staged < 0) staged = vita_spare_core() != SCE_KERNEL_CPU_MASK_USER_2;
+    if (staged) {
+        work_sema = sceKernelCreateSema("zoe_work", 0, 0, 1 << 20, NULL); work_done = sceKernelCreateSema("zoe_work_done", 0, 0, 1, NULL);
+        work_thread = sceKernelCreateThread("zoe_lay", work_loop, 0x10000100, 1 << 20, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
+        at_is = &stage_at; split = 0;
+        if (work_sema < 0 || work_done < 0 || work_thread < 0 || sceKernelStartThread(work_thread, 0, NULL) < 0) { LOG("zd_gxm: no thread for core 2 %08x\n", (unsigned)work_thread); staged = 0; at_is = &zd_at; }
+    }
     if (split) {
         ring_sema = sceKernelCreateSema("zoe_ring", 0, 0, 1 << 20, NULL); ring_done = sceKernelCreateSema("zoe_ring_done", 0, 0, 1, NULL);
         ring_thread = sceKernelCreateThread("zoe_tell", ring_loop, 0x10000100, 0x8000, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
@@ -1199,6 +1425,7 @@ static int draw_thread(SceSize n, void *a)
     t1 = busy_from = sceKernelGetProcessTimeWide();
     for (;;) {
         if (q_out == q_in) {                             /* the game sends 200 lists a frame, all at once: no waking up for each */
+            if (staged == 1) work_tell();
             SceUInt64 t0 = sceKernelGetProcessTimeWide();
             S.us_busy += (unsigned)(t0 - t1);
             zd_at = ZD_AT_WAIT;
@@ -1220,6 +1447,7 @@ static int draw_thread(SceSize n, void *a)
         q_out++;
     }
     if (gxvi_in_frame()) { carried_out(); gxv_frame_end(); }
+    if (staged == 1) { work_quit = 1; sceKernelSignalSema(work_sema, 1); sceKernelWaitThreadEnd(work_thread, NULL, NULL); }
     if (split) { ring_quit = 1; sceKernelSignalSema(ring_sema, 1); sceKernelWaitThreadEnd(ring_thread, NULL, NULL); }
     sceGxmDisplayQueueFinish();
     sceGxmFinish(gxvi_ctx());
@@ -1275,7 +1503,7 @@ static void enqueue(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t
 static int sampler(SceSize n, void *a)
 {
     (void)n; (void)a;
-    for (;;) { sceKernelDelayThread(150); at_n[zd_at % ZD_AT_N]++; }
+    for (;;) { sceKernelDelayThread(150); at_n[zd_at % ZD_AT_N]++; at2_n[stage_at % ZD_AT_N]++; }
     return 0;
 }
 static void start(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr);
@@ -1298,7 +1526,7 @@ static void start(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t t
     if (alive < 0) return;
     if (ck_on) {
         ck_sema = sceKernelCreateSema("zoe_check", 0, 0, 1000, NULL);
-        ck_thread = sceKernelCreateThread("zoe_check", check_thread, 0x10000100 + 8, 0x4000, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
+        ck_thread = sceKernelCreateThread("zoe_check", check_thread, 0x10000100 + 8, 0x4000, 0, staged == 1 ? vita_spare_core() : SCE_KERNEL_CPU_MASK_USER_2, NULL);
         if (ck_thread > 0) sceKernelStartThread(ck_thread, 0, NULL);
     }
     if (with_sampler) {
@@ -1332,8 +1560,8 @@ static void report(void)
     static unsigned h0;
     static unsigned uz;
     static unsigned ez, r0, tl, aw;
-    LOG("DRAW   the GPU told by core %d: %.2f ms per frame, core 1 waits for that %.2f ms\n", split ? 2 : 1, (float)(tl2.us_busy - r0) / 1000.f / (float)f, (float)(S.us_tail - tl) / 1000.f / (float)f);
-    r0 = tl2.us_busy; tl = S.us_tail;
+    LOG("DRAW   the GPU told by core %d: %.2f ms per frame, core 1 waits for that %.2f ms\n", split || staged == 1 ? 2 : 1, (float)(tl2.us_busy + wk2.us_busy - r0) / 1000.f / (float)f, (float)(S.us_tail - tl) / 1000.f / (float)f);
+    r0 = tl2.us_busy + wk2.us_busy; tl = S.us_tail;
     LOG("DRAW   left out: out of view %u per frame, nothing to see %u, and %u triangles; bars: %d, %d\n", (S.away - aw) / f, (S.unseen - uz) / f, (S.empty - ez) / f, bars.was_top, bars.was_bottom);
     uz = S.unseen; ez = S.empty; aw = S.away;
     LOG("DRAW   core 0 waits for core 1: %.2f ms per frame\n", (float)(us_held - h0) / 1000.f / (float)f);
@@ -1350,6 +1578,12 @@ static void report(void)
         for (int i = 0; i < ZD_AT_N; i++) sum += at_n[i] - was[i];
         for (int i = 0; i < ZD_AT_N && sum; i++) { unsigned n = at_n[i]; at += (unsigned)snprintf(b + at, sizeof b - at, " %s %.2f", N[i], (float)(n - was[i]) / (float)sum * ms); was[i] = n; }
         if (sum) LOG("DRAW   sampled, ms per frame:%s\n", b);
+        if (staged == 1) {
+            static unsigned was2[ZD_AT_N];
+            at = 0; b[0] = 0;
+            for (int i = 0; i < ZD_AT_N; i++) { unsigned n = at2_n[i] - was2[i]; if (sum && n) at += (unsigned)snprintf(b + at, sizeof b - at, " %s %.2f", N[i], (float)n / (float)sum * ms); was2[i] = at2_n[i]; }
+            LOG("DRAW   core 2, too:%s\n", b);
+        }
         for (int i = 0; i < 4; i++) {
             const struct Slow *w = &slowest[i];
             unsigned t = 0;
@@ -1373,6 +1607,7 @@ int zoe_ref_arg(int argc, char **argv, int *i)
     if (!strcmp(argv[*i], "--draw-from")) { draw_from = (uint32_t)atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--cull")) { cull = atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--split")) { split = atoi(argv[++*i]); return 1; }
+    if (!strcmp(argv[*i], "--staged")) { staged = atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--ahead")) { ck_on = atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--models")) { zd_no_models = !atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--shots")) { zd_gxm_shots(argv[++*i]); return 1; }

@@ -659,6 +659,9 @@ static void gif(Gif *g, const uint8_t *p, uint32_t n)
 typedef union { uint32_t w[4]; float f[4]; } Q;
 static Q vum[1024] __attribute__((aligned(16)));
 static ZdConst K;                                        /* what programs 015 and 000 have loaded */
+uint64_t zd_const_new = ~0ull;                           /* a bit for each of its rows that has changed since the back end took them */
+const ZdConst *const zd_const = &K;
+#define ROWS(at, n) (zd_const_new |= ((n) < 64 ? (1ull << (n)) - 1 : ~0ull) << (at))
 static int k_old = 1;                                    /* K is not what vum has below 0x40: it is copied at the next program 000 */
 static uint32_t main_prog, skip;                         /* skip: MSCNTs that belong to a batch already done */
 static struct { uint32_t cl, wl, base, ofst, tops, dbf, mask, row[4], col[4], mode; } vif = {.cl = 1, .wl = 1};
@@ -886,8 +889,8 @@ static void start(uint32_t pc, int cont)
         if (recording) rec_bad();
         memcpy(&vum[0x35], &vum[9], 80);
         vum[0x34] = vum[0];
-        if (k_old) memcpy(K.m, vum, sizeof K.m);
-        else memcpy(K.m[0x34], &vum[0x34], 96);          /* the rest was put there when it came */
+        if (k_old) { memcpy(K.m, vum, sizeof K.m); ROWS(0, 64); }
+        else { memcpy(K.m[0x34], &vum[0x34], 96); ROWS(0x34, 6); }          /* the rest was put there when it came */
         k_old = 0;
         main_prog = vum[0].w[0] & 0x7FF;
         const_gen++;
@@ -945,7 +948,7 @@ static void unpack(uint32_t code, const uint8_t *s)
     if (vif.cl == vif.wl && !m && !vif.mode && a + num <= 1024) {
         if (vn == 3 && vl == 0) {
             quads(&vum[a], s, num);
-            if (a < 0x40) { quads((Q *)(void *)K.m[a], s, num < 0x40 - a ? num : 0x40 - a); const_gen++; }
+            if (a < 0x40) { uint32_t k = num < 0x40 - a ? num : 0x40 - a; quads((Q *)(void *)K.m[a], s, k); ROWS(a, k); const_gen++; }
             return;
         }
         if (vn == 2 && vl == 1 && !usn) {
@@ -1234,7 +1237,7 @@ static void rec_end(Model *m)
 static void set_const(const Const *c)
 {
     memcpy(&vum[c->at], hle_ram + c->a, 16 * c->n);
-    memcpy(K.m[c->at], hle_ram + c->a, 16 * c->n);
+    memcpy(K.m[c->at], hle_ram + c->a, 16 * c->n); ROWS(c->at, c->n);
     const_gen++;
 }
 static void replay(const Model *m)
@@ -1408,7 +1411,7 @@ static int lone_sprite(uint32_t a, const uint32_t *w)    /* 1: done, but for wha
     zd_at = ZD_AT_BATCH;
     memcpy(vum[0].w, w + 4, 96); memcpy(K.m[0], w + 4, 96);
     memcpy(vum[0x34].w, w + 4, 16); memcpy(K.m[0x34], w + 4, 16);
-    const_gen++;
+    ROWS(0, 6); ROWS(0x34, 1); const_gen++;
     vif.dbf ^= 1;                                        /* three programs, the last with the sprite */
     uint32_t top = vif.base + (vif.dbf ? 0 : vif.ofst);
     vif.tops = vif.base + (vif.dbf ? vif.ofst : 0);

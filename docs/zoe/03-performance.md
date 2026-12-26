@@ -164,6 +164,13 @@ First level, passes 3000-3500, 444 MHz; `--draw 2` logs what the thread is doing
 - Core 1 works out what a draw needs, core 2 tells the GPU (`zd_gxm.c`, a ring of 1024 draws). The same build with `--split 0` (core 1 does both) and
   without: core 1 14.2, 13.4, 22.7, 14.1, 17.7 to 13.6, 12.6, 21.1, 13.1, 16.4 ms (passes 3001-3500, 3751-4500); core 2 has 2.3-3.9 ms of it. States
   and three pictures are the same. Core 1's other work gets slower by up to 1 ms, probably because both share the memory (not examined)
+- With the fourth core for the sound and the checks ahead, core 2 does more than tell the GPU: core 1 reads the list and finds the textures, which has to
+  follow the list, and hands each draw on as a copy (`later()`, `job_do()` in `zd_gxm.c`; of the constants only the rows that have changed); core 2 looks
+  whether it is in the picture, works out state, constants and corners. Outside, 16:9, `--snd 2`, passes 10501-12500: core 1 busy 19.2 to 14.8 ms,
+  core 2 6.5 to 13.1; 95 % of the passes under 23.5 to 21.9 ms, the median as before (18.2, 18.3), for that is the game's own time. The frames with
+  most new models: 34.5, 29.9, 29.0 to 29.6, 25.3, 23.2. Six Vita pictures are the same with and without it (`--staged 0`)
+- The queue between them is 128 KB, not more, since all cores share the second level cache, and the place of the next draw is fetched ahead: median and
+  95 % 0.2 and 0.3 ms less than with 256 KB and without
 - Order: solid batches may go to any group; blended and second passes stay behind the batch they followed
 - Smoke and sparks: one batch per sprite, each with its own matrix, 720 of the 760 batches left at pass 3400. Their corners are put in
   place on the processor, so they need no constants and join: 1195 to 612 draws a frame
