@@ -22,7 +22,7 @@ Found by running the PC build and reading the modules on the disc. Addresses are
 - SPU2: 4-point interpolation, effect sends and the "hall" reverb (`tree/src/audio`). Not there: noise, pitch modulation, raw
   PCM streams (logged if the game ever starts one; not seen yet)
 - Two clocks. In step with the game's time (PC, and `--snd 0` on the Vita): runs repeat bit for bit, `--snd-wav FILE` keeps
-  the sound. Real time (Vita, the default): threads on core 2, `tree/vita/zoe/zoe_snd_vita.c`; the game is then paced
+  the sound. Real time (Vita, the default): threads on the fourth core, or on core 2 without it (`--core3 0`), `tree/vita/zoe/zoe_snd_vita.c`; the game is then paced
 - The driver's loading times are now real, so scenes start a little later than before 2026-12-26: scripted input has to follow
 - Voices and movies stream in blocks of 16 KB. Before each block the game compares the voice's clock (+20, 5 ms ticks) with its own count
   of frames, and waits while the voice is more than 100 ms ahead. So a game slower than real time makes voices stutter: a block then

@@ -1,6 +1,6 @@
 /* zoe_snd_vita.c - the sound in real time on the Vita (the driver itself: src/zoe_sound.c).
  *
- * zoe_sound (core 2, above the other work there) runs 5 ms steps of the driver whenever less than AHEAD is waiting to be
+ * zoe_sound (the fourth core if it can be had, else core 2, above the other work there) runs 5 ms steps of the driver whenever less than AHEAD is waiting to be
  * played; zoe_snd_disc reads what the driver wants from the disc, so that a slow card never stops the music. The game's
  * thread only queues commands. With sound the game is paced (vita_paced, hle_vita_bare.c): it may be late, never early. */
 #include <psp2/kernel/processmgr.h>
@@ -12,6 +12,7 @@
 #define AHEAD 1440u                                      /* frames: 30 ms */
 
 extern int vita_paced;
+int vita_spare_core(void);                               /* hle_vita_bare.c */
 extern volatile int vita_hurry;
 static volatile unsigned played, slow, dry;
 static volatile uint64_t busy_us;
@@ -66,8 +67,8 @@ int zoe_snd_platform_start(void)
     if (svc_audio_out_init(0x10000100 - 32) < 0) { LOG("sound: no audio port; the game goes on without it\n"); return 0; }
     zoe_snd_real_time = 1;
     vita_paced = 1;
-    int a = run("zoe_sound", sound_thread, 0x10000100 - 16, 0x20000, SCE_KERNEL_CPU_MASK_USER_2);
-    int b = run("zoe_snd_disc", disc_thread, 0x10000100 + 16, 0x4000, SCE_KERNEL_CPU_MASK_USER_2);
+    int a = run("zoe_sound", sound_thread, 0x10000100 - 16, 0x20000, vita_spare_core());
+    int b = run("zoe_snd_disc", disc_thread, 0x10000100 + 16, 0x4000, vita_spare_core());
     if (a < 0 || b < 0) { LOG("FATAL: sound threads: %08x %08x\n", (unsigned)a, (unsigned)b); hle_exit(4); }
     return 1;
 }
@@ -84,11 +85,11 @@ static int load_thread(SceSize n, void *p)               /* --snd 2: works as lo
     }
     return 0;
 }
-void zoe_snd_platform_load(void) { run("zoe_load", load_thread, 0x10000100 - 16, 0x4000, SCE_KERNEL_CPU_MASK_USER_2); }
+void zoe_snd_platform_load(void) { run("zoe_load", load_thread, 0x10000100 - 16, 0x4000, vita_spare_core()); }
 
 void zoe_snd_platform_report(void)
 {
     if (played > 1)
-        LOG("sound: core 2: %u us per 5 ms step on average, at most %u, %u over 5 ms; the output ran dry %u times\n",
+        LOG("sound: %u us per 5 ms step on average, at most %u, %u over 5 ms; the output ran dry %u times\n",
             (unsigned)(busy_us / (played - 1)), max_us, slow, dry);
 }

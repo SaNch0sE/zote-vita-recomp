@@ -18,6 +18,7 @@
 #include <psp2/io/stat.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/sysmem.h>
+#include <psp2/kernel/cpu.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/power.h>
 #include <psp2/rtc.h>
@@ -69,6 +70,27 @@ void hle_plat_pace(uint64_t vtime)                       /* the game has nothing
     if (vita_hurry) { pace.running = 0; if (vita_hurry_wait) vita_hurry_wait(); return; }        /* the clock starts with the first picture */
     int64_t wait = pace_wait(&pace, (int64_t)hle_plat_pace_now_us(), (int64_t)(vtime * 1000u / (EE_HZ / 1000u)));
     if (wait) sceKernelDelayThread((SceUInt)(wait > 100000 ? 100000 : wait));
+}
+
+/* The fourth core belongs to the system, which leaves most of it free; with the CapUnlocker plugin a game may use it, too. Found out by trying:
+ * returns where to put what can go there, core 2 without the plugin (or with --core3 0). */
+static int core3 = 1;
+static int where_am_i(SceSize n, void *p) { (void)n; (void)p; return sceKernelGetCpuId(); }
+int vita_spare_core(void)
+{
+    static int found;
+    if (!found) {
+        int on = -1;
+        SceUInt timeout = 200000;
+        SceUID t = core3 ? sceKernelCreateThread("zoe_core3", where_am_i, 0x10000100 - 16, 0x1000, 0, SCE_KERNEL_CPU_MASK_SYSTEM, NULL) : -1;
+        if (t >= 0) {
+            if (sceKernelStartThread(t, 0, NULL) >= 0) sceKernelWaitThreadEnd(t, &on, &timeout);
+            sceKernelDeleteThread(t);
+        }
+        found = on == 3 ? SCE_KERNEL_CPU_MASK_SYSTEM : SCE_KERNEL_CPU_MASK_USER_2;
+        LOG("vita: the fourth core: %s (%08x)\n", on == 3 ? "used" : core3 ? "not to be had" : "not wanted", (unsigned)(t < 0 ? t : on));
+    }
+    return found;
 }
 
 /* the file table below: the sound's reader thread uses it too */
@@ -491,6 +513,7 @@ int main(void)
 #ifdef HLE_FIDST
         else if (!strcmp(argv[i], "--sample") && i + 1 < argc) sscanf(argv[++i], "%u-%u", &smp_from, &smp_to);
 #endif
+        else if (!strcmp(argv[i], "--core3") && i + 1 < argc) core3 = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--clock") && i + 1 < argc) set_clocks = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--disc-usage") && i + 1 < argc) disc_usage_path = argv[++i];
         else if (!strcmp(argv[i], "--prof")) hle_pz_opt_on = 1;

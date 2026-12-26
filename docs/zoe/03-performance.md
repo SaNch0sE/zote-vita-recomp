@@ -183,6 +183,10 @@ First level, passes 3000-3500, 444 MHz; `--draw 2` logs what the thread is doing
   compared with `--snd 2`: as `--snd 0`, with a thread that keeps core 2 busy for as long as the sound would. That alone makes a pass outside
   1.4 ms longer (16:9, passes 10501-12500)
 
+- The fourth core is the system's, and with the CapUnlocker plugin a game may use it. `vita_spare_core()` finds out by starting a thread there; with it the
+  sound and its disc reads move there, without it all stays on core 2. Core 2 then tells the GPU in 5.0 instead of 6.5 ms a frame; a pass is as long as
+  before (`--snd 2`), for core 2 was not what it waited for. 12500 passes with sound in real time: never ran dry, 1.51 ms a step on average (core 2: 1.37)
+
 ## The GPU
 
 First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
