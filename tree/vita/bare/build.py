@@ -32,7 +32,7 @@ LOOPS = {"zoe_draw.c", "zd_gxm.c"}                      # small and busy: ARM co
 LOOPS_OPT = ["-O3", "-marm"]
 DRAW_FILES = ("gxv.c", "gxv.h", "gxv_int.h", "gxv_shaders.h", "gxv_shaders_rt.c", "gxv_shader_src.c", "gxv_sha256.c",
               "svc_audio_out.c", "svc_audio_out.h")
-DRAW_LIBS = ["-l%s_stub" % s for s in ("SceGxm", "SceShaccCg", "SceCommonDialog", "SceAudio")]
+DRAW_LIBS = ["-l%s_stub" % s for s in ("SceGxm", "SceShaccCg", "SceCommonDialog", "SceAudio", "SceTouch")]
 
 
 def sync(src, dst, without=()):

@@ -25,7 +25,7 @@
 - Only Square and Circle pressure is read, in sub-weapon attacks; shots and slashes ignore it [ZR]
 - If the pad has no pressure mode the game itself fills in 0xFF, i.e. a full press [ZR]. So a Vita pad works, at full strength only
 
-## Vita layout (chosen by the user 2026-12-23, untested)
+## Vita layout (chosen by the user 2026-12-23, in the test build since 2026-12-26)
 | Vita | PS2 |
 |---|---|
 | L / R | L2 lock-on / R2 dash, burst |
@@ -43,3 +43,14 @@
 - Optional preset without touch: tap L = L2 (sent on release), L + Square = R1, L + Circle = L1
 - Optional: a light-press modifier for the pressure weapon
 - Do this in the pad layer (replacement for libpad), not in game code
+
+## As built (`tree/vita/zoe/zoe_pad.c`)
+- Used whenever no `--pad` script is given. The zones know nothing of the Vita and are tested on the PC (`tests/test_zoe_pad.py`)
+- L and R need no change: the Vita reports them with the numbers the PS2 has for L2 and R2
+- Rear panel of the PCH-2000: 0..1919 x 108..889, so the guard box is 782 wide, from 569 to 1350
+- Sticks: 20 of 127 around the middle count as the middle, from there on evenly to the edge. The game has its own dead part on top (not measured)
+- While the system has the buttons (PS button, dialogs) the game sees none
+- Checked on the console with buttons and touches sent by a tool: every zone, both sides of the box, both sticks; lock-on, dash and slash
+  in the first fight. The tool's L and R arrive only as L2/R2 of a pad with four shoulder buttons (`sceCtrlPeekBufferPositive2`), which count too;
+  the console's own L and R are still to be tried by hand
+- Not there yet: zone sizes in settings, the preset without touch, a light press

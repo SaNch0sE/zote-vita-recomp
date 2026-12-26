@@ -137,12 +137,15 @@ int hle_plat_write_file(const char *name, const void *data, size_t n)
     return fclose(f) == 0 && w == n ? 0 : -1;
 }
 
-/* input: --pad, as on the host */
+/* input: --pad, as on the host; without it the pack's own reading of the Vita's controls, if it has one */
+uint16_t hle_live_pad(uint8_t sticks[4]) __attribute__((weak));
+static int scripted;
 #define MAX_PAD_EV 512
 static struct { double t0, t1; uint16_t m; int lx, ly; } pad_ev[MAX_PAD_EV];
 static int n_pad_ev;
 static void pad_script(const char *s)
 {
+    scripted = 1;
     while (*s && n_pad_ev < MAX_PAD_EV) {
         double a, b;
         unsigned m, x, y;
@@ -165,6 +168,7 @@ static void pad_script(const char *s)
 }
 uint16_t hle_plat_pad_read(uint8_t sticks[4])
 {
+    if (!scripted && hle_live_pad) return hle_live_pad(sticks);
     double t = (double)hle_vtime / EE_HZ;
     uint16_t m = 0;
     for (int i = 0; i < n_pad_ev; i++)

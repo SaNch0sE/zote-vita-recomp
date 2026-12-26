@@ -2,9 +2,9 @@
 
 *Updated 2026-12-26. Made from `status.json` by `scripts/status.py`.*
 
-The game runs on a real Vita (test build) up to the first fight and draws the title menu and that fight. With sound. At or near full speed (50 fps) in the places tried so far; no real controls, no movies; nothing to install.
+The game runs on a real Vita (test build) up to the first fight and draws the title menu and that fight. With sound. At or near full speed (50 fps) in the places tried so far; controls since 2026-12-26, no movies; nothing to install.
 
-**7 of 22 areas done, 6 in progress, 9 to do.** Areas are not equal in size, so this is no percentage of the work.
+**7 of 22 areas done, 7 in progress, 8 to do.** Areas are not equal in size, so this is no percentage of the work.
 
 ## Program
 
@@ -43,7 +43,7 @@ The game runs on a real Vita (test build) up to the first fight and draws the ti
 | Area | State | Notes |
 | --- | --- | --- |
 | Sound | 🔶 in progress | music, effects, speech on the Vita, confirmed by ear; not there: noise, pitch modulation, raw PCM streams |
-| Controls | ⬜ to do | layout chosen, see 04-controls.md; tests use scripted input |
+| Controls | 🔶 in progress | buttons, sticks and touch zones in the test build, checked in the first fight with a tool; not yet tried by hand; no settings |
 | Saves | 🔶 in progress | memory card as files, not tried by hand |
 | Movies | ⬜ to do | skipped |
 | Converter for the player's own disc, installer | ⬜ to do |  |
@@ -80,3 +80,4 @@ The game runs on a real Vita (test build) up to the first fight and draws the ti
 | 2026-12-26 | scene before the fight, passes 3751-4000 | core 1 | 30 to 22 ms | 526fd78 to 19d1bfa |
 | 2026-12-26 | scene before the fight, passes 3751-4000 | GPU | 24.6 to 19 ms | 526fd78 to 19d1bfa |
 | 2026-12-26 | scenes and first fight, sound in real time | whole update | 20 ms (full speed), 21.9 in passes 3751-4000 | core 2 tells the GPU |
+| 2026-12-26 | first fight, passes 4001-4750, sound in real time | whole update | 20 ms (full speed), 95 % under 21.9 | core 2 tells the GPU |

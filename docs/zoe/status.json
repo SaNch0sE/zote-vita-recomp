@@ -1,5 +1,5 @@
 {"updated": "2026-12-26",
- "summary": "The game runs on a real Vita (test build) up to the first fight and draws the title menu and that fight. With sound. At or near full speed (50 fps) in the places tried so far; no real controls, no movies; nothing to install.",
+ "summary": "The game runs on a real Vita (test build) up to the first fight and draws the title menu and that fight. With sound. At or near full speed (50 fps) in the places tried so far; controls since 2026-12-26, no movies; nothing to install.",
  "areas": [
   {"group": "Program", "name": "Translation of all 6,823 functions and the VU0 program", "state": "done", "note": ""},
   {"group": "Program", "name": "PC test build", "state": "done", "note": "boots, menu, first level's scenes, first fight, next area"},
@@ -19,7 +19,7 @@
   {"group": "Speed", "name": "Core 3 (CapUnlocker)", "state": "todo", "note": "optional; sound, disc and log there"},
   {"group": "Speed", "name": "Profile-guided build", "state": "todo", "note": ""},
   {"group": "Rest", "name": "Sound", "state": "partial", "note": "music, effects, speech on the Vita, confirmed by ear; not there: noise, pitch modulation, raw PCM streams"},
-  {"group": "Rest", "name": "Controls", "state": "todo", "note": "layout chosen, see 04-controls.md; tests use scripted input"},
+  {"group": "Rest", "name": "Controls", "state": "partial", "note": "buttons, sticks and touch zones in the test build, checked in the first fight with a tool; not yet tried by hand; no settings"},
   {"group": "Rest", "name": "Saves", "state": "partial", "note": "memory card as files, not tried by hand"},
   {"group": "Rest", "name": "Movies", "state": "todo", "note": "skipped"},
   {"group": "Rest", "name": "Converter for the player's own disc, installer", "state": "todo", "note": ""}],
@@ -49,4 +49,5 @@
   ["2026-12-26", "first fight with walls, passes 4251-4500", "core 1", "19 ms", "19d1bfa"],
   ["2026-12-26", "scene before the fight, passes 3751-4000", "core 1", "30 to 22 ms", "526fd78 to 19d1bfa"],
   ["2026-12-26", "scene before the fight, passes 3751-4000", "GPU", "24.6 to 19 ms", "526fd78 to 19d1bfa"],
-  ["2026-12-26", "scenes and first fight, sound in real time", "whole update", "20 ms (full speed), 21.9 in passes 3751-4000", "core 2 tells the GPU"]]}
+  ["2026-12-26", "scenes and first fight, sound in real time", "whole update", "20 ms (full speed), 21.9 in passes 3751-4000", "core 2 tells the GPU"],
+  ["2026-12-26", "first fight, passes 4001-4750, sound in real time", "whole update", "20 ms (full speed), 95 % under 21.9", "core 2 tells the GPU"]]}
