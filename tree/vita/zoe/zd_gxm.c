@@ -7,6 +7,7 @@
  * Numbers: a GS colour or alpha of 128 is "1.0" when it multiplies. Alpha here is always twice the GS's (128 -> 1.0),
  * in palettes, blending and the frame buffer; colours stay 0..255 -> 0..1 and the texture program multiplies by 255/128.
  * Depth: 1 - z / 2^24, so smaller is nearer, unlike the GS's. */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -133,7 +134,12 @@ static const char FS[] =
 "  half4 o = c;\n"
 "#if TEX\n"
 "#if TEXALPHA\n"
-"  half4 t = tex2D(tex, uv); o = t * c;\n"
+"  half4 t = tex2D(tex, uv);\n"
+"#if FAINT && TEST == 0\n"
+"  o = t * c - half4(0.0, 0.0, 0.0, 1.0 / 128.0);\n"    /* the GS cuts alpha to steps of 1/128 and then what it adds to the picture to whole numbers: about a step less in all, and layers of smoke add that up. To cut it here, too, takes the GPU a third longer */
+"#else\n"
+"  o = t * c;\n"
+"#endif\n"
 "#else\n"
 "  half3 t = tex2D(tex, uv).rgb; o.rgb = t * c.rgb;\n"
 "#endif\n"
@@ -146,6 +152,9 @@ static const char FS[] =
 "  if (o.a > uTest.y) discard;\n"
 "#elif TEST == 3\n"
 "  if (o.a < uTest.x || o.a > uTest.y) discard;\n"
+"#endif\n"
+"#if FAINT && TEST > 0\n"
+"  o.a -= 1.0 / 128.0;\n"
 "#endif\n"
 "#if FOG\n"
 "  o.rgb = lerp(uFog.rgb, min(o.rgb, half3(1.0)), f);\n"
@@ -216,14 +225,14 @@ static Vs *vertex_program(unsigned key)
     return v;
 }
 
-/* fragment programs: TEX 1, TEXALPHA 2, TEST 4 8, FOG 16, FIXED 32 */
-static struct { int tried; const SceGxmProgram *gxp; SceGxmShaderPatcherId id; const SceGxmProgramParameter *fog, *test; unsigned unit; } fss[64];
+/* fragment programs: TEX 1, TEXALPHA 2, TEST 4 8, FOG 16, FIXED 32, FAINT 64 */
+static struct { int tried; const SceGxmProgram *gxp; SceGxmShaderPatcherId id; const SceGxmProgramParameter *fog, *test; unsigned unit; } fss[128];
 static struct { uint32_t key; SceGxmFragmentProgram *fp; } fps[512];
 static unsigned nfp;
 enum { B_NONE, B_LERP, B_ADD, B_ADD_DEST, B_SUB, B_SCALE, B_MASKED };
 static SceGxmFragmentProgram *fragment_program(unsigned fk, unsigned blend, unsigned mask, unsigned vkey)
 {
-    uint32_t key = fk | blend << 6 | mask << 10 | vkey << 12 | 1u << 31;
+    uint32_t key = fk | blend << 7 | mask << 11 | vkey << 13 | 1u << 31;
     static uint16_t quick[256];                          /* where a key was found the last time */
     uint16_t *hint = &quick[key * 0x9E3779B1u >> 24];
     if (*hint < nfp && fps[*hint].key == key) return fps[*hint].fp;
@@ -232,7 +241,7 @@ static SceGxmFragmentProgram *fragment_program(unsigned fk, unsigned blend, unsi
     if (!fss[fk].tried) {
         fss[fk].tried = 1;
         char defs[160];
-        snprintf(defs, sizeof defs, "#define TEX %u\n#define TEXALPHA %u\n#define TEST %u\n#define FOG %u\n#define FIXED %u\n", fk & 1, fk >> 1 & 1, fk >> 2 & 3, fk >> 4 & 1, fk >> 5 & 1);
+        snprintf(defs, sizeof defs, "#define TEX %u\n#define TEXALPHA %u\n#define TEST %u\n#define FOG %u\n#define FIXED %u\n#define FAINT %u\n", fk & 1, fk >> 1 & 1, fk >> 2 & 3, fk >> 4 & 1, fk >> 5 & 1, fk >> 6 & 1);
         fss[fk].gxp = program("f", defs, 0, FS);
         if (fss[fk].gxp && sceGxmShaderPatcherRegisterProgram(gxvi_patcher(), fss[fk].gxp, &fss[fk].id) < 0) fss[fk].gxp = NULL;
         if (fss[fk].gxp) {
@@ -566,6 +575,7 @@ static void uniforms(const ZdDraw *d, const Vs *v, const float *uvs, void *ub)
 
 typedef struct { unsigned fk, blend, mask; int zfunc, zwrite; float test[4]; } Pass;
 static uint32_t odd_blend;
+static int faint = 1;                                    /* --faint 0: see FS */
 static float uvs[4] = {1, 1};                            /* sheet -> tile */
 
 /* Smoke and sparks: hundreds of batches of one sprite, each with its own matrix and all else the same. With the corners put in
@@ -745,68 +755,125 @@ static void one_pass(const ZdDraw *d, Vs *v, unsigned vkey, int tex, const Pal *
 }
 
 /* Smoke is one round texture on hundreds of squares over each other, and a third of it, the rim, has alpha 0. An outline of eight corners
- * round what is not 0, found once for each texture and palette, is drawn instead of the square. */
-typedef struct { uint64_t tex; uint32_t ver, pkey, pver; int use; float st[8][2]; } Outline;
-static Outline outlines[256];                            /* one stays as it is until begin() */
-static uint8_t outline_of[256];                          /* 1 + which */
-static uint32_t noutline;
-static const Outline *outline(uint64_t tex0, ZdRect r, const Tx *t, const Pal *pal)
+ * round what is not 0, found once for each texture and palette, is drawn instead of the square. The fainter the smoke, the smaller: the GS
+ * cuts texture alpha * colour alpha / 128 to a whole number, so where the texture has less than 128 / the colour's there is nothing. The rings
+ * of an explosion are parts of a sheet, up to ten layers of them over the whole picture, and empty in the middle: their outline has a hole. */
+typedef struct { int use; float in[4], st[16][2]; } Outline;    /* use: 0 or the number of corners; in: left, top, right, bottom of the part; st: within it, the hole's from 8 on */
+typedef struct { uint64_t tex; uint32_t ver, pkey, pver; float in[4]; Outline o[16]; } Outlines;      /* for each step of least_of() */
+static const uint8_t STEP[16] = {1, 2, 3, 4, 6, 8, 11, 16, 22, 32, 43, 64, 80, 96, 112, 128};
+static int least_of(int a)                               /* what the texture's alpha has to be for a colour alpha of a: at least this, as a step */
 {
-    static uint8_t px[128 * 128];
+    int need = a > 0 ? (127 + a) / a : 128, i = 15;
+    while (STEP[i] > need) i--;
+    return i;
+}
+static Outlines outlines[64];                            /* one stays as it is until begin() */
+static uint8_t outline_of[256];                          /* 1 + which */
+static uint32_t noutline, outlines_new;                  /* outlines_new: in this frame */
+typedef struct { float l, e, u, b, x_y_min, x_y_max, xmy_max, ymx_max, hole; } Seen;      /* in texels: from l to e, from u to b, and across */
+static float less(float a, float b) { return a < b ? a : b; }
+static float more(float a, float b) { return a > b ? a : b; }
+
+static void outline_make(Outline *o, const Seen *s, const float *in, float x0, float y0, float x1, float y1)
+{
+    float l = s->l, e = s->e, u = s->u, b = s->b, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, hole = sqrtf(s->hole);
+    o->use = 0; memcpy(o->in, in, 16);
+    if (l >= e) return;
+    const float q[8][2] = {{s->x_y_min - u, u}, {s->xmy_max + u, u}, {e, e - s->xmy_max}, {e, s->x_y_max - e}, {s->x_y_max - b, b}, {b - s->ymx_max, b}, {l, s->ymx_max + l}, {l, s->x_y_min - l}};
+    float area = 0, inner = 0, all = (x1 - x0) * (y1 - y0), way[8][2];
+    int round = 1;                                       /* the middle lies inside, and so the hole */
+    for (int i = 0; i < 8; i++) {
+        const float *m = q[i], *n = q[(i + 1) & 7];
+        float dx = m[0] - cx, dy = m[1] - cy, d = sqrtf(dx * dx + dy * dy);
+        area += (m[0] * n[1] - n[0] * m[1]) / 2;
+        if (d <= hole || dx * (n[1] - cy) - dy * (n[0] - cx) < 0) round = 0;
+        way[i][0] = d > 0 ? cx + dx / d * hole : cx; way[i][1] = d > 0 ? cy + dy / d * hole : cy;
+        o->st[i][0] = (m[0] - x0) / (x1 - x0); o->st[i][1] = (m[1] - y0) / (y1 - y0);
+    }
+    for (int i = 0; i < 8; i++) {
+        inner += (way[i][0] * way[(i + 1) & 7][1] - way[(i + 1) & 7][0] * way[i][1]) / 2;
+        o->st[8 + i][0] = (way[i][0] - x0) / (x1 - x0); o->st[8 + i][1] = (way[i][1] - y0) / (y1 - y0);
+    }
+    if (area < 0) area = -area;
+    if (inner < 0) inner = -inner;
+    if (!round || inner < .08f * all) inner = 0;
+    o->use = area - inner < .92f * all ? inner > 0 ? 16 : 8 : 0;
+}
+static const Outline *outline(uint64_t tex0, ZdRect r, const Tx *t, const Pal *pal, int least, const float *in)
+{
+    static uint8_t texels[2][128 * 128];                 /* an explosion's sheets come in turns */
+    static struct { uint64_t tex; uint32_t ver; } is[2];
+    static int last;
     int p8 = (tex0 >> 20 & 63) == 0x13;
-    if (!pal || !(p8 || (tex0 >> 20 & 63) == 0x14) || r.x || r.y || r.w > 128 || r.h > 128) return NULL;
-    uint8_t *at = &outline_of[((uint32_t)(t->key ^ t->key >> 32) * 0x9E3779B1u ^ (t->ver + pal->ver) * 0x85EBCA6Bu ^ pal->key * 0xC2B2AE35u) >> 24];
-    Outline *o = outlines + *at - 1;
-    if (*at && o->tex == t->key && o->ver == t->ver && o->pkey == pal->key && o->pver == pal->ver) return o->use ? o : NULL;
-    if (noutline == 255) return NULL;
+    if (r.x || r.y || r.part) return NULL;
+    r.h = 1u << (tex0 >> 30 & 15);                       /* all of it: r has only the lines that this draw reaches */
+    if (!pal || !(p8 || (tex0 >> 20 & 63) == 0x14) || r.w > 128 || r.h > 128) return NULL;
+    uint32_t w[4], at;
+    memcpy(w, in, 16);
+    at = ((uint32_t)(t->key ^ t->key >> 32) * 0x9E3779B1u ^ (t->ver + pal->ver) * 0x85EBCA6Bu ^ pal->key * 0xC2B2AE35u ^ (w[0] + 3 * w[1] + 5 * w[2] + 7 * w[3]) * 0x27D4EB2Fu) >> 24;
+    Outlines *o;
+    for (int i = 0; i < 8 && outline_of[at]; i++, at = (at + 1) & 255) {
+        o = outlines + outline_of[at] - 1;
+        if (o->tex == t->key && o->ver == t->ver && o->pkey == pal->key && o->pver == pal->ver && !memcmp(o->in, in, 16)) return o->o[least].use ? o->o + least : NULL;
+    }
+    if (noutline == 64 || outlines_new == 2) return NULL;      /* each takes a while: the square will do until the next frame */
+    outlines_new++;
     o = outlines + noutline++;
-    *at = (uint8_t)noutline;
-    o->tex = t->key; o->ver = t->ver; o->pkey = pal->key; o->pver = pal->ver; o->use = 0;
+    outline_of[at] = (uint8_t)noutline;
+    o->tex = t->key; o->ver = t->ver; o->pkey = pal->key; o->pver = pal->ver; memcpy(o->in, in, 16);
     uint32_t c[256];
+    uint8_t step[256];                                   /* a texel of this colour is seen up to this step: 1 + it, 0 never */
     zd_palette(tex0, c);
-    zd_tex_read(tex0, r, px, p8 ? r.w : r.w / 2);
-    float w = (float)r.w, h = (float)r.h, l = w, e = 0, u = h, b = 0;      /* furthest left, right, up, down, and across */
-    float x_y_max = 0, x_y_min = w + h, xmy_max = -h, ymx_max = -w;
-    for (uint32_t y = 0; y < r.h; y++) for (uint32_t x = 0; x < r.w; x++) {
-        uint32_t i = p8 ? px[y * r.w + x] : px[y * (r.w / 2) + x / 2] >> 4 * (x & 1) & 15;
-        if (!(c[i] >> 24)) continue;
-        for (int k = 0; k < 9; k++) {                    /* filtering spreads it by a texel, and round the edges */
-            float x0 = (float)x - .5f + (float)(k % 3 - 1) * w, y0 = (float)y - .5f + (float)(k / 3 - 1) * h, x1 = x0 + 2, y1 = y0 + 2;
-            if (x0 < 0) x0 = 0;
-            if (y0 < 0) y0 = 0;
-            if (x1 > w) x1 = w;
-            if (y1 > h) y1 = h;
-            if (x0 >= x1 || y0 >= y1) continue;
-            if (x0 < l) l = x0;
-            if (x1 > e) e = x1;
-            if (y0 < u) u = y0;
-            if (y1 > b) b = y1;
-            if (x1 + y1 > x_y_max) x_y_max = x1 + y1;
-            if (x0 + y0 < x_y_min) x_y_min = x0 + y0;
-            if (x1 - y0 > xmy_max) xmy_max = x1 - y0;
-            if (y1 - x0 > ymx_max) ymx_max = y1 - x0;
+    for (int i = 0; i < (p8 ? 256 : 16); i++) for (step[i] = 0; step[i] < 16 && c[i] >> 24 >= STEP[step[i]];) step[i]++;
+    int k = is[0].tex == t->key && is[0].ver == t->ver ? 0 : is[1].tex == t->key && is[1].ver == t->ver ? 1 : -1;
+    if (k < 0) { k = !last; zd_tex_read(tex0, r, texels[k], p8 ? r.w : r.w / 2); is[k].tex = t->key; is[k].ver = t->ver; }
+    last = k;
+    const uint8_t *px = texels[k];
+    float x0 = in[0] * (float)r.w, y0 = in[1] * (float)r.h, x1 = in[2] * (float)r.w, y1 = in[3] * (float)r.h, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    Seen seen[16];
+    for (int i = 0; i < 16; i++) seen[i] = (Seen){x1, x0, y1, y0, 1e9f, -1e9f, -1e9f, -1e9f, 1e9f};
+    for (int y = (int)y0 - 1; (float)y <= y1; y++) {
+        float b0 = more((float)y - .5f, y0), b1 = less((float)y + 1.5f, y1), dy = more(more(b0 - cy, cy - b1), 0);    /* filtering spreads it by a texel, and round the edges */
+        if (b0 >= b1) continue;
+        for (int x = (int)x0 - 1; (float)x <= x1; x++) {
+            uint32_t n = ((uint32_t)y & (r.h - 1)) * r.w + ((uint32_t)x & (r.w - 1)), i = p8 ? px[n] : px[n / 2] >> 4 * (n & 1) & 15;
+            if (!step[i]) continue;
+            float a0 = more((float)x - .5f, x0), a1 = less((float)x + 1.5f, x1), dx = more(more(a0 - cx, cx - a1), 0);
+            if (a0 >= a1) continue;
+            Seen *s = seen + step[i] - 1;
+            s->l = less(s->l, a0); s->e = more(s->e, a1); s->u = less(s->u, b0); s->b = more(s->b, b1);
+            s->x_y_max = more(s->x_y_max, a1 + b1); s->x_y_min = less(s->x_y_min, a0 + b0); s->xmy_max = more(s->xmy_max, a1 - b0); s->ymx_max = more(s->ymx_max, b1 - a0);
+            s->hole = less(s->hole, dx * dx + dy * dy);
         }
     }
-    if (l >= e) return NULL;
-    const float q[8][2] = {{x_y_min - u, u}, {xmy_max + u, u}, {e, e - xmy_max}, {e, x_y_max - e}, {x_y_max - b, b}, {b - ymx_max, b}, {l, ymx_max + l}, {l, x_y_min - l}};
-    float area = 0;
-    for (int i = 0; i < 8; i++) { const float *m = q[i], *n = q[(i + 1) & 7]; area += (m[0] * n[1] - n[0] * m[1]) / 2; o->st[i][0] = m[0] / w; o->st[i][1] = m[1] / h; }
-    if (area < 0) area = -area;
-    o->use = area < .92f * w * h;
-    LOG("zd_gxm: outline of %04x, %ux%u: %d %% of the square%s\n", (unsigned)(tex0 & 0x3FFF), (unsigned)r.w, (unsigned)r.h, (int)(100 * area / (w * h)), o->use ? "" : ", not used");
-    return o->use ? o : NULL;
+    for (int i = 15; i >= 0; i--) {                      /* what is seen at a step is seen at those before it, too */
+        Seen *s = seen + i, *n = s + 1;
+        if (i < 15) {
+            s->l = less(s->l, n->l); s->e = more(s->e, n->e); s->u = less(s->u, n->u); s->b = more(s->b, n->b);
+            s->x_y_max = more(s->x_y_max, n->x_y_max); s->x_y_min = less(s->x_y_min, n->x_y_min); s->xmy_max = more(s->xmy_max, n->xmy_max); s->ymx_max = more(s->ymx_max, n->ymx_max);
+            s->hole = less(s->hole, n->hole);
+        }
+        outline_make(o->o + i, s, in, x0, y0, x1, y1);
+    }
+    static int told;
+    if (told++ < 40) LOG("zd_gxm: outlines of %04x, %ux%u from %d,%d: corners", (unsigned)(tex0 & 0x3FFF), (unsigned)(x1 - x0), (unsigned)(y1 - y0), (int)x0, (int)y0);
+    if (told <= 40) { for (int i = 0; i < 16; i++) LOG(" %d", o->o[i].use); LOG("\n"); }
+    return o->o[least].use ? o->o + least : NULL;
 }
 static const uint16_t OUTLINE_I[18] = {0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 6, 0, 6, 7};
-static const ZdVertF *cut(const Outline *o, const ZdVertF *v)     /* a placed square that shows the whole texture, either way round: its outline */
+static const uint16_t RING_I[48] = {0, 1, 8, 8, 1, 9, 1, 2, 9, 9, 2, 10, 2, 3, 10, 10, 3, 11, 3, 4, 11, 11, 4, 12, 4, 5, 12, 12, 5, 13, 5, 6, 13, 13, 6, 14, 6, 7, 14, 14, 7, 15, 7, 0, 15, 15, 0, 8};
+static uint32_t outline_n(const Outline *o, const uint16_t **i) { *i = o->use == 16 ? RING_I : OUTLINE_I; return o->use == 16 ? 48 : 18; }
+static const ZdVertF *cut(const Outline *o, const ZdVertF *v)     /* a placed square, either way round, of which three corners are looked at: its outline */
 {
-    static ZdVertF out[8];
+    static ZdVertF out[16];
     float32x4_t a = vsetq_lane_f32(v[0].uv[2], vld1q_f32(v[0].p), 3), ex = vsubq_f32(vsetq_lane_f32(v[1].uv[2], vld1q_f32(v[1].p), 3), a), ey = vsubq_f32(vsetq_lane_f32(v[2].uv[2], vld1q_f32(v[2].p), 3), a);
     int fx = v[0].uv[0] > v[1].uv[0], fy = v[0].uv[1] > v[2].uv[1];
-    for (int i = 0; i < 8; i++) {
+    float s0 = o->in[0], t0 = o->in[1], sw = o->in[2] - s0, th = o->in[3] - t0;
+    for (int i = 0; i < o->use; i++) {
         float s = o->st[i][0], t = o->st[i][1];
         float32x4_t p = vmlaq_n_f32(vmlaq_n_f32(a, ex, fx ? 1 - s : s), ey, fy ? 1 - t : t);
         vst1q_f32(out[i].p, p);
-        out[i].uv[0] = s; out[i].uv[1] = t; vst1q_lane_f32(&out[i].uv[2], p, 3);
+        out[i].uv[0] = s0 + s * sw; out[i].uv[1] = t0 + t * th; vst1q_lane_f32(&out[i].uv[2], p, 3);
         memcpy(out[i].c, v[0].c, 4);
     }
     return out;
@@ -873,7 +940,29 @@ static int away(const ZdDraw *d, const void *verts)
 }
 
 /* What a draw needs of the GS's memory: looked up on core 1, where that is as the draw has to see it. */
-typedef struct { int tex; const Pal *pal; const Outline *out; float uvs[2]; } Found;
+typedef struct { int tex, turned; const Pal *pal; const Outline *out; float uvs[2]; } Found;      /* turned: the second corner is below the first, not beside it */
+static void look_round(const ZdDraw *d, const ZdVertF *v, ZdRect r, const Tx *t, Found *f)     /* a square, upright in its texture: what of it is to be seen? */
+{
+    if (v[0].uv[2] != 1) return;
+    if ((d->prim & 7) == 6) { if (v[0].uv[0] == v[1].uv[0] || v[0].uv[1] == v[2].uv[1]) return; }
+    else {
+        for (int i = 1; i < 4; i++) if (v[i].uv[2] != 1 || memcmp(v[i].c, v[0].c, 4)) return;
+        f->turned = v[0].uv[0] == v[1].uv[0];
+        const ZdVertF *x = v + 1 + f->turned, *y = v + 2 - f->turned;
+        if (x->uv[1] != v[0].uv[1] || y->uv[0] != v[0].uv[0] || v[3].uv[0] != x->uv[0] || v[3].uv[1] != y->uv[1] || x->uv[0] == v[0].uv[0] || y->uv[1] == v[0].uv[1]) return;
+        for (int k = 0; k < 3; k++) {
+            float a = v[0].p[k], b = v[1].p[k], c = v[2].p[k], off = b + c - a - v[3].p[k];
+            if (fabsf(off) > 1e-3f * (fabsf(b - a) + fabsf(c - a)) + 1e-5f * fabsf(a)) return;
+        }
+    }
+    float in[4] = {v[0].uv[0], v[0].uv[1], v[3].uv[0], v[3].uv[1]};
+    for (int k = 0; k < 2; k++) if (in[k] > in[k + 2]) { float x = in[k]; in[k] = in[k + 2]; in[k + 2] = x; }
+    float w = in[2] - in[0], h = in[3] - in[1];          /* all of it or a step of a sheet; others move on in every frame */
+    if (w <= 0 || h <= 0 || in[0] < 0 || in[1] < 0 || in[2] > 1 || in[3] > 1 || 1 / w != floorf(1 / w) || 1 / h != floorf(1 / h) || in[0] / w != floorf(in[0] / w) || in[1] / h != floorf(in[1] / h)) return;
+    int lo, hi;
+    zd_alphas(d, v, &lo, &hi);
+    f->out = outline(d->tex0, r, t, f->pal, least_of(hi), in);
+}
 static int find(const ZdDraw *d, const void *verts, Found *f)        /* 0: not to be drawn */
 {
     memset(f, 0, sizeof *f);
@@ -890,9 +979,7 @@ static int find(const ZdDraw *d, const void *verts, Found *f)        /* 0: not t
     f->tex = t->h;
     zd_at = ZD_AT_PALETTE;
     if ((d->tex0 >> 20 & 63) >= 0x13 && !(f->pal = palette(d->tex0))) { S.skipped++; return 0; }
-    const ZdVertF *v = verts;
-    if (d->kind == ZD_FLAT_CLIP && (d->prim & 7) == 6 && d->nidx == 6 && (d->tex0 >> 34 & 1) && f->uvs[0] == 1 && f->uvs[1] == 1 && v[0].uv[2] == 1 && v[0].uv[0] + v[1].uv[0] == 1 && v[0].uv[1] + v[2].uv[1] == 1 &&
-        (v[0].uv[0] == 0 || v[0].uv[0] == 1) && (v[0].uv[1] == 0 || v[0].uv[1] == 1) && zd_unseen(d, 0, 0)) f->out = outline(d->tex0, r, t, f->pal);      /* a whole texture, and alpha 0 changes nothing */
+    if (d->kind == ZD_FLAT_CLIP && d->nidx == 6 && d->nverts == 4 && f->pal && (d->tex0 >> 34 & 1) && f->uvs[0] == 1 && f->uvs[1] == 1 && zd_unseen(d, 0, 0)) look_round(d, verts, r, t, f);      /* alpha 0 changes nothing */
     return 1;
 }
 static int beyond(const ZdDraw *d, const void *verts)
@@ -941,6 +1028,7 @@ static void lay(ZdDraw *d, const Found *f, const void *verts, const uint16_t *id
     int second = 0, lo, hi;
     zd_alphas(d, verts, &lo, &hi);
     if (zd_unseen(d, hi, !(p.fk & 2) ? 128 : amax)) { S.unseen++; return; }
+    if (faint && (p.fk & 34) == 2 && p.blend != B_NONE && (d->alpha & 0x30) == 0 && hi * amax >> 7 < 64) p.fk |= 64;
     if (d->test & 1) {
         int fn = d->test >> 1 & 7, ref = d->test >> 4 & 255, fail = d->test >> 12 & 3, all, none;
         if (p.fk & 2) { lo = lo * amin >> 7; hi = hi * amax >> 7; }
@@ -975,7 +1063,12 @@ static void lay(ZdDraw *d, const Found *f, const void *verts, const uint16_t *id
         }
         verts = placed(d, verts);
         if (d->scissor != 0x00FF000001FF0000ull && !(d->prim & 0x10)) cut_to_scissor(d->scissor, (ZdVertF *)(uintptr_t)verts, d->nverts);
-        if ((outlined = f->out)) { verts = cut(outlined, verts); idx = OUTLINE_I; d->nverts = 8; d->nidx = 18; }
+        if ((outlined = f->out)) {
+            const ZdVertF *q = verts;
+            ZdVertF side[3];
+            if (f->turned) { side[0] = q[0]; side[1] = q[2]; side[2] = q[1]; q = side; }
+            verts = cut(outlined, q); d->nidx = outline_n(outlined, &idx); d->nverts = (uint32_t)outlined->use;
+        }
         if (d->kind == ZD_FLAT && !(d->prim & 0x10) && (d->prim & 7) == 6 && (p.blend == B_LERP || p.blend == B_NONE) && !(p.fk & 32) && p.mask) bars_look(verts, d->nverts);
     }
     if (second) {                                        /* those that pass write colour and depth, the others only colour */
@@ -1040,7 +1133,7 @@ static void lay_sprites(const ZdDraw *d, const Found *f, const ZdSprite *s, uint
         vst1_lane_u32(&col, vreinterpret_u32_u8(vmovn_u16(vcombine_u16(c4, c4))), 0);
         int same = liked && !((col ^ like_c) >> 24) && a[0] == like[0] && a[1] == like[1] && b[0] == like[2] && b[1] == like[3] && b[2] == like[4];
         if (same && came == 0) { S.unseen++; continue; }
-        if (!same || came != 1 || !to2.open || D.verts + 8 > 65000 || at_v + 8 * sizeof(ZdVertF) + 64 > end_v || at_i + 36 > end_i) {
+        if (!same || came != 1 || !to2.open || D.verts + 16 > 65000 || at_v + 16 * sizeof(ZdVertF) + 64 > end_v || at_i + 96 > end_i) {
             ZdVertF q[4];
             for (int i = 0; i < 4; i++) {
                 const float *x = i & 1 ? b : a, *y = i & 2 ? b : a;
@@ -1077,8 +1170,8 @@ static void lay_sprites(const ZdDraw *d, const Found *f, const ZdSprite *s, uint
             if ((a0[0] > w0 && a1[0] > w1 && a2[0] > w2 && a3[0] > w3) || (-a0[0] > w0 && -a1[0] > w1 && -a2[0] > w2 && -a3[0] > w3) ||
                 (a0[1] > w0 && a1[1] > w1 && a2[1] > w2 && a3[1] > w3) || (-a0[1] > w0 && -a1[1] > w1 && -a2[1] > w2 && -a3[1] > w3)) { S.away++; continue; }
         }
-        uint32_t nv = outlined ? 8 : 4, ni = outlined ? 18 : 6;
-        const uint16_t *from = outlined ? OUTLINE_I : QI;
+        const uint16_t *from = QI;
+        uint32_t nv = outlined ? (uint32_t)outlined->use : 4, ni = outlined ? outline_n(outlined, &from) : 6;
         memcpy(arena + at_v, outlined ? cut(outlined, o) : o, nv * sizeof *o);
         uint16_t *x = (uint16_t *)(void *)(arena + at_i);
         for (uint32_t i = 0; i < ni; i++) x[i] = (uint16_t)(from[i] + D.verts);
@@ -1164,22 +1257,24 @@ void zd_be_sprites(const ZdDraw *d, const ZdSprite *s, uint32_t n, int on)
 {
     static Found f;
     static float like[5];                                /* the corners f was looked up for */
-    static int known, ok, sent;                          /* sent: core 2 has this d */
+    static int known, ok, least, sent;                          /* sent: core 2 has this d */
     if (pass_now < draw_from || !gxvi_in_frame()) return;
     if (staged != 1) { lay_sprites(d, NULL, s, n, on); return; }
     if (!on) known = sent = 0;
     while (n) {
         const float *a = s->v, *b = a + 12;
-        if (!known || a[0] != like[0] || a[1] != like[1] || b[0] != like[2] || b[1] != like[3] || b[2] != like[4]) {
+        int now = least_of((int)b[7] & 255);
+        if (!known || now != least || a[0] != like[0] || a[1] != like[1] || b[0] != like[2] || b[1] != like[3] || b[2] != like[4]) {
             ZdVertF q[4];
             memset(q, 0, sizeof q);
-            for (int i = 0; i < 4; i++) { q[i].uv[0] = i & 1 ? b[0] : a[0]; q[i].uv[1] = i & 2 ? b[1] : a[1]; q[i].uv[2] = b[2]; }
+            for (int i = 0; i < 4; i++) { q[i].uv[0] = i & 1 ? b[0] : a[0]; q[i].uv[1] = i & 2 ? b[1] : a[1]; q[i].uv[2] = b[2]; q[i].c[3] = (uint8_t)(int)b[7]; }          /* what find() looks at */
+            least = now;
             ok = find(d, q, &f);
             known = 1; like[0] = a[0]; like[1] = a[1]; like[2] = b[0]; like[3] = b[1]; like[4] = b[2];
         }
         zd_at = ZD_AT_COPY;
         uint32_t k = 1;
-        while (k < n && k < 128 && !memcmp(s[k].v, a, 8) && !memcmp(s[k].v + 12, b, 12)) k++;
+        while (k < n && k < 128 && !memcmp(s[k].v, a, 8) && !memcmp(s[k].v + 12, b, 12) && least_of((int)s[k].v[19] & 255) == least) k++;
         if (ok) {
             Job *j = job_new(JOB_SPRITES, (uint32_t)sizeof *j + UP(sizeof f) + (sent ? 0 : UP(sizeof *d) + rows_size(d)) + 160 * k);
             uint8_t *to = put((uint8_t *)(j + 1), &f, sizeof f);
@@ -1336,7 +1431,8 @@ static void begin(void)
     uint32_t slot = gxv_epoch() % 3;
     at_v = slot * (ARENA + ARENA_I); end_v = at_v + ARENA; at_i = end_v; end_i = at_i + ARENA_I;
     D.open = 0; UK.gen = 0; UK.vkey = ~0u;
-    if (noutline > 192) { noutline = 0; memset(outline_of, 0, sizeof outline_of); }
+    outlines_new = 0;
+    if (noutline > 48) { noutline = 0; memset(outline_of, 0, sizeof outline_of); }
     bars.was_top = bars.top; bars.was_bottom = bars.bottom; bars.top = 0; bars.bottom = 544;
     if (bars.on) bars_clip(0);
     bars.wanted = bars.was_top >= 32 || bars.was_bottom <= 512;
@@ -1607,6 +1703,7 @@ int zoe_ref_arg(int argc, char **argv, int *i)
     if (!strcmp(argv[*i], "--draw-from")) { draw_from = (uint32_t)atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--cull")) { cull = atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--split")) { split = atoi(argv[++*i]); return 1; }
+    if (!strcmp(argv[*i], "--faint")) { faint = atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--staged")) { staged = atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--ahead")) { ck_on = atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--models")) { zd_no_models = !atoi(argv[++*i]); return 1; }

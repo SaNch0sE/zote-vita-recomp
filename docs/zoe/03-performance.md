@@ -212,5 +212,12 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
 - The rim of the smoke texture, 30 % of it, has alpha 0: squares that show a whole texture are drawn as an outline of eight corners, found
   once for each texture and palette (80 % of the square): 14.3 and 20.1 to 13.6-14.0 and 19.0 ms. Up to 1 % of the pixels differ, by 1 or 2 of 255
 - No gain, removed again: textures in the GPU's own (swizzled) order
+- Smoke outside was brighter than on the PS2. The GS cuts texture alpha * colour alpha / 128 to a whole number, and then what it adds to the picture; the GPU
+  keeps the fractions, and up to 29 layers of smoke add them up. Draws with an alpha under 64 now get 1/128 less (`FAINT`). Pass 11366, mean blue: 65.5 before, 63.1
+  now, 58.8 on the PC (a slightly different moment). To cut exactly takes the GPU 30-44 % longer; this takes 3-4 %
+- To make up for that, outlines follow how faint the smoke is: where the texture has less than 128 / the colour's alpha there is nothing. One scan of a texture gives
+  the outlines for 16 steps of it, for parts of a sheet too (explosions), with a hole for rings. GPU alone, 16:9, before / outlines / with `FAINT` too: passes
+  11001-11250 22.0 / 22.0 / 22.9, 11251-11500 20.3 / 20.1 / 20.8, 12001-12250 (explosion) 14.9 / 14.6 / 15.0 ms. A pass takes as long as before (median +0.1,
+  95 % +0.0 ms); one frame at the start of the explosion takes 31 instead of 28 ms
 - The pause menu outdoors stood at the limit though nothing moves in it: its map is one list with 1064 references, and lists with more than 1024 were not kept but
   decoded each time, 532 batches. With room for 4096 it is one draw. Pass 21.2 to 16.6 ms, core 1 23.2 to 18.5 (16:9, core 2 as busy as with sound); pictures the same
