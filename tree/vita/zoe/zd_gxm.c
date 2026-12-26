@@ -606,6 +606,69 @@ static void one_pass(const ZdDraw *d, Vs *v, unsigned vkey, const Tx *t, const P
     zd_at = ZD_AT_DRAW;
 }
 
+/* Smoke is one round texture on hundreds of squares over each other, and a third of it, the rim, has alpha 0. An outline of eight corners
+ * round what is not 0, found once for each texture and palette, is drawn instead of the square. */
+typedef struct { uint64_t tex; uint32_t ver, pkey, pver; int use; float st[8][2]; } Outline;
+static const Outline *outline(uint64_t tex0, ZdRect r, const Tx *t, const Pal *pal)
+{
+    static Outline all[64];
+    static uint8_t px[128 * 128];
+    int p8 = (tex0 >> 20 & 63) == 0x13;
+    if (!pal || !(p8 || (tex0 >> 20 & 63) == 0x14) || r.x || r.y || r.w > 128 || r.h > 128) return NULL;
+    Outline *o = &all[((uint32_t)(t->key ^ t->key >> 32) * 0x9E3779B1u ^ (t->ver + pal->ver) * 0x85EBCA6Bu ^ pal->key * 0xC2B2AE35u) >> 26];
+    if (o->tex == t->key && o->ver == t->ver && o->pkey == pal->key && o->pver == pal->ver) return o->use ? o : NULL;
+    o->tex = t->key; o->ver = t->ver; o->pkey = pal->key; o->pver = pal->ver; o->use = 0;
+    uint32_t c[256];
+    zd_palette(tex0, c);
+    zd_tex_read(tex0, r, px, p8 ? r.w : r.w / 2);
+    float w = (float)r.w, h = (float)r.h, l = w, e = 0, u = h, b = 0;      /* furthest left, right, up, down, and across */
+    float x_y_max = 0, x_y_min = w + h, xmy_max = -h, ymx_max = -w;
+    for (uint32_t y = 0; y < r.h; y++) for (uint32_t x = 0; x < r.w; x++) {
+        uint32_t i = p8 ? px[y * r.w + x] : px[y * (r.w / 2) + x / 2] >> 4 * (x & 1) & 15;
+        if (!(c[i] >> 24)) continue;
+        for (int k = 0; k < 9; k++) {                    /* filtering spreads it by a texel, and round the edges */
+            float x0 = (float)x - .5f + (float)(k % 3 - 1) * w, y0 = (float)y - .5f + (float)(k / 3 - 1) * h, x1 = x0 + 2, y1 = y0 + 2;
+            if (x0 < 0) x0 = 0;
+            if (y0 < 0) y0 = 0;
+            if (x1 > w) x1 = w;
+            if (y1 > h) y1 = h;
+            if (x0 >= x1 || y0 >= y1) continue;
+            if (x0 < l) l = x0;
+            if (x1 > e) e = x1;
+            if (y0 < u) u = y0;
+            if (y1 > b) b = y1;
+            if (x1 + y1 > x_y_max) x_y_max = x1 + y1;
+            if (x0 + y0 < x_y_min) x_y_min = x0 + y0;
+            if (x1 - y0 > xmy_max) xmy_max = x1 - y0;
+            if (y1 - x0 > ymx_max) ymx_max = y1 - x0;
+        }
+    }
+    if (l >= e) return NULL;
+    const float q[8][2] = {{x_y_min - u, u}, {xmy_max + u, u}, {e, e - xmy_max}, {e, x_y_max - e}, {x_y_max - b, b}, {b - ymx_max, b}, {l, ymx_max + l}, {l, x_y_min - l}};
+    float area = 0;
+    for (int i = 0; i < 8; i++) { const float *m = q[i], *n = q[(i + 1) & 7]; area += (m[0] * n[1] - n[0] * m[1]) / 2; o->st[i][0] = m[0] / w; o->st[i][1] = m[1] / h; }
+    if (area < 0) area = -area;
+    o->use = area < .92f * w * h;
+    LOG("zd_gxm: outline of %04x, %ux%u: %d %% of the square%s\n", (unsigned)(tex0 & 0x3FFF), (unsigned)r.w, (unsigned)r.h, (int)(100 * area / (w * h)), o->use ? "" : ", not used");
+    return o->use ? o : NULL;
+}
+static const uint16_t OUTLINE_I[18] = {0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 6, 0, 6, 7};
+static const ZdVertF *cut(const Outline *o, const ZdVertF *v)     /* a placed square that shows the whole texture, either way round: its outline */
+{
+    static ZdVertF out[8];
+    float32x4_t a = vsetq_lane_f32(v[0].uv[2], vld1q_f32(v[0].p), 3), ex = vsubq_f32(vsetq_lane_f32(v[1].uv[2], vld1q_f32(v[1].p), 3), a), ey = vsubq_f32(vsetq_lane_f32(v[2].uv[2], vld1q_f32(v[2].p), 3), a);
+    int fx = v[0].uv[0] > v[1].uv[0], fy = v[0].uv[1] > v[2].uv[1];
+    for (int i = 0; i < 8; i++) {
+        float s = o->st[i][0], t = o->st[i][1];
+        float32x4_t p = vmlaq_n_f32(vmlaq_n_f32(a, ex, fx ? 1 - s : s), ey, fy ? 1 - t : t);
+        vst1q_f32(out[i].p, p);
+        out[i].uv[0] = s; out[i].uv[1] = t; vst1q_lane_f32(&out[i].uv[2], p, 3);
+        memcpy(out[i].c, v[0].c, 4);
+    }
+    return out;
+}
+static const Outline *outlined;                          /* the last draw's */
+
 /* The rows of the bars that are not whole tiles: the nearest depth there, so that what is tested against it does not come through. */
 static void bars_near(const ZdDraw *like)
 {
@@ -628,7 +691,7 @@ void zd_be_draw(const ZdDraw *din, const void *verts, const uint16_t *idx)
 {
     ZdDraw d = *din;
     ZdVertF quad[4];
-    appended = 0;
+    appended = 0; outlined = NULL;
     static const uint16_t QI[6] = {0, 1, 2, 2, 1, 3};
     zd_at = ZD_AT_DRAW;
     if (!gxvi_in_frame()) return;
@@ -654,10 +717,11 @@ void zd_be_draw(const ZdDraw *din, const void *verts, const uint16_t *idx)
     const Tx *t = NULL;
     const Pal *pal = NULL;
     int amin = 0, amax = 128;
+    ZdRect r = {0, 0, 0, 0};
     Pass p;
     memset(&p, 0, sizeof p);
     if (d.prim & 0x10) { 
-        ZdRect r = zd_tex_rect(&d, verts);
+        r = zd_tex_rect(&d, verts);
         uint32_t th = 1u << (d.tex0 >> 30 & 15);
         uvs[0] = (float)(1u << (d.tex0 >> 26 & 15)) / (float)r.w; uvs[1] = (d.clamp >> 2 & 3) == 3 ? (float)th / (float)r.h : 1;
         zd_at = ZD_AT_TEXTURE;
@@ -719,7 +783,10 @@ void zd_be_draw(const ZdDraw *din, const void *verts, const uint16_t *idx)
             S.empty += (d.nidx - n) / 3;
             idx = seen; d.nidx = n;
         }
+        int square = d.kind == ZD_FLAT_CLIP && (d.prim & 7) == 6 && d.nidx == 6 && (p.fk & 2) && uvs[0] == 1 && uvs[1] == 1 && f[0].uv[2] == 1 && f[0].uv[0] + f[1].uv[0] == 1 && f[0].uv[1] + f[2].uv[1] == 1 &&
+            (f[0].uv[0] == 0 || f[0].uv[0] == 1) && (f[0].uv[1] == 0 || f[0].uv[1] == 1) && zd_unseen(&d, hi, 0);      /* alpha 0 changes nothing */
         verts = placed(&d, verts);
+        if (square && (outlined = outline(d.tex0, r, t, pal))) { verts = cut(outlined, verts); idx = OUTLINE_I; d.nverts = 8; d.nidx = 18; }
         if (d.kind == ZD_FLAT && !(d.prim & 0x10) && (d.prim & 7) == 6 && (p.blend == B_LERP || p.blend == B_NONE) && !(p.fk & 32) && p.mask) bars_look(verts, d.nverts);
     }
     if (second) {                                        /* those that pass write colour and depth, the others only colour */
@@ -752,7 +819,7 @@ void zd_be_sprites(const ZdDraw *d, const ZdSprite *s, uint32_t n)
         vst1_lane_u32(&col, vreinterpret_u32_u8(vmovn_u16(vcombine_u16(c4, c4))), 0);
         int same = like && !((col ^ like_c) >> 24) && a[0] == like[0] && a[1] == like[1] && b[0] == like[12] && b[1] == like[13] && b[2] == like[14];
         if (same && came == 0) { S.unseen++; continue; }
-        if (!same || came != 1 || !D.open || D.verts + 4 > 65000 || at_v + 4 * sizeof(ZdVertF) + 64 > end_v || at_i + 12 > end_i) {
+        if (!same || came != 1 || !D.open || D.verts + 8 > 65000 || at_v + 8 * sizeof(ZdVertF) + 64 > end_v || at_i + 36 > end_i) {
             ZdVertF q[4];
             for (int i = 0; i < 4; i++) {
                 const float *x = i & 1 ? b : a, *y = i & 2 ? b : a;
@@ -782,10 +849,12 @@ void zd_be_sprites(const ZdDraw *d, const ZdSprite *s, uint32_t n)
             vst1_lane_f32(&o[i].uv[2], w, 1);
             memcpy(o[i].c, &col, 4);
         }
-        memcpy(arena + at_v, o, sizeof o);
+        uint32_t nv = outlined ? 8 : 4, ni = outlined ? 18 : 6;
+        const uint16_t *from = outlined ? OUTLINE_I : QI;
+        memcpy(arena + at_v, outlined ? cut(outlined, o) : o, nv * sizeof *o);
         uint16_t *x = (uint16_t *)(void *)(arena + at_i);
-        for (int i = 0; i < 6; i++) x[i] = (uint16_t)(QI[i] + D.verts);
-        at_v += sizeof o; at_i += 12; D.verts += 4; D.n += 6;
+        for (uint32_t i = 0; i < ni; i++) x[i] = (uint16_t)(from[i] + D.verts);
+        at_v += nv * (uint32_t)sizeof *o; at_i += 2 * ni; D.verts += nv; D.n += ni;
         S.merged++;
     }
 }

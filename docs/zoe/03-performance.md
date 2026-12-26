@@ -120,5 +120,6 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
 - The bars of a scene are drawn near its end. The tiles the last frame's bars covered are left out until they come; and triangles with alpha
   0 at all corners, one of them as large as the screen, are left out of their batches: 14.4, 17.5, 24.6 to 12.2, 15.0, 20.9 ms
 - The bars' rows that are not whole tiles get the nearest depth first: 11.8, 14.3 and 20.1 ms
-- Not done yet: 30 % of the smoke texture, its rim, is empty; an outline of eight corners would leave it out
+- The rim of the smoke texture, 30 % of it, has alpha 0: squares that show a whole texture are drawn as an outline of eight corners, found
+  once for each texture and palette (80 % of the square): 14.3 and 20.1 to 13.6-14.0 and 19.0 ms. Up to 1 % of the pixels differ, by 1 or 2 of 255
 - No gain, removed again: textures in the GPU's own (swizzled) order
