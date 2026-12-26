@@ -54,7 +54,9 @@ int zd_unseen(const ZdDraw *d, int hi, int amax);
 typedef struct { uint32_t x, y, w, h; } ZdRect;
 ZdRect zd_tex_rect(const ZdDraw *d, const void *verts);  /* the part used: a repeating tile of a sheet, or in 2D the lines down to the last one
                                                          * the vertices reach (below may be something else) */
-uint32_t zd_tex_version(uint64_t tex0, ZdRect r);        /* the same number: the same contents, without the palette */
+typedef struct { uint32_t at, n; } ZdBlocks;             /* where in GS memory something lies: from block `at` to the n-th after it, past the end to the start */
+uint32_t zd_tex_version(uint64_t tex0, ZdRect r, ZdBlocks *b);     /* the same number: the same contents, without the palette; b: where they are */
+uint32_t zd_state_of(ZdBlocks b);                        /* the same number: that part of the memory is as it was, and so are the versions */
 uint32_t zd_palette_version(uint64_t tex0);
 void zd_tex_read(uint64_t tex0, ZdRect r, uint8_t *out, uint32_t stride);     /* as indices (the low half first), or RGBA8 without a palette */
 uint32_t zd_palette(uint64_t tex0, uint32_t *out);       /* 16 or 256 colours, alpha as stored; returns the number */

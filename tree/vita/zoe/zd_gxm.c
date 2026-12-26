@@ -302,12 +302,13 @@ static void tex_trim(void)                               /* forgets what was not
 }
 static Tx *texture(uint64_t tex0, ZdRect r, int tiled)       /* tiled: r.h is all of it, not only the lines used */
 {
-    static struct { uint64_t key; uint32_t uploads, ver; } seen[1024];      /* what a TEX0 meant when it was last looked at */
+    static struct { uint64_t key; uint32_t uploads, ver, state; ZdBlocks at; } seen[1024];      /* what a TEX0 meant when it was last looked at */
     /* 34 bits of TEX0, then the part of it: mixed, for the width of the key; the contents' number has the size too */
     uint64_t key = ((tex0 & 0x3FFFFFFFFull) | (uint64_t)(r.x ^ r.y << 10 ^ r.h * 0x2F0B4C47u ^ r.w * 0x9E3779B1u) << 34) | 1ull << 63;
     uint32_t m = (uint32_t)(key * 0x9E3779B97F4A7C15ull >> 54), ver;
-    if (seen[m].key == key && seen[m].uploads == zd_uploads) ver = seen[m].ver;
-    else { ver = zd_tex_version(tex0, r); seen[m].key = key; seen[m].uploads = zd_uploads; seen[m].ver = ver; }
+    if (seen[m].key == key && (seen[m].uploads == zd_uploads || seen[m].state == zd_state_of(seen[m].at))) ver = seen[m].ver;
+    else { ver = zd_tex_version(tex0, r, &seen[m].at); seen[m].key = key; seen[m].ver = ver; seen[m].state = zd_state_of(seen[m].at); }
+    seen[m].uploads = zd_uploads;
     uint32_t s = slot_of(key, ver);
     for (; txs[s & (NTEX - 1)].key; s++) {
         Tx *t = &txs[s & (NTEX - 1)];

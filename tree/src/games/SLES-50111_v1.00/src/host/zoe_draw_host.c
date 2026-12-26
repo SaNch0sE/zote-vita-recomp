@@ -50,12 +50,13 @@ static void check_texture(uint64_t t, ZdRect r)
     static uint8_t px[1024 * 1024 * 4];
     static struct { uint64_t t; uint32_t v, h; } seen[4096];
     int psm = t >> 20 & 63;
-    uint32_t n = psm == 0x13 ? w : psm == 0x14 ? w / 2 : 4 * w, v = zd_tex_version(t, r), sum = 0;
+    ZdBlocks at;
+    uint32_t n = psm == 0x13 ? w : psm == 0x14 ? w / 2 : 4 * w, v = zd_tex_version(t, r, &at), sum = 0;
     static struct { uint64_t t; uint32_t v; } kinds[2][16384];
     if (psm == 0x13 || psm == 0x14) v ^= zd_palette_version(t) * 0x9E3779B1u;
     for (int k = 0; k < 2; k++) {                        /* how many different ones: texels, palettes */
         uint64_t key = k ? t >> 37 : (t & 0x3FFFFFFFFull) | ((uint64_t)(r.x ^ r.y << 10) << 34 ^ (uint64_t)(w ^ h << 11) << 41);
-        uint32_t ver = k ? zd_palette_version(t) : zd_tex_version(t, r), s = (uint32_t)((key ^ (uint64_t)ver << 24) * 0x9E3779B97F4A7C15ull >> 50);
+        uint32_t ver = k ? zd_palette_version(t) : zd_tex_version(t, r, &at), s = (uint32_t)((key ^ (uint64_t)ver << 24) * 0x9E3779B97F4A7C15ull >> 50);
         if (kinds[k][s].t != key || kinds[k][s].v != ver) { kinds[k][s].t = key; kinds[k][s].v = ver; different[k]++; }
     }
     if (w > 1024 || h > 1024) return;

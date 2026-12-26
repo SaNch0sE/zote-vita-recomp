@@ -15,6 +15,21 @@ volatile uint8_t zd_at;
 #include "gs_mem.h"
 
 uint32_t zd_block_version[16384], zd_uploads;
+/* The game sends a sheet, lays others over parts of it, and sends it again in the next frame: a texture's blocks change all the time and
+ * are the same whenever it is drawn. So each page of 32 blocks has a sum over its blocks' versions, which comes back with them. */
+static uint32_t page_sum[512];
+static inline void set_version(uint32_t at, uint32_t v)
+{
+    uint32_t k = 0x9E3779B1u + 2 * at * 0x85EBCA6Bu;     /* odd */
+    page_sum[at / 32] += (v ^ v >> 15) * k - (zd_block_version[at] ^ zd_block_version[at] >> 15) * k;
+    zd_block_version[at] = v;
+}
+uint32_t zd_state_of(ZdBlocks b)
+{
+    uint32_t v = b.n;
+    for (uint32_t i = b.at / 32, e = (b.at + b.n) / 32; i <= e; i++) { v = (v ^ page_sum[i & 511]) * 0x9E3779B1u; v ^= v >> 15; }
+    return v;
+}
 struct ZdStats zd_stats;
 
 /* ------------------------------------------------------------------ GS registers */
@@ -186,7 +201,7 @@ static int image_blocks(const uint8_t *p, uint32_t n)
             unsettle(at, psm);
         } else {
             if (zd_block_version[at] == v) continue;
-            zd_block_version[at] = v; changed = 1;
+            set_version(at, v); changed = 1;
             lines_of[at] = (uint8_t)(1 + psm);
         }
         zd_stats.blocks++;
@@ -201,7 +216,8 @@ static int image_blocks(const uint8_t *p, uint32_t n)
         }
         if (part) {
             uint32_t was = zd_block_version[at];
-            changed |= (zd_block_version[at] = hash(d, 256) ^ (uint32_t)psm) != was;
+            set_version(at, hash(d, 256) ^ (uint32_t)psm);
+            changed |= zd_block_version[at] != was;
             nothing_new[slot].at = at; nothing_new[slot].piece = v; nothing_new[slot].version = zd_block_version[at];
         }
     }
@@ -215,8 +231,8 @@ static void touch(uint32_t ver)                          /* after a transfer don
     zd_uploads++;
     const Block *b = layout(tx.psm);
     for (uint32_t y = tx.y0 - tx.y0 % b->h; y < tx.y0 + tx.h; y += b->h) for (uint32_t x = tx.x0 - tx.x0 % b->w; x < tx.x0 + tx.w; x += b->w) {
-        uint32_t *v = &zd_block_version[block_of(tx.psm, tx.bp, tx.bw, x, y)];
-        *v = (*v ^ ver ^ x << 16 ^ y) * 0x9E3779B1u + 1;
+        uint32_t at = block_of(tx.psm, tx.bp, tx.bw, x, y);
+        set_version(at, (zd_block_version[at] ^ ver ^ x << 16 ^ y) * 0x9E3779B1u + 1);
     }
 }
 static void image(const uint8_t *p, uint32_t n)
@@ -270,13 +286,18 @@ ZdRect zd_tex_rect(const ZdDraw *d, const void *verts)
     if (n < h) r.h = n;
     return r;
 }
-uint32_t zd_tex_version(uint64_t t, ZdRect r)
+uint32_t zd_tex_version(uint64_t t, ZdRect r, ZdBlocks *in)
 {
     int psm = t >> 20 & 63;
     if (psm != P8 && psm != P4 && psm != P16 && psm != P16S) psm = P32;
     const Block *b = layout(psm);
     uint32_t bp = t & 0x3FFF, bw = t >> 14 & 63, v = r.w << 16 ^ r.h;
-    for (uint32_t y = r.y - r.y % b->h; y < r.y + r.h; y += b->h) for (uint32_t x = r.x - r.x % b->w; x < r.x + r.w; x += b->w) v = mix(v, zd_block_version[block_at(psm, b, bp, bw, x, y)]);
+    in->at = block_at(psm, b, bp, bw, r.x, r.y) & ~31u; in->n = 0;     /* the blocks of a page are in no order: counted from the page */
+    for (uint32_t y = r.y - r.y % b->h; y < r.y + r.h; y += b->h) for (uint32_t x = r.x - r.x % b->w; x < r.x + r.w; x += b->w) {
+        uint32_t at = block_at(psm, b, bp, bw, x, y), n = (at - in->at) & 16383;
+        v = mix(v, zd_block_version[at]);
+        if (n > in->n) in->n = n;
+    }
     return v;
 }
 uint32_t zd_palette_version(uint64_t t)

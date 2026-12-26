@@ -82,6 +82,10 @@ First level, passes 3000-3500, 444 MHz; `--draw 2` logs what the thread is doing
   24-27 to 21-24 ms; `--ahead 0` turns it off
 - Subtitles and small marks come as transfers of about 180 bytes that start inside a block. They went pixel by pixel and always counted
   as new textures (230 in 250 frames). Now in rows, with a version made from the block's contents: 21-25 to 13-17 ms in the cockpit scene
+- With walls (since 2026-12-26) the first fight is heavier: 19.1-19.5 ms a pass (median), core 1 busy for 21.5; 27.2 and 30.2 before it
+- A sheet is sent, others are laid over parts of it, and it is sent again in the next frame. So nearly every texture was examined block by
+  block after each transfer, 7000-11000 blocks a frame, and 99.9 % were as before. Now each page has a sum over its blocks' versions that
+  comes back when they do: textures 2.0-2.3 to 0.6-0.8 ms
 - Order: solid batches may go to any group; blended and second passes stay behind the batch they followed
 - Smoke and sparks: one batch per sprite, each with its own matrix, 720 of the 760 batches left at pass 3400. Their corners are put in
   place on the processor, so they need no constants and join: 1195 to 612 draws a frame
