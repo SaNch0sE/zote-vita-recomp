@@ -164,10 +164,34 @@ static void pad_script(const char *s)
     }
     if (*s) { early_note("--pad: not understood, or too many events: "); early_note(s); sceKernelExitProcess(2); }
 }
+/* --poke "T:ADDR=BYTE,...", as on the host: one guest byte written once at virtual time T */
+#define MAX_POKES 32
+static struct { double t; unsigned a, v; int done; } pokes[MAX_POKES];
+static int n_pokes;
+static void poke_script(const char *s)
+{
+    int n = 0;
+    while (n_pokes < MAX_POKES && sscanf(s, "%lf:%x=%x%n", &pokes[n_pokes].t, &pokes[n_pokes].a, &pokes[n_pokes].v, &n) == 3) {
+        n_pokes++;
+        s += n;
+        if (*s == ',') s++;
+    }
+    if (*s) { early_note("--poke: not understood, or too many: "); early_note(s); sceKernelExitProcess(2); }
+}
+static void pokes_apply(double t)
+{
+    for (int i = 0; i < n_pokes; i++)
+        if (!pokes[i].done && t >= pokes[i].t) {
+            pokes[i].done = 1;
+            LOG("poke (script): guest byte %08x = %02x at vtime %.3f s, frame %llu\n", pokes[i].a, pokes[i].v, t, (unsigned long long)hle_frame);
+            sb_(pokes[i].a, (uint8_t)pokes[i].v);
+        }
+}
 uint16_t hle_plat_pad_read(uint8_t sticks[4])
 {
-    if (!scripted && hle_live_pad) return hle_live_pad(sticks);
     double t = (double)hle_vtime / EE_HZ;
+    if (n_pokes) pokes_apply(t);
+    if (!scripted && hle_live_pad) return hle_live_pad(sticks);
     uint16_t m = 0;
     for (int i = 0; i < n_pad_ev; i++)
         if (t >= pad_ev[i].t0 && t < pad_ev[i].t1) {
@@ -458,6 +482,7 @@ int main(void)
         else if (!strcmp(argv[i], "--verbose") && i + 1 < argc) hle_verbose = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--stuck-seconds") && i + 1 < argc) stuck_seconds = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--pad") && i + 1 < argc) pad_script(argv[++i]);
+        else if (!strcmp(argv[i], "--poke") && i + 1 < argc) poke_script(argv[++i]);
         else if (!strcmp(argv[i], "--memcard") && i + 1 < argc) hle_mc_host_dir = argv[++i];
 #ifdef HLE_FIDST
         else if (!strcmp(argv[i], "--sample") && i + 1 < argc) sscanf(argv[++i], "%u-%u", &smp_from, &smp_to);
