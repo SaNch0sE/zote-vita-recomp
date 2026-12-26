@@ -43,7 +43,8 @@ hooks = "hooks.def"
 pkg_out = "{work}/zoe_pal/pkg"
 y_hdr = ""
 y_gen = ""
-sources = ["src", "{work}/zoe_pal/modules"]  # modules: tools/modules.py
+sources = ["src", "{work}/zoe_pal/modules",  # modules: tools/modules.py
+           "{repo}/ps2rc/iop/rt", "{repo}/audio"]
 defines = ["HLE_HAVE_VU0_MICRO"]            # src/zoe_vu0.c
 trapset = "{work}/zoe_pal/trapset.txt"      # tools/trapset.py
 
@@ -62,3 +63,10 @@ args = { chain = 0x004B1880, sym = "zoe_vu0", guard = "memory", code_fnv64 = "C5
 [run]
 discmap = "{work}/zoe_pal/discmap.txt"
 out = "{work}/zoe_pal/runs"
+
+[[convert.generators]]                     # the sound driver (src/zoe_sound.c)
+name = "sound"
+kind = "iop"
+input = "MODULES/IOP_MAIN.IRX"
+sym = "zoe_snd_irx"
+out = "zoe_snd_gen.c"
