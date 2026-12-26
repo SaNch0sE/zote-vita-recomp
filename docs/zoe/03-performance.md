@@ -77,6 +77,13 @@ Passes 3001-3250, 3251-3500, 3501-3750, 3751-4000 and 4001-4250, median ms per p
   - matrix products (1,800 a pass): written for this processor, 330 to 160 cycles
   - box in view (660 a pass): shared sums made once, all corners' tests together (`zoe_vu0_box.c`)
   - flags for the next reader were worked out at each end; the game has no such reader
+- Pieces of explosions, 2026-12-26, also **not yet measured on the Vita**: `fn_00433130` (sparks), `fn_00433e70` (spinning
+  triangles), `fn_00432840` (flying ones) and the matrix product they call, 25 % of core 0 in passes 3751-4000: about 660 sparks
+  and 860 spinning pieces a pass. Written natively (`zoe_debris.c`): model cycles a piece 1147 to 178, 1059 to 285, 189 to 152;
+  at most 2.9 ms a pass. 3,000 runs on random memory (also infinities, NaN, -0) and 25 hashes of the game are equal
+- `fn_00200370`, 5.8 % in the profiles, is no work of the game: `--timing` hashes the memory every 250 passes
+- Slow memory path, counted in passes 3751-4750: 3,260 scratchpad accesses and 890 hardware registers a pass; 750 of the
+  latter are `fn_00469860` starting DMA. Too little to be worth the work now
 - How: `qemu-arm` runs both versions on the same input; its trace goes through `llvm-mca -mcpu=cortex-a9`. It knows neither
   cache misses nor the wait when a number moves from the float to the integer side: good for comparing, not for promises
 

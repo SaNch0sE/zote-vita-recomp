@@ -13,6 +13,11 @@ HOOK(0044ed98, zoeSprFlush)
 HOOK(0044ee80, zoeSprBuffer)
 HOOK(00459968, zoeMaterial)      /* src/zoe_packet.c */
 
+/* ---- pieces of explosions (src/zoe_debris.c) */
+HOOK(00432840, zoeDebris)
+HOOK(00433130, zoeSparks)
+HOOK(00433e70, zoeDebrisSpin)
+
 /* ---- disc */
 HOOK(0046c500, sceCdCallback)
 HOOK(0046cff8, sceCdNcmdDiskReady)
