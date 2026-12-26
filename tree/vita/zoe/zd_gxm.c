@@ -164,11 +164,23 @@ static const void *program(const char *kind, const char *defs, int vp, const cha
 
 enum { U_M, U_SCALE, U_OFFSET, U_DEPTH, U_B, U_B2, U_L, U_LC, U_POINT, U_POINTC, U_E, U_AMB, U_FOGV, U_MISC, U_TILE, U_N };
 static const char *const U_NAME[U_N] = {"uM", "uScale", "uOffset", "uDepth", "uB", "uB2", "uL", "uLC", "uPoint", "uPointC", "uE", "uAmb", "uFogV", "uMisc", "uTile"};
-typedef struct { int tried; const SceGxmProgram *gxp; SceGxmShaderPatcherId id; SceGxmVertexProgram *vp; const SceGxmProgramParameter *u[U_N]; } Vs;
+typedef struct { int tried; const SceGxmProgram *gxp; SceGxmShaderPatcherId id; SceGxmVertexProgram *vp; const SceGxmProgramParameter *u[U_N]; int16_t to[U_N]; } Vs;
 static Vs vss[64];                                       /* bones | colour << 2 | uv << 4; 63: flat */
 #define VS_FLAT 63
 #define VS_PLACED 62                                     /* flat, in clip space already */
 
+/* Where a constant lies in the buffer, in words, found by letting the library write one; -1: not in one piece, the library does it. */
+static int constant_at(const SceGxmProgramParameter *p)
+{
+    static float b[256], f[16];
+    unsigned n = sceGxmProgramParameterGetArraySize(p) * sceGxmProgramParameterGetComponentCount(p), at = 0;
+    if (!n || n > 16) return -1;
+    memset(b, 0, sizeof b);
+    for (unsigned i = 0; i < 16; i++) f[i] = (float)(i + 1);
+    if (sceGxmProgramParameterGetResourceIndex(p) + n > 256 || sceGxmSetUniformDataF(b, p, 0, n, f) < 0) return -1;
+    while (at < 256 && b[at] == 0) at++;
+    return at + n <= 256 && !memcmp(b + at, f, 4 * n) ? (int)at : -1;
+}
 static Vs *vertex_program(unsigned key)
 {
     Vs *v = &vss[key];
@@ -179,7 +191,7 @@ static Vs *vertex_program(unsigned key)
     snprintf(defs, sizeof defs, "#define PLACED %d\n#define FLAT %d\n#define BONES %u\n#define COLOUR %u\n#define UV %u\n", key == VS_PLACED, flat, flat ? 0 : key & 3, flat ? 0 : key >> 2 & 3, flat ? 0 : key >> 4 & 3);
     v->gxp = program("v", defs, 1, VS);
     if (!v->gxp || sceGxmShaderPatcherRegisterProgram(gxvi_patcher(), v->gxp, &v->id) < 0) return NULL;
-    for (int i = 0; i < U_N; i++) v->u[i] = sceGxmProgramFindParameterByName(v->gxp, U_NAME[i]);
+    for (int i = 0; i < U_N; i++) { v->u[i] = sceGxmProgramFindParameterByName(v->gxp, U_NAME[i]); v->to[i] = (int16_t)(v->u[i] ? constant_at(v->u[i]) : -1); if (v->u[i] && v->to[i] < 0) LOG("zd_gxm: %s of vertex program %u goes through the library\n", U_NAME[i], key); }
     static const struct { const char *n; uint8_t off, fmt, count; } I[4] = {{"aPos", 0, SCE_GXM_ATTRIBUTE_FORMAT_S16, 4}, {"aNrm", 8, SCE_GXM_ATTRIBUTE_FORMAT_S16, 4},
         {"aUV", 16, SCE_GXM_ATTRIBUTE_FORMAT_S16, 2}, {"aCol", 20, SCE_GXM_ATTRIBUTE_FORMAT_U8N, 4}},
         F[3] = {{"aPos", 0, SCE_GXM_ATTRIBUTE_FORMAT_F32, 3}, {"aUV", 12, SCE_GXM_ATTRIBUTE_FORMAT_F32, 3}, {"aCol", 24, SCE_GXM_ATTRIBUTE_FORMAT_U8N, 4}};
@@ -374,7 +386,11 @@ static void flush(void)
     D.open = 0;
 }
 
-static void set(void *ub, const Vs *v, int u, const void *f, unsigned n) { if (v->u[u]) sceGxmSetUniformDataF(ub, v->u[u], 0, n, f); }
+static inline void set(void *ub, const Vs *v, int u, const void *f, unsigned n)     /* n: a multiple of 4 */
+{
+    if (v->to[u] >= 0) { float *o = (float *)ub + v->to[u]; const float *s = f; for (unsigned i = 0; i < n; i += 4) vst1q_f32(o + i, vld1q_f32(s + i)); }
+    else if (v->u[u]) sceGxmSetUniformDataF(ub, v->u[u], 0, n, f);
+}
 
 static void uniforms(const ZdDraw *d, const Vs *v, const float *uvs)
 {
