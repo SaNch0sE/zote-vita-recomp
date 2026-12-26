@@ -34,7 +34,7 @@ extern const GxvShaderSrc GXV_SHADER_SRC[];              /* gxv_shader_src.c */
 static uint8_t gs_memory[0x400000] __attribute__((aligned(16)));
 uint8_t *zd_gsm = gs_memory;
 
-static struct { unsigned frames, merged, tex_new, pal_new, no_memory, no_program, skipped, unseen, empty, late, outside; unsigned us_wait, us_busy, us_tex, us_tail; } S;
+static struct { unsigned frames, merged, tex_new, pal_new, no_memory, no_program, skipped, unseen, away, empty, late, outside; unsigned us_wait, us_busy, us_tex, us_tail; } S;
 static int alive;
 
 /* ------------------------------------------------------------------ programs */
@@ -813,8 +813,51 @@ static void bars_near(const ZdDraw *like)
     one_pass(&d, v, VS_PLACED, NULL, NULL, &p, q, QI);
 }
 
+/* Is all of it beyond one edge of the picture, or behind the eye? A tenth of the models' groups and more than half of the effects are. An edge
+ * is a plane through the eye: a corner is beyond it if x > w, -x > w, y > w or -y > w. Of a model only the box round it is looked at. */
+static uint32_t pass_now;
+static int cull = 1, gone;                               /* gone: the last draw was left out for that */
+static int away(const ZdDraw *d, const void *verts)
+{
+    static struct { uint32_t gen, ofs; const ZdConst *k; int to_clip; float32x4_t p[4], a[3]; } B;      /* the four edges, for the matrix in use */
+    const float (*k)[4] = (const float (*)[4])d->k->m, (*m)[4] = own_m ? own_m : k + 1;
+    uint32_t ofs = (uint32_t)(d->xyoffset ^ d->xyoffset >> 20);
+    float32x4_t own[4], *p = own;
+    int kept = d->fixed && !own_m;
+    if (!kept || B.gen != d->const_gen || B.ofs != ofs || B.k != d->k || B.to_clip != d->to_clip) {
+        float ox = (float)((d->xyoffset & 0xFFFF) >> 4), oy = (float)((d->xyoffset >> 32 & 0xFFFF) >> 4), sx = 2 / GW, sy = -2 / GH, x0 = -2 * ox / GW - 1, y0 = 2 * oy / GH + 1;
+        if (d->to_clip) { x0 += sx * k[0x3C][0]; y0 += sy * k[0x3C][1]; sx *= k[0x3B][0]; sy *= k[0x3B][1]; }
+        const float N = .99f;                            /* a little beyond: lines have a width */
+        const float32x4_t s = {N * sx, -N * sx, N * sy, -N * sy}, o = {N * x0 - 1, -N * x0 - 1, N * y0 - 1, -N * y0 - 1};
+        if (kept) { B.gen = d->const_gen; B.ofs = ofs; B.k = d->k; B.to_clip = d->to_clip; p = B.p; }
+        for (int i = 0; i < 4; i++) {
+            float32x4_t c = vld1q_f32(m[i]);
+            float32x2_t xy = vget_low_f32(c);
+            p[i] = vmlaq_lane_f32(vmulq_f32(vcombine_f32(vdup_lane_f32(xy, 0), vdup_lane_f32(xy, 1)), s), o, vget_high_f32(c), 1);
+            if (kept && i < 3) B.a[i] = vabsq_f32(p[i]);
+        }
+    }
+    uint32x4_t out;
+    if (kept) {
+        p = B.p;
+        const float *b = d->box;
+        const float t = d->fixed4 ? 1 / 16.f : 1;
+        float32x4_t c = vmulq_n_f32(p[0], b[0]), h = vmulq_n_f32(B.a[0], b[3]);
+        c = vmlaq_n_f32(vmlaq_n_f32(c, p[1], b[1]), p[2], b[2]); h = vmlaq_n_f32(vmlaq_n_f32(h, B.a[1], b[4]), B.a[2], b[5]);
+        out = vcgtq_f32(vmlaq_n_f32(p[3], vsubq_f32(c, h), t), vdupq_n_f32(0));
+    } else {
+        const ZdVertF *v = verts;
+        out = vdupq_n_u32(~0u);
+        for (uint32_t i = 0; i < d->nverts; i++) out = vandq_u32(out, vcgtq_f32(vmlaq_n_f32(vmlaq_n_f32(vmlaq_n_f32(p[3], p[0], v[i].p[0]), p[1], v[i].p[1]), p[2], v[i].p[2]), vdupq_n_f32(0)));
+    }
+    uint32x2_t any = vorr_u32(vget_low_u32(out), vget_high_u32(out));
+    return vget_lane_u32(vpmax_u32(any, any), 0) != 0;
+}
+
 void zd_be_draw(const ZdDraw *din, const void *verts, const uint16_t *idx)
 {
+    gone = 0;
+    if (cull && din->k && din->kind != ZD_SCREEN && (din->is_float ? din->nverts <= 64 : din->fixed && din->box) && away(din, verts)) { gone = 1; S.away++; return; }
     ZdDraw d = *din;
     ZdVertF quad[4];
     appended = 0; outlined = NULL;
@@ -957,7 +1000,7 @@ void zd_be_sprites(const ZdDraw *d, const ZdSprite *s, uint32_t n)
             own_m = (const float (*)[4])(const void *)s->m;
             zd_be_draw(d, q, QI);
             own_m = NULL;
-            like = a; like_c = col; came = appended;
+            like = gone ? NULL : a; like_c = col; came = appended;
             continue;
         }
         zd_at = ZD_AT_CORNERS;
@@ -975,6 +1018,11 @@ void zd_be_sprites(const ZdDraw *d, const ZdSprite *s, uint32_t n)
             o[i].uv[0] = u[i & 1]; o[i].uv[1] = v[i >> 1];
             vst1_lane_f32(&o[i].uv[2], w, 1);
             memcpy(o[i].c, &col, 4);
+        }
+        if (cull) {
+            float l = 1.01f, *a0 = o[0].p, *a1 = o[1].p, *a2 = o[2].p, *a3 = o[3].p, w0 = l * o[0].uv[2], w1 = l * o[1].uv[2], w2 = l * o[2].uv[2], w3 = l * o[3].uv[2];
+            if ((a0[0] > w0 && a1[0] > w1 && a2[0] > w2 && a3[0] > w3) || (-a0[0] > w0 && -a1[0] > w1 && -a2[0] > w2 && -a3[0] > w3) ||
+                (a0[1] > w0 && a1[1] > w1 && a2[1] > w2 && a3[1] > w3) || (-a0[1] > w0 && -a1[1] > w1 && -a2[1] > w2 && -a3[1] > w3)) { S.away++; continue; }
         }
         uint32_t nv = outlined ? 8 : 4, ni = outlined ? 18 : 6;
         const uint16_t *from = outlined ? OUTLINE_I : QI;
@@ -994,7 +1042,6 @@ static void zd_gxm_shots(const char *s)
     if (p && sscanf(s, "%u-%u/%u", &shot.from, &shot.to, &shot.step) == 3) snprintf(shot.prefix, sizeof shot.prefix, "%s", p + 1);
 }
 static uint32_t frame_pass;                              /* the main-loop pass the frame was queued in */
-static uint32_t pass_now;
 static void save_shot(void)
 {
     static unsigned next;
@@ -1212,11 +1259,11 @@ static void report(void)
     zm = zd_stats.models; zg = zd_stats.groups; zr = zd_stats.sprites;
     static unsigned h0;
     static unsigned uz;
-    static unsigned ez, r0, tl;
+    static unsigned ez, r0, tl, aw;
     LOG("DRAW   the GPU told by core %d: %.2f ms per frame, core 1 waits for that %.2f ms\n", split ? 2 : 1, (float)(tl2.us_busy - r0) / 1000.f / (float)f, (float)(S.us_tail - tl) / 1000.f / (float)f);
     r0 = tl2.us_busy; tl = S.us_tail;
-    LOG("DRAW   left out, nothing to see: %u per frame, and %u triangles; bars: %d, %d\n", (S.unseen - uz) / f, (S.empty - ez) / f, bars.was_top, bars.was_bottom);
-    uz = S.unseen; ez = S.empty;
+    LOG("DRAW   left out: out of view %u per frame, nothing to see %u, and %u triangles; bars: %d, %d\n", (S.away - aw) / f, (S.unseen - uz) / f, (S.empty - ez) / f, bars.was_top, bars.was_bottom);
+    uz = S.unseen; ez = S.empty; aw = S.away;
     LOG("DRAW   core 0 waits for core 1: %.2f ms per frame\n", (float)(us_held - h0) / 1000.f / (float)f);
     h0 = us_held;
     if (only_gpu) LOG("DRAW   the GPU alone: %.2f ms per frame (core 1 waits for it)\n", PER(us_gpu));
@@ -1241,6 +1288,7 @@ int zoe_ref_arg(int argc, char **argv, int *i)
 {
     if (*i + 1 >= argc) return 0;
     if (!strcmp(argv[*i], "--draw")) { int m = atoi(argv[++*i]); with_sampler = m == 2; only_gpu = m == 3; if (m) hle_gfx_dma = start; return 1; }
+    if (!strcmp(argv[*i], "--cull")) { cull = atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--split")) { split = atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--ahead")) { ck_on = atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--models")) { zd_no_models = !atoi(argv[++*i]); return 1; }

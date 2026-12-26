@@ -30,6 +30,7 @@ typedef struct {
     uint32_t prim, nverts, nidx, const_gen;              /* prim: as GS PRIM; const_gen changes with *k */
     float hdr[3][4];                                     /* the batch's own constants */
     const ZdConst *k;
+    const float *box;                                    /* fixed ones without bones: middle and half size of all positions, as stored; or NULL */
     uint8_t bone[2];                                     /* first constant of the bone matrices */
     uint64_t tex0, clamp, tex1, alpha, test, frame, zbuf, scissor, xyoffset, texa, fogcol, colclamp, pabe, fba;
 } ZdDraw;

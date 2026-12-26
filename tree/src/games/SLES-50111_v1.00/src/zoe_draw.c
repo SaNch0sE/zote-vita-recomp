@@ -944,7 +944,7 @@ static void vif_words(const uint32_t *p, uint32_t n)
  * same material together; after that the groups are drawn. Matrices, lights and the frame's registers are those of the moment.
  * A list that does anything else, or reads what one before it left, is decoded each time. */
 enum { NKEPT = 8 };
-typedef struct { ZdDraw d; const ZdVertI *v; const uint16_t *i; uint32_t nk, own; } Group;  /* nk: constants set before it; own: registers the list has set */
+typedef struct { ZdDraw d; const ZdVertI *v; const uint16_t *i; uint32_t nk, own; float box[6]; } Group;  /* nk: constants set before it; own: registers the list has set */
 typedef struct { uint32_t a, at, n; } Const;             /* n quadwords from the game's memory at a to constant `at`, read anew each time */
 typedef struct {
     uint32_t a, prog, len, h, first, n;
@@ -1079,11 +1079,14 @@ static void rec_end(Model *m)
         Group *g = &groups[ngroups++];
         g->d = rec.d[b]; g->v = v; g->i = o; g->d.nverts = nv; g->d.nidx = ni; g->d.fixed = 1; g->nk = rec.k[b]; g->own = rec.own[b];
         nv = 0;
+        int lo[3] = {32767, 32767, 32767}, hi[3] = {-32768, -32768, -32768};
         for (uint32_t c = b; c < rec.nb; c++) if (in[c] == k) {
+            for (uint32_t i = 0; i < rec.d[c].nverts; i++) for (int j = 0; j < 3; j++) { int p = rec.v[rec.v0[c] + i].p[j]; if (p < lo[j]) lo[j] = p; if (p > hi[j]) hi[j] = p; }
             memcpy(v + nv, rec.v + rec.v0[c], sizeof *v * rec.d[c].nverts);
             for (uint32_t i = 0; i < rec.d[c].nidx; i++) *o++ = (uint16_t)(rec.i[rec.i0[c] + i] + nv);
             nv += rec.d[c].nverts;
         }
+        for (int j = 0; j < 3; j++) { g->box[j] = (float)(lo[j] + hi[j]) / 2; g->box[3 + j] = (float)(hi[j] - lo[j]) / 2; }
         m->n++;
     }
     m->state = 1;
@@ -1114,6 +1117,7 @@ static void replay(const Model *m)
         for (int r = d.prim >> 9 & 1; r < NKEPT; r += 2) if (g->own >> r & 1) gr[KEPT[r]] = v[r / 2];
         int seen = state(&d, d.prim);
         d.k = &K; d.const_gen = const_gen;
+        d.box = d.bones ? NULL : g->box;
         if (d.flat) memcpy(d.flat_c, K.m[0x1C], 16);
         if (seen) zd_be_draw(&d, g->v, g->i);
     }
