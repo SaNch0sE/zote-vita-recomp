@@ -14,6 +14,7 @@ There is a test build for the Vita, but nothing to install or play yet.
 | [04-controls.md](04-controls.md) | controls on the Vita |
 | [05-runtime.md](05-runtime.md) | how the game talks to the PS2, testing on the PC |
 | [06-renderer.md](06-renderer.md) | how it draws |
+| [CREDITS.md](CREDITS.md) | every project used for code, ideas or facts; keep it up to date |
 | `scripts/` | read-only scanners behind the facts; `status.py` |
 
 The game pack is in `tree/src/games/SLES-50111_v1.00`, the Vita's drawing in `tree/vita/zoe`.

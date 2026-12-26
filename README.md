@@ -7,6 +7,7 @@ PS Vita. **Nothing is playable yet and there is nothing to download.** State, no
 
 Facts about the game came from the notes of [ZOE-Recompiled](https://github.com/Yaz-Myst/ZOE-Recompiled) and
 [ZoneOfTheEnders-Recompiled](https://github.com/almost-drowned-rat/ZoneOfTheEnders-Recompiled); no code of theirs is used.
+Every project this port learned from: [credits](docs/zoe/CREDITS.md).
 
 ```
 Based on PS2RC by SandstoneDev
