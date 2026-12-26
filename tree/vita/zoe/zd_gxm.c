@@ -606,6 +606,24 @@ static void one_pass(const ZdDraw *d, Vs *v, unsigned vkey, const Tx *t, const P
     zd_at = ZD_AT_DRAW;
 }
 
+/* The rows of the bars that are not whole tiles: the nearest depth there, so that what is tested against it does not come through. */
+static void bars_near(const ZdDraw *like)
+{
+    static const uint16_t QI[12] = {0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7};
+    Vs *v = vertex_program(VS_PLACED);
+    if (!v) return;
+    ZdVertF q[8];
+    memset(q, 0, sizeof q);
+    float y[4] = {1, 1 - (float)bars.was_top / 272, 1 - (float)bars.was_bottom / 272, -1};
+    for (int i = 0; i < 8; i++) { q[i].p[0] = i & 1 ? 1 : -1; q[i].p[1] = y[i >> 1]; q[i].p[2] = 1; q[i].uv[2] = 1; }
+    ZdDraw d = *like;
+    d.kind = d.base = ZD_FLAT; d.is_float = 1; d.lines = d.fixed = d.cull = 0; d.nverts = 8; d.nidx = 12;
+    Pass p;
+    memset(&p, 0, sizeof p);
+    p.zfunc = SCE_GXM_DEPTH_FUNC_ALWAYS; p.zwrite = 1;
+    one_pass(&d, v, VS_PLACED, NULL, NULL, &p, q, QI);
+}
+
 void zd_be_draw(const ZdDraw *din, const void *verts, const uint16_t *idx)
 {
     ZdDraw d = *din;
@@ -690,7 +708,7 @@ void zd_be_draw(const ZdDraw *din, const void *verts, const uint16_t *idx)
         }
         if (all || none) p.test[0] = p.test[1] = 0;
     }
-    if (bars.wanted && d.kind != ZD_SCREEN) bars_clip(1);
+    if (bars.wanted && d.kind != ZD_SCREEN) { bars_clip(1); bars_near(&d); }
     if (vkey == VS_PLACED) {
         zd_at = ZD_AT_CORNERS;
         const ZdVertF *f = verts;
