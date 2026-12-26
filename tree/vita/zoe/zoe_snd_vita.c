@@ -67,8 +67,10 @@ int zoe_snd_platform_start(void)
     if (svc_audio_out_init(0x10000100 - 32) < 0) { LOG("sound: no audio port; the game goes on without it\n"); return 0; }
     zoe_snd_real_time = 1;
     vita_paced = 1;
-    int a = run("zoe_sound", sound_thread, 0x10000100 - 16, 0x20000, vita_spare_core());
-    int b = run("zoe_snd_disc", disc_thread, 0x10000100 + 16, 0x4000, vita_spare_core());
+    /* on the fourth core they share with the system's threads, not with the drawing: there before most of those (64 is the first, 160 the usual) */
+    int core = vita_spare_core(), own = core != SCE_KERNEL_CPU_MASK_USER_2;
+    int a = run("zoe_sound", sound_thread, own ? 80 : 0x10000100 - 16, 0x20000, core);
+    int b = run("zoe_snd_disc", disc_thread, own ? 112 : 0x10000100 + 16, 0x4000, core);
     if (a < 0 || b < 0) { LOG("FATAL: sound threads: %08x %08x\n", (unsigned)a, (unsigned)b); hle_exit(4); }
     return 1;
 }

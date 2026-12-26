@@ -193,6 +193,8 @@ First level, passes 3000-3500, 444 MHz; `--draw 2` logs what the thread is doing
 - The fourth core is the system's, and with the CapUnlocker plugin a game may use it. `vita_spare_core()` finds out by starting a thread there; with it the
   sound and its disc reads move there, without it all stays on core 2. Core 2 then tells the GPU in 5.0 instead of 6.5 ms a frame; a pass is as long as
   before (`--snd 2`), for core 2 was not what it waited for. 12500 passes with sound in real time: never ran dry, 1.51 ms a step on average (core 2: 1.37)
+- There the system's threads come first at the usual priority: 1082 of 50046 steps took over 5 ms, one 13.1. With priorities 80 (sound) and 112 (disc reads):
+  314 of 50140, 6.8 ms at most, no voice block late. (64 to 191 as they are; counted from the default only 32 up or down are allowed)
 
 ## The GPU
 
