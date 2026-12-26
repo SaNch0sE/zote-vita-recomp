@@ -4,7 +4,7 @@
 
 The game runs on a real Vita (test build) through the first fight and the training, out of the hangar and into the first fight outside. With sound. At or near full speed (50 fps) in most places tried so far, 47 on average in the heaviest part of the first fight outside, with short drops below; controls since 2026-12-26; movies, the pause menu, saving and loading since the same day; nothing to install.
 
-**9 of 22 areas done, 8 in progress, 5 to do.** Areas are not equal in size, so this is no percentage of the work.
+**10 of 22 areas done, 8 in progress, 4 to do.** Areas are not equal in size, so this is no percentage of the work.
 
 ## Program
 
@@ -34,15 +34,15 @@ The game runs on a real Vita (test build) through the first fight and the traini
 | Area | State | Notes |
 | --- | --- | --- |
 | Game logic on core 0 | 🔶 in progress | 10 to 15.3 ms per update with drawing, waiting not counted |
-| Drawing on cores 1 and 2 | 🔶 in progress | core 1 12 to 17 ms per frame, about 20 in the heaviest scene (passes 3751-4000); core 2 2 to 4; the GPU 9 to 14, 19 there; goal 20 |
-| Core 3 (CapUnlocker) | ⬜ to do | optional; sound, disc and log there |
+| Drawing on cores 1 and 2 | 🔶 in progress | core 1 finds what a draw needs, core 2 does the rest and tells the GPU: outside 14 and 13 ms per frame (medians of parts); the GPU 9 to 15, up to 23 in thick smoke; goal 20 |
+| Core 3 (CapUnlocker) | ✅ done | optional: with the plugin the sound, its disc reads and the checks ahead run there, without it on core 2 as before (2026-12-26) |
 | Profile-guided build | ✅ done | tried 2026-12-26: no gain, not kept |
 
 ## Rest
 
 | Area | State | Notes |
 | --- | --- | --- |
-| Sound | 🔶 in progress | music, effects, speech on the Vita, confirmed by ear; voices: no late block in 12500 passes without the test report, a scene that could stop for good fixed (2026-12-26); not there: noise, pitch modulation, raw PCM streams |
+| Sound | 🔶 in progress | music, effects, speech on the Vita, confirmed by ear; voices: no late block in 12500 passes, a scene that could stop for good fixed (2026-12-26); not there: noise, pitch modulation, raw PCM streams |
 | Controls | 🔶 in progress | buttons, sticks and touch zones in the test build, checked in the first fight with a tool; not yet tried by hand; no settings |
 | Saves | ✅ done | memory card as files; saved and loaded again on the Vita, with the real date (2026-12-26; the menu opened by a test aid: the story allows it later) |
 | Movies | 🔶 in progress | on the Vita with the hardware decoder at full speed: the intro and the 4.4 minutes before the first level from start to end, skipping, three in a row |
@@ -87,3 +87,6 @@ The game runs on a real Vita (test build) through the first fight and the traini
 | 2026-12-26 | the same in 16:9 with sound in real time | whole update | 20-20.8 ms in half of it, 22.5-24.9 in the rest | 7e20296: core 1 21-25 ms there, core 0 waits 4-7.5 |
 | 2026-12-26 | first fight outside, passes 10501-12500, 16:9, core 2 as busy as with sound | whole update | median 21.3 to 18.2 ms, 95 % under 26.8 to 22.7 | 153f145 to a571579 |
 | 2026-12-26 | the same with sound in real time, passes 10501-12250 | whole update | 20.0-20.1 ms (full speed) in five of seven parts, 20.4 and 21.2 in the others | averages; not the same play as above |
+| 2026-12-26 | first fight outside, passes 10501-12500, 16:9, a load as large as the sound | whole update | 95 % under 23.5 to 21.9 ms, median 18.2 to 18.3; explosion (12252-12255) 29.0-34.5 to 24.0-30.4 | a571579 to 6114782: sound on core 3, drawing shared by cores 1 and 2 |
+| 2026-12-26 | pause menu outside | whole update | 21.2 to 16.6 ms | 2d15ea2: its map is kept |
+| 2026-12-26 | start of the app | until the first logo | 14.7 to 2.6 s, with a loading picture | c1b6a8d, 0840a6f |
