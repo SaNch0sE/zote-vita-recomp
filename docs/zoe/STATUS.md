@@ -2,9 +2,9 @@
 
 *Updated 2026-12-26. Made from `status.json` by `scripts/status.py`.*
 
-The game runs on a real Vita (test build) through the first fight and the training, out of the hangar and into the first fight outside. With sound. At or near full speed (50 fps) in the places tried so far; controls since 2026-12-26; movies, the pause menu, saving and loading since the same day; nothing to install.
+The game runs on a real Vita (test build) through the first fight and the training, out of the hangar and into the first fight outside. With sound. At or near full speed (50 fps) in most places tried so far, 40-43 in the heaviest parts of the first fight outside; controls since 2026-12-26; movies, the pause menu, saving and loading since the same day; nothing to install.
 
-**8 of 22 areas done, 8 in progress, 6 to do.** Areas are not equal in size, so this is no percentage of the work.
+**9 of 22 areas done, 8 in progress, 5 to do.** Areas are not equal in size, so this is no percentage of the work.
 
 ## Program
 
@@ -36,7 +36,7 @@ The game runs on a real Vita (test build) through the first fight and the traini
 | Game logic on core 0 | 🔶 in progress | 10 to 15.3 ms per update with drawing, waiting not counted |
 | Drawing on cores 1 and 2 | 🔶 in progress | core 1 12 to 17 ms per frame, about 20 in the heaviest scene (passes 3751-4000); core 2 2 to 4; the GPU 9 to 14, 19 there; goal 20 |
 | Core 3 (CapUnlocker) | ⬜ to do | optional; sound, disc and log there |
-| Profile-guided build | ⬜ to do |  |
+| Profile-guided build | ✅ done | tried 2026-12-26: no gain, not kept |
 
 ## Rest
 
@@ -83,3 +83,5 @@ The game runs on a real Vita (test build) through the first fight and the traini
 | 2026-12-26 | first fight, passes 4001-4750, sound in real time | whole update | 20 ms (full speed), 95 % under 21.9 | core 2 tells the GPU |
 | 2026-12-26 | intro movie, passes 1501-2000 | whole update | 107 to 20 ms | f7eeabf: pictures drawn from where the decoder puts them |
 | 2026-12-26 | scene before the fight, passes 3751-4000 | core 0 | 3.6 ms less work; now waits 5.5 ms for core 1 (was 1.9) | 1f73f0a: VU0 program and debris |
+| 2026-12-26 | first fight outside, passes 10501-12500, 4:3, test speed | whole update | 21.2 to 19.2 ms | 41019b8 to 7e20296 |
+| 2026-12-26 | the same in 16:9 with sound in real time | whole update | 20-20.8 ms in half of it, 22.5-24.9 in the rest | 7e20296: core 1 21-25 ms there, core 0 waits 4-7.5 |

@@ -1,5 +1,5 @@
 {"updated": "2026-12-26",
- "summary": "The game runs on a real Vita (test build) through the first fight and the training, out of the hangar and into the first fight outside. With sound. At or near full speed (50 fps) in the places tried so far; controls since 2026-12-26; movies, the pause menu, saving and loading since the same day; nothing to install.",
+ "summary": "The game runs on a real Vita (test build) through the first fight and the training, out of the hangar and into the first fight outside. With sound. At or near full speed (50 fps) in most places tried so far, 40-43 in the heaviest parts of the first fight outside; controls since 2026-12-26; movies, the pause menu, saving and loading since the same day; nothing to install.",
  "areas": [
   {"group": "Program", "name": "Translation of all 6,823 functions and the VU0 program", "state": "done", "note": ""},
   {"group": "Program", "name": "PC test build", "state": "done", "note": "boots, menu, first level's scenes, first fight, training menu, free flight in the hangar, pause"},
@@ -17,7 +17,7 @@
   {"group": "Speed", "name": "Game logic on core 0", "state": "partial", "note": "10 to 15.3 ms per update with drawing, waiting not counted"},
   {"group": "Speed", "name": "Drawing on cores 1 and 2", "state": "partial", "note": "core 1 12 to 17 ms per frame, about 20 in the heaviest scene (passes 3751-4000); core 2 2 to 4; the GPU 9 to 14, 19 there; goal 20"},
   {"group": "Speed", "name": "Core 3 (CapUnlocker)", "state": "todo", "note": "optional; sound, disc and log there"},
-  {"group": "Speed", "name": "Profile-guided build", "state": "todo", "note": ""},
+  {"group": "Speed", "name": "Profile-guided build", "state": "done", "note": "tried 2026-12-26: no gain, not kept"},
   {"group": "Rest", "name": "Sound", "state": "partial", "note": "music, effects, speech on the Vita, confirmed by ear; voices stuttered in the cockpit: fixed 2026-12-26, to be confirmed on the Vita; not there: noise, pitch modulation, raw PCM streams"},
   {"group": "Rest", "name": "Controls", "state": "partial", "note": "buttons, sticks and touch zones in the test build, checked in the first fight with a tool; not yet tried by hand; no settings"},
   {"group": "Rest", "name": "Saves", "state": "done", "note": "memory card as files; saved and loaded again on the Vita, with the real date (2026-12-26; the menu opened by a test aid: the story allows it later)"},
@@ -52,4 +52,6 @@
   ["2026-12-26", "scenes and first fight, sound in real time", "whole update", "20 ms (full speed), 21.9 in passes 3751-4000", "core 2 tells the GPU"],
   ["2026-12-26", "first fight, passes 4001-4750, sound in real time", "whole update", "20 ms (full speed), 95 % under 21.9", "core 2 tells the GPU"],
   ["2026-12-26", "intro movie, passes 1501-2000", "whole update", "107 to 20 ms", "f7eeabf: pictures drawn from where the decoder puts them"],
-  ["2026-12-26", "scene before the fight, passes 3751-4000", "core 0", "3.6 ms less work; now waits 5.5 ms for core 1 (was 1.9)", "1f73f0a: VU0 program and debris"]]}
+  ["2026-12-26", "scene before the fight, passes 3751-4000", "core 0", "3.6 ms less work; now waits 5.5 ms for core 1 (was 1.9)", "1f73f0a: VU0 program and debris"],
+  ["2026-12-26", "first fight outside, passes 10501-12500, 4:3, test speed", "whole update", "21.2 to 19.2 ms", "41019b8 to 7e20296"],
+  ["2026-12-26", "the same in 16:9 with sound in real time", "whole update", "20-20.8 ms in half of it, 22.5-24.9 in the rest", "7e20296: core 1 21-25 ms there, core 0 waits 4-7.5"]]}
