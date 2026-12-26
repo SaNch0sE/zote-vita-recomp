@@ -45,7 +45,7 @@ The game runs on a real Vita (test build) up to the first fight and draws the ti
 | Sound | 🔶 in progress | music, effects, speech on the Vita, confirmed by ear; voices stuttered in the cockpit: fixed 2026-12-26, to be confirmed on the Vita; not there: noise, pitch modulation, raw PCM streams |
 | Controls | 🔶 in progress | buttons, sticks and touch zones in the test build, checked in the first fight with a tool; not yet tried by hand; no settings |
 | Saves | ✅ done | memory card as files; saved and loaded again on the Vita, with the real date (2026-12-26; the menu opened by a test aid: the story allows it later) |
-| Movies | 🔶 in progress | on the Vita with the hardware decoder at full speed: the intro from start to end, skipping, three in a row |
+| Movies | 🔶 in progress | on the Vita with the hardware decoder at full speed: the intro and the 4.4 minutes before the first level from start to end, skipping, three in a row |
 | Converter for the player's own disc, installer | ⬜ to do |  |
 
 ## Speed measured on the Vita

@@ -21,7 +21,7 @@
   {"group": "Rest", "name": "Sound", "state": "partial", "note": "music, effects, speech on the Vita, confirmed by ear; voices stuttered in the cockpit: fixed 2026-12-26, to be confirmed on the Vita; not there: noise, pitch modulation, raw PCM streams"},
   {"group": "Rest", "name": "Controls", "state": "partial", "note": "buttons, sticks and touch zones in the test build, checked in the first fight with a tool; not yet tried by hand; no settings"},
   {"group": "Rest", "name": "Saves", "state": "done", "note": "memory card as files; saved and loaded again on the Vita, with the real date (2026-12-26; the menu opened by a test aid: the story allows it later)"},
-  {"group": "Rest", "name": "Movies", "state": "partial", "note": "on the Vita with the hardware decoder at full speed: the intro from start to end, skipping, three in a row"},
+  {"group": "Rest", "name": "Movies", "state": "partial", "note": "on the Vita with the hardware decoder at full speed: the intro and the 4.4 minutes before the first level from start to end, skipping, three in a row"},
   {"group": "Rest", "name": "Converter for the player's own disc, installer", "state": "todo", "note": ""}],
  "speed": [
   ["2026-12-25", "title menu", "core 1", "249 ms", "4d103eb"],
