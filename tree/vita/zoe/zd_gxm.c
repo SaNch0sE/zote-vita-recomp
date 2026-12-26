@@ -33,7 +33,7 @@ extern const GxvShaderSrc GXV_SHADER_SRC[];              /* gxv_shader_src.c */
 static uint8_t gs_memory[0x400000] __attribute__((aligned(16)));
 uint8_t *zd_gsm = gs_memory;
 
-static struct { unsigned frames, draws, merged, tex_new, pal_new, no_memory, no_program, skipped, late, outside; unsigned us_wait, us_busy, us_tex; } S;
+static struct { unsigned frames, draws, merged, tex_new, pal_new, no_memory, no_program, skipped, unseen, late, outside; unsigned us_wait, us_busy, us_tex; } S;
 static int alive;
 
 /* ------------------------------------------------------------------ programs */
@@ -593,13 +593,11 @@ void zd_be_draw(const ZdDraw *din, const void *verts, const uint16_t *idx)
     p.zfunc = zte ? ZF[d.test >> 17 & 3] : SCE_GXM_DEPTH_FUNC_ALWAYS;
     p.zwrite = zte && !(d.zbuf >> 32 & 1);
     /* alpha test: the alphas possible are those of the palette times the vertices' */
-    int second = 0;
+    int second = 0, lo, hi;
+    zd_alphas(&d, verts, &lo, &hi);
+    if (zd_unseen(&d, hi, !(p.fk & 2) ? 128 : amax)) { S.unseen++; return; }
     if (d.test & 1) {
-        int fn = d.test >> 1 & 7, ref = d.test >> 4 & 255, fail = d.test >> 12 & 3, lo = 0, hi = 255, all, none;
-        if (d.kind == ZD_ENV_NORMAL) lo = hi = 48;
-        else if (d.is_float) { const ZdVertF *f = verts; lo = 255; hi = 0; for (uint32_t i = 0; i < d.nverts; i++) { if (f[i].c[3] < lo) lo = f[i].c[3]; if (f[i].c[3] > hi) hi = f[i].c[3]; } }
-        else if (d.flat) lo = hi = (int)d.flat_c[3];
-        else lo = hi = (int)d.k->m[0x39][3];
+        int fn = d.test >> 1 & 7, ref = d.test >> 4 & 255, fail = d.test >> 12 & 3, all, none;
         if (p.fk & 2) { lo = lo * amin >> 7; hi = hi * amax >> 7; }
         float r = (float)ref / 128;
         switch (fn) {
@@ -839,6 +837,9 @@ static void report(void)
         (zd_stats.models - zm) / f, (zd_stats.groups - zg) / f, zd_stats.recorded, zd_stats.refused, kept_n >> 10);
     zm = zd_stats.models; zg = zd_stats.groups;
     static unsigned h0;
+    static unsigned uz;
+    LOG("DRAW   left out, nothing to see: %u per frame\n", (S.unseen - uz) / f);
+    uz = S.unseen;
     LOG("DRAW   core 0 waits for core 1: %.2f ms per frame\n", (float)(us_held - h0) / 1000.f / (float)f);
     h0 = us_held;
     if (only_gpu) LOG("DRAW   the GPU alone: %.2f ms per frame (core 1 waits for it)\n", PER(us_gpu));

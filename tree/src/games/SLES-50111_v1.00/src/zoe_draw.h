@@ -45,6 +45,11 @@ extern volatile uint8_t zd_at;                           /* what the drawing thr
 extern struct ZdStats { uint32_t batches, verts, tris, unknown, upload_bytes, blocks, models, groups, recorded, refused, ahead, self; } zd_stats;
 extern int zd_no_models;                                 /* 1: every list is decoded each time */
 
+/* the vertices' alphas, 128 = 1; and whether the draw changes nothing: blended by an alpha that is 0 everywhere, no depth. amax: the
+ * most the texture has, 128 without one */
+void zd_alphas(const ZdDraw *d, const void *verts, int *lo, int *hi);
+int zd_unseen(const ZdDraw *d, int hi, int amax);
+
 /* textures, by TEX0 */
 typedef struct { uint32_t x, y, w, h; } ZdRect;
 ZdRect zd_tex_rect(const ZdDraw *d, const void *verts);  /* the part used: a repeating tile of a sheet, or in 2D the lines down to the last one

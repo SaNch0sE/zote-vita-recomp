@@ -1114,6 +1114,24 @@ void zd_kick(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)
 
 /* ------------------------------------------------------------------ the vertex programs */
 #define MUL(o, m, x, y, z, w) for (int k_ = 0; k_ < 4; k_++) (o)[k_] = (m)[0][k_] * (x) + (m)[1][k_] * (y) + (m)[2][k_] * (z) + (m)[3][k_] * (w)
+void zd_alphas(const ZdDraw *d, const void *verts, int *lo, int *hi)
+{
+    if (d->kind == ZD_ENV_NORMAL) *lo = *hi = 48;
+    else if (d->is_float) {
+        const ZdVertF *f = verts;
+        *lo = 255; *hi = 0;
+        for (uint32_t i = 0; i < d->nverts; i++) { if (f[i].c[3] < *lo) *lo = f[i].c[3]; if (f[i].c[3] > *hi) *hi = f[i].c[3]; }
+    } else *lo = *hi = d->flat ? (int)d->flat_c[3] : (int)d->k->m[0x39][3];
+}
+int zd_unseen(const ZdDraw *d, int hi, int amax)
+{
+    if (!(d->prim & 0x40) || (d->alpha & 0xF0) != 0x40 || (d->pabe & 1) || (hi * amax) >> 7) return 0;      /* (A - B) * As + Cd */
+    if (!(d->test >> 16 & 1) || (d->zbuf >> 32 & 1)) return 1;
+    if (!(d->test & 1)) return 0;
+    uint32_t fn = d->test >> 1 & 7, ref = d->test >> 4 & 255, fail = d->test >> 12 & 3;
+    int pass = fn == 1 || (fn == 2 && ref) || fn == 3 || ((fn == 4 || fn == 5) && !ref) || (fn == 7 && ref);
+    return !pass && fail != 2;
+}
 static float lim(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
 
 void zd_vertex(const ZdDraw *d, const void *verts, uint32_t i, ZdOut *o)

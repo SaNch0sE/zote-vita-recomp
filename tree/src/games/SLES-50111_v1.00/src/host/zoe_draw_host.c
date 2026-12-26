@@ -42,6 +42,7 @@ static void mix(ZdOut *r, const ZdOut *a, const ZdOut *b, float t)
 
 /* --draw 2: textures as the Vita gets them against the reference's memory, pixel by pixel */
 int zd_check;
+static uint32_t unseen;
 static uint32_t bad_tex, good_tex, different[2];
 static void check_texture(uint64_t t, ZdRect r)
 {
@@ -73,7 +74,7 @@ static void check_texture(uint64_t t, ZdRect r)
         if (a != b) { if (!bad_tex++) LOG("zoe_draw: texture %llx wrong at %u,%u: %x, not %x\n", (unsigned long long)t, x, y, b, a); return; }
     }
 }
-void zd_check_report(void) { if (zd_check) LOG("zoe_draw: textures checked %u, wrong %u; different texels %u, palettes %u\n", good_tex, bad_tex, different[0], different[1]); }
+void zd_check_report(void) { LOG("zoe_draw: draws that change nothing %u\n", unseen); if (zd_check) LOG("zoe_draw: textures checked %u, wrong %u; different texels %u, palettes %u\n", good_tex, bad_tex, different[0], different[1]); }
 
 static uint32_t uploads_seen;
 static uint8_t kept[48 << 20] __attribute__((aligned(16)));
@@ -92,6 +93,14 @@ void zd_be_draw(const ZdDraw *d, const void *verts, const uint16_t *idx)
     if (!gsr_draw) return;
     GsrState g = {d->prim, d->tex0, d->clamp, d->tex1, d->alpha, d->test, d->frame, d->zbuf, d->scissor, d->xyoffset, d->texa, d->fogcol, d->colclamp, d->pabe, d->fba};
     if (zd_check && (d->prim & 0x10)) check_texture(d->tex0, zd_tex_rect(d, verts));
+    int lo, hi, amax = 128, psm = d->tex0 >> 20 & 63;
+    zd_alphas(d, verts, &lo, &hi);
+    if (hi && (d->prim & 0x10) && (d->tex0 >> 34 & 1)) {
+        uint32_t c[256], n = psm >= 0x13 ? zd_palette(d->tex0, c) : 0;
+        if (n) amax = 0; else amax = 255;
+        for (uint32_t i = 0; i < n; i++) if ((int)(c[i] >> 24) > amax) amax = (int)(c[i] >> 24);
+    }
+    if (zd_unseen(d, hi, amax)) { unseen++; return; }
     if (uploads_seen != zd_uploads) { uploads_seen = zd_uploads; zd_settle(); gsr_new_clut(); }
     for (uint32_t i = 0; i < d->nverts; i++) zd_vertex(d, verts, i, &o[i]);
     if (d->kind == ZD_SCREEN) { const ZdOut *p[3] = {&o[0], &o[1], &o[2]}; emit(&g, p, (int)d->nidx); return; }
