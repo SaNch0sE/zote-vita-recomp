@@ -464,6 +464,7 @@ static void gif(Gif *g, const uint8_t *p, uint32_t n)
 typedef union { uint32_t w[4]; float f[4]; } Q;
 static Q vum[1024] __attribute__((aligned(16)));
 static ZdConst K;                                        /* what programs 015 and 000 have loaded */
+static int k_old = 1;                                    /* K is not what vum has below 0x40: it is copied at the next program 000 */
 static uint32_t main_prog, skip;                         /* skip: MSCNTs that belong to a batch already done */
 static struct { uint32_t cl, wl, base, ofst, tops, dbf, mask, row[4], col[4], mode; } vif = {.cl = 1, .wl = 1};
 static union Verts { ZdVertI i[256]; ZdVertF f[256]; } bufs[2], *pcur = &bufs[0], *pprev = &bufs[1];      /* this batch's, the one's before */
@@ -671,7 +672,9 @@ static void start(uint32_t pc, int cont)
         if (recording) rec_bad();
         memcpy(&vum[0x35], &vum[9], 80);
         vum[0x34] = vum[0];
-        memcpy(K.m, vum, sizeof K.m);
+        if (k_old) memcpy(K.m, vum, sizeof K.m);
+        else memcpy(K.m[0x34], &vum[0x34], 96);          /* the rest was put there when it came */
+        k_old = 0;
         main_prog = vum[0].w[0] & 0x7FF;
         const_gen++;
         return;
@@ -680,6 +683,7 @@ static void start(uint32_t pc, int cont)
         uint64_t v;
         if (pc == 0x646 || pc == 0x650) t = pc == 0x646 ? 0x2F : 0x32;
         Q *f = &vum[t];
+        k_old = 1;
         if (pc == 0x638 || pc == 0x63f) { f->w[1] = vum[t + 1].w[1]; }                            /* the frame's write mask */
         memcpy(&v, f->w, 8); gsreg(f->w[2], v);
         (void)off;
@@ -704,6 +708,12 @@ static void start(uint32_t pc, int cont)
 }
 
 /* ------------------------------------------------------------------ VIF1 */
+/* quadwords as they are: nearly all of what is unpacked, in pieces of 1 to 12 */
+static inline void quads(Q *d, const uint8_t *s, uint32_t n)
+{
+    __builtin_prefetch(s + 64); __builtin_prefetch(s + 96);
+    for (; n; n--, d++, s += 16) *(V4 *)(void *)d = *(const V4 *)(const void *)s;
+}
 static void unpack(uint32_t code, const uint8_t *s)
 {
     uint32_t vn = code >> 26 & 3, vl = code >> 24 & 3, num = code >> 16 & 255, a = code & 0x3FF, usn = code >> 14 & 1, m = code >> 28 & 1;
@@ -712,11 +722,12 @@ static void unpack(uint32_t code, const uint8_t *s)
     if (recording) rec_unpack(a, num, vif.cl == vif.wl && !m && !vif.mode && vn == 3 && vl == 0, (int)m, s);
     if (vif.cl == vif.wl && !m && !vif.mode && a + num <= 1024) {
         if (vn == 3 && vl == 0) {
-            memcpy(&vum[a], s, 16 * num);
-            if (a < 0x40) { memcpy(K.m[a], s, 16 * (num < 0x40 - a ? num : 0x40 - a)); const_gen++; }
+            quads(&vum[a], s, num);
+            if (a < 0x40) { quads((Q *)(void *)K.m[a], s, num < 0x40 - a ? num : 0x40 - a); const_gen++; }
             return;
         }
         if (vn == 2 && vl == 1 && !usn) {
+            if (a < 0x40) k_old = 1;
             for (uint32_t i = 0; i < num; i++, s += 6) {
                 int16_t h[3];
                 memcpy(h, s, 6);
@@ -744,6 +755,7 @@ static void unpack(uint32_t code, const uint8_t *s)
             if (mm == 0 && vif.mode) { x += vif.row[k]; if (vif.mode == 2) vif.row[k] = x; }
             vum[a & 1023].w[k] = x;
         }
+        if ((a & 1023) < 0x40) k_old = 1;
         a++;
         if (++c == wl) { c = 0; if (cl > wl) a += cl - wl; }
     }
@@ -996,7 +1008,7 @@ static void replay(const Model *m)
     for (int r = 0; r < NKEPT; r++) if (m->regs_set >> r & 1) gr[KEPT[r]] = m->regs[r];
     for (int k = 0; k < 2; k++) {
         uint32_t t = k ? vif.base + (vif.dbf ? 0 : vif.ofst) : vif.tops;
-        for (uint32_t i = 0; i < 5; i++) if (m->wrote[k] >> i & 1) vum[(t + i) & 1023] = m->head[k][i];
+        for (uint32_t i = 0; i < 5; i++) if (m->wrote[k] >> i & 1) { vum[(t + i) & 1023] = m->head[k][i]; if (((t + i) & 1023) < 0x40) k_old = 1; }
     }
     vif.dbf ^= m->dbf; vif.tops = vif.base + (vif.dbf ? vif.ofst : 0);
     vif.cl = m->cl; vif.wl = m->wl; skip = m->skip;
