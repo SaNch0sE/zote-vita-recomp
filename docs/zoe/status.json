@@ -1,5 +1,5 @@
 {"updated": "2026-12-26",
- "summary": "The game runs on a real Vita (test build) up to the first fight and draws the title menu and that fight. With sound. At or near full speed (50 fps) in the places tried so far; controls since 2026-12-26; movies, the pause menu, saving and loading since the same day; nothing to install.",
+ "summary": "The game runs on a real Vita (test build) through the first fight and the training, out of the hangar and into the first fight outside. With sound. At or near full speed (50 fps) in the places tried so far; controls since 2026-12-26; movies, the pause menu, saving and loading since the same day; nothing to install.",
  "areas": [
   {"group": "Program", "name": "Translation of all 6,823 functions and the VU0 program", "state": "done", "note": ""},
   {"group": "Program", "name": "PC test build", "state": "done", "note": "boots, menu, first level's scenes, first fight, training menu, free flight in the hangar, pause"},

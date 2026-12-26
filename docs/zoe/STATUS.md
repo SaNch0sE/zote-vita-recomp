@@ -2,7 +2,7 @@
 
 *Updated 2026-12-26. Made from `status.json` by `scripts/status.py`.*
 
-The game runs on a real Vita (test build) up to the first fight and draws the title menu and that fight. With sound. At or near full speed (50 fps) in the places tried so far; controls since 2026-12-26; movies, the pause menu, saving and loading since the same day; nothing to install.
+The game runs on a real Vita (test build) through the first fight and the training, out of the hangar and into the first fight outside. With sound. At or near full speed (50 fps) in the places tried so far; controls since 2026-12-26; movies, the pause menu, saving and loading since the same day; nothing to install.
 
 **8 of 22 areas done, 8 in progress, 6 to do.** Areas are not equal in size, so this is no percentage of the work.
 
