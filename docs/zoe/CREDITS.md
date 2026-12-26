@@ -16,6 +16,7 @@ What PS2RC itself builds on is in [NOTICE.md](../../NOTICE.md).
 | [ZOE-Recompiled](https://github.com/Yaz-Myst/ZOE-Recompiled) | Yaz-Myst | GPL-3.0 | facts: names of the game's Sony library functions, notes on how the game works, marked [ZR] in our notes |
 | [ZoneOfTheEnders-Recompiled](https://github.com/almost-drowned-rat/ZoneOfTheEnders-Recompiled) | almost-drowned-rat | GPL-3.0 | facts: its notes about the game, for the USA version |
 | [Celosia](https://github.com/HenryKun55/celosia) | HenryKun55 | GPL-3.0 | ideas: the layout of these docs and the status page; core 3 through CapUnlocker (used since 2026-12-26 for the sound); which code is slow on the Vita's processor (`docs/a9_sweep.md`). Facts: its measurements on a Vita |
+| [PSVident](https://github.com/Freakler/vita-PSVident) | Freakler | see the repository | facts: which hardware code is which Vita model |
 | [CapUnlocker](https://github.com/GrapheneCt/CapUnlocker) | GrapheneCt | MIT | optional, not included: the plugin that lets a game use the Vita's fourth core |
 | [universal-ps2-recompiler](https://github.com/SandstoneDev/universal-ps2-recompiler) | SandstoneDev; PR #2 by bclarke123 | see the repository | facts: guide for porting a game, Vita hardware notes of PR #2 |
 | [PCSX2](https://github.com/PCSX2/pcsx2) | PCSX2 team | GPL-3.0 | facts: how the PS2 behaves, the settings it needs for this game |

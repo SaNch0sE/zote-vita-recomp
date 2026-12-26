@@ -26,6 +26,7 @@ def lib(tmp_path_factory):
     subprocess.run(["gcc", "-O1", "-Wall", "-Werror", "-shared", "-fPIC", SRC, "-o", so, "-lm"], check=True)
     lib = ctypes.CDLL(so)
     lib.zoe_pad_buttons.restype = ctypes.c_uint16
+    lib.zoe_pad_guard.restype = Panel
     return lib
 
 
@@ -36,9 +37,13 @@ def touches(*at):
     return t
 
 
-def buttons(lib, vita=0, front=(), rear=(), panel=REAR):
+def guard(lib, hardware, panel=REAR):
+    return lib.zoe_pad_guard(ctypes.byref(panel), hardware)
+
+
+def buttons(lib, vita=0, front=(), rear=(), zone=REAR):
     f, b = touches(*front), touches(*rear)
-    return lib.zoe_pad_buttons(ctypes.c_uint32(vita), ctypes.byref(f), ctypes.byref(FRONT), ctypes.byref(b), ctypes.byref(panel))
+    return lib.zoe_pad_buttons(ctypes.c_uint32(vita), ctypes.byref(f), ctypes.byref(FRONT), ctypes.byref(b), ctypes.byref(zone))
 
 
 def test_buttons_as_they_are(lib):
@@ -52,16 +57,16 @@ def test_front(lib):
         assert buttons(lib, front=[(x, y)]) == want, (x, y)
 
 
-def test_guard_is_a_square_in_the_middle(lib):
-    inside = [x for x in range(1920) if buttons(lib, rear=[(x, 500)]) == R1]
-    assert len(inside) == 889 - 108 + 1 and inside == list(range(inside[0], inside[-1] + 1))
-    assert abs(inside[0] - (1919 - inside[-1])) <= 1
-    x = inside[0]
-    for y, want in ((107, 0), (108, R1), (889, R1), (890, 0)):
-        assert buttons(lib, rear=[(x, y)]) == want
-    other = Panel(100, 50, 1099, 449)                                 # any panel: 400 high, 1000 wide
-    inside = [x for x in range(1200) if buttons(lib, rear=[(x, 60)], panel=other)]
-    assert (inside[0], inside[-1]) == (400, 799)
+def test_guard(lib):
+    oled, slim = 0x00406002, 0x00804000
+    for code, want in ((oled, (384, 264, 1535, 733)), (0x00602000, (384, 264, 1535, 733)), (slim, (0, 108, 1919, 889)), (0x00820000, (0, 108, 1919, 889)),
+                       (-1, (320, 238, 1599, 759)), (0x00703000, (320, 238, 1599, 759)), (0, (320, 238, 1599, 759))):
+        g = guard(lib, code)
+        assert (g.x0, g.y0, g.x1, g.y1) == want, hex(code)
+        for x, y, on in ((g.x0, g.y0, 1), (g.x1, g.y1, 1), (g.x0 - 1, 500, 0), (g.x1 + 1, 500, 0), (960, g.y0 - 1, 0), (960, g.y1 + 1, 0)):
+            assert buttons(lib, rear=[(x, y)], zone=g) == (R1 if on else 0), (hex(code), x, y)
+    g = guard(lib, oled, Panel(100, 50, 1099, 449))                   # any panel
+    assert (g.x0, g.y0, g.x1, g.y1) == (300, 130, 899, 369)
 
 
 def test_together(lib):

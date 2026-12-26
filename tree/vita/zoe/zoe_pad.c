@@ -2,7 +2,18 @@
 #include <math.h>
 #include "zoe_pad.h"
 
-uint16_t zoe_pad_buttons(uint32_t vita, const ZoeTouch *front, const ZoePanel *pf, const ZoeTouch *rear, const ZoePanel *pr)
+/* PCH-1000 (OLED): fingers hold the console by its large rear panel, so only the middle guards, 3/5 of each side. PCH-2000: all of the smaller
+ * panel. Any other: 2/3. The third byte of the code is the board: 40 and 60 the first model, 80 and 82 the second (docs/zoe/04-controls.md). */
+ZoePanel zoe_pad_guard(const ZoePanel *p, int hardware)
+{
+    int board = hardware == -1 ? 0 : hardware >> 16 & 0xFF, w = p->x1 - p->x0 + 1, h = p->y1 - p->y0 + 1, of = 1, all = 1;
+    if (board == 0x40 || board == 0x60) { of = 3; all = 5; }
+    else if (board != 0x80 && board != 0x82) { of = 2; all = 3; }
+    int x = w * (all - of) / (2 * all), y = h * (all - of) / (2 * all);
+    return (ZoePanel){p->x0 + x, p->y0 + y, p->x1 - x, p->y1 - y};
+}
+
+uint16_t zoe_pad_buttons(uint32_t vita, const ZoeTouch *front, const ZoePanel *pf, const ZoeTouch *rear, const ZoePanel *g)
 {
     if (vita & 0x10000) return 0;                        /* the system has the buttons: the PS button is down, or a dialog is open */
     uint32_t b = vita & 0xFFFF;
@@ -12,10 +23,8 @@ uint16_t zoe_pad_buttons(uint32_t vita, const ZoeTouch *front, const ZoePanel *p
         if (3 * x < w) b |= DS2_L1;                      /* left third: the thumb comes off the stick, so stop and let go of the target */
         else if (3 * x >= 2 * w) b |= 2 * y < h ? DS2_L3 : DS2_R3;
     }
-    /* guard: a square as high as the rear panel, in its middle; fingers may rest beside it */
-    int side = pr->y1 - pr->y0 + 1, left = pr->x0 + (pr->x1 - pr->x0 + 1 - side) / 2;
     for (int i = 0; i < rear->n; i++)
-        if (rear->x[i] >= left && rear->x[i] < left + side && rear->y[i] >= pr->y0 && rear->y[i] <= pr->y1) b |= DS2_R1;
+        if (rear->x[i] >= g->x0 && rear->x[i] <= g->x1 && rear->y[i] >= g->y0 && rear->y[i] <= g->y1) b |= DS2_R1;
     return (uint16_t)b;
 }
 
@@ -35,7 +44,8 @@ void zoe_pad_stick(uint8_t s[2], int dead)
 #include <string.h>
 #include "hle.h"
 
-static ZoePanel panel[2];                                /* front, rear */
+static ZoePanel panel[2], guard;                         /* front, rear */
+int _vshSysconGetHardwareInfo(uint8_t info[4]);          /* SceVshBridge; linked weakly: where it is missing, the call fails */
 static void touch(int port, ZoeTouch *t)
 {
     SceTouchData d;
@@ -59,6 +69,10 @@ uint16_t hle_live_pad(uint8_t sticks[4])                 /* right x, right y, le
             else panel[p] = p ? (ZoePanel){0, 108, 1919, 889} : (ZoePanel){0, 0, 1919, 1087};
             LOG("pad: %s panel %d..%d x %d..%d (%08x)\n", p ? "rear" : "front", panel[p].x0, panel[p].x1, panel[p].y0, panel[p].y1, (unsigned)r);
         }
+        uint8_t info[4] = {0};
+        int r = _vshSysconGetHardwareInfo(info), code = r < 0 || !(info[0] | info[1] | info[2] | info[3]) ? -1 : (int)(info[0] | info[1] << 8 | info[2] << 16 | (uint32_t)info[3] << 24);
+        guard = zoe_pad_guard(&panel[1], code);
+        LOG("pad: hardware %08x (%08x): guard on %d..%d x %d..%d of the rear panel\n", (unsigned)code, (unsigned)r, guard.x0, guard.x1, guard.y0, guard.y1);
     }
     SceCtrlData c;
     memset(&c, 0, sizeof c);
@@ -68,7 +82,7 @@ uint16_t hle_live_pad(uint8_t sticks[4])                 /* right x, right y, le
     if (!(c.buttons & 0x10000) && sceCtrlPeekBufferPositive2(0, &four, 1) > 0) c.buttons |= four.buttons & (DS2_L2 | DS2_R2);
     ZoeTouch f, b;
     touch(SCE_TOUCH_PORT_FRONT, &f); touch(SCE_TOUCH_PORT_BACK, &b);
-    uint16_t m = zoe_pad_buttons(c.buttons, &f, &panel[0], &b, &panel[1]);
+    uint16_t m = zoe_pad_buttons(c.buttons, &f, &panel[0], &b, &guard);
     if (!(c.buttons & 0x10000)) {
         sticks[0] = c.rx; sticks[1] = c.ry; sticks[2] = c.lx; sticks[3] = c.ly;
         zoe_pad_stick(sticks, 20); zoe_pad_stick(sticks + 2, 20);

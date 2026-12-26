@@ -32,7 +32,7 @@ LOOPS = {"zoe_draw.c", "zd_gxm.c"}                      # small and busy: ARM co
 LOOPS_OPT = ["-O3", "-marm"]
 DRAW_FILES = ("gxv.c", "gxv.h", "gxv_int.h", "gxv_shaders.h", "gxv_shaders_rt.c", "gxv_shader_src.c", "gxv_sha256.c",
               "svc_audio_out.c", "svc_audio_out.h")
-DRAW_LIBS = ["-l%s_stub" % s for s in ("SceGxm", "SceShaccCg", "SceCommonDialog", "SceAudio", "SceTouch", "SceVideodec")]
+DRAW_LIBS = ["-l%s_stub" % s for s in ("SceGxm", "SceShaccCg", "SceCommonDialog", "SceAudio", "SceTouch", "SceVideodec")] + ["-lSceVshBridge_stub_weak"]
 
 
 def sync(src, dst, without=()):
@@ -153,7 +153,7 @@ def main():
             sys.exit("velf pad: " + st.text)
     velf, eboot = os.path.join(out, "bare.velf"), os.path.join(out, "eboot.bin")
     step([sdk.tool("vita-elf-create"), "-e", os.path.join(VITA, "module_config.yml"), elf, velf], "vita-elf-create")
-    step([sdk.tool("vita-make-fself"), "-c", "-s", velf, eboot], "vita-make-fself")
+    step([sdk.tool("vita-make-fself"), "-c", velf, eboot], "vita-make-fself")
     app = {"title": a.title, "title_id": a.title_id, "app_ver": "01.00", "version": "01.00", "category": "gd",
            "content_id": "EP9000-%s_00-PS2RCBARE0000000" % a.title_id}
     vpk = os.path.join(out, "bare.vpk")
