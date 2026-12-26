@@ -92,6 +92,10 @@ Passes 3001-3250, 3251-3500, 3501-3750, 3751-4000 and 4001-4250, median ms per p
   0.4 ms; the pass 20.9 to 20.75 ms. Four pictures with and without: two equal, two with 39 and 62 pixels 1 to 11 levels (of 255) off
 - A recorded model's groups were 360 bytes each, and a thousand are read every frame. With only what is not of the moment they are 128 bytes
   (four cache lines): draws 0.2 ms, state 0.1 ms less on core 1, the pass 0.2 ms. 21 pictures on the PC equal
+- Four big transfers a frame send texture sheets that take turns in the same GS memory (320 KB), and nobody reads three of them: the textures
+  made of them are known by version. A sheet that comes a second time is kept once (8 places of 200 KB) and its blocks only say where they are;
+  the bytes follow when something reads them. Uploads 1.70 to 0.91 ms on core 1, the pass 0.5 ms. A sheet in use is not replaced: without
+  that rule a busier part of the fight got slower. 21 pictures equal
 - Slow memory path, counted in passes 3751-4750: 3,260 scratchpad accesses and 890 hardware registers a pass; 750 of the
   latter are `fn_00469860` starting DMA. Too little to be worth the work now
 - How: `qemu-arm` runs both versions on the same input; its trace goes through `llvm-mca -mcpu=cortex-a9`. It knows neither

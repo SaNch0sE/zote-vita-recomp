@@ -138,9 +138,43 @@ static uint32_t sent_check(const uint8_t *p, uint32_t n)
 /* A block stays line by line, as it was sent, until something needs it in the GS's order: textures are nearly always read
  * in the format they were sent in, and both ways are then plain copies. */
 static uint8_t lines_of[16384];                          /* 0: the GS's order; else 1 + the format */
+
+/* Sheets that take turns in the same place are sent again every frame, and nobody reads them: the textures made of them are known by their
+ * versions. So what comes a second time is kept, once, and its blocks only say where they are; the bytes follow when something reads them. */
+#define SHEET (200u << 10)
+static struct { uint32_t ver, bytes, row, used; } sheets[8];                /* row: bytes from line to line */
+static uint8_t sheet_mem[8][SHEET], sheet_of[16384];     /* 1 + the sheet that has the block's bytes; then lines_of is set too */
+static uint32_t sheet_at[16384], sheet_seen[64];
+static void bring(uint32_t at)
+{
+    if (!sheet_of[at]) return;
+    uint32_t i = sheet_of[at] - 1u, h = layout(lines_of[at] - 1)->h, n = 256 / h;
+    const uint8_t *s = sheet_mem[i] + sheet_at[at];
+    uint8_t *d = zd_gsm + 256 * at;
+    for (uint32_t y = 0; y < h; y++, s += sheets[i].row, d += n) memcpy(d, s, n);
+    sheet_of[at] = 0;
+}
+static int sheet(const uint8_t *p, uint32_t bytes, uint32_t row, uint32_t ver)    /* 1 + where it is kept; 0: it is not */
+{
+    static uint32_t now;
+    uint32_t old = 0;
+    if (bytes > SHEET || bytes < 4096 || !ver) return 0;
+    now++;
+    for (uint32_t i = 0; i < 8; i++) {
+        if (sheets[i].ver == ver && sheets[i].bytes == bytes && sheets[i].row == row) { sheets[i].used = now; return 1 + (int)i; }
+        if (sheets[i].used < sheets[old].used) old = i;
+    }
+    if (sheets[old].ver && now - sheets[old].used < 64) return 0;                                   /* all in use: they would only push each other out */
+    if (sheet_seen[ver >> 26] != ver) { sheet_seen[ver >> 26] = ver; return 0; }                    /* the first time */
+    if (sheets[old].ver) for (uint32_t at = 0; at < 16384; at++) if (sheet_of[at] == 1 + old) bring(at);
+    memcpy(sheet_mem[old], p, bytes);
+    sheets[old].ver = ver; sheets[old].bytes = bytes; sheets[old].row = row; sheets[old].used = now;
+    return 1 + (int)old;
+}
 static void settle(uint32_t at)
 {
     if (!lines_of[at]) return;
+    bring(at);
     int psm = lines_of[at] - 1, bits = bpp(psm);
     const Block *b = layout(psm);
     uint8_t *d = zd_gsm + 256 * at, s[256];
@@ -157,7 +191,7 @@ static void settle(uint32_t at)
 }
 static void unsettle(uint32_t at, int psm)                /* the other way: line by line, as this format has them */
 {
-    if (lines_of[at] == 1 + psm) return;
+    if (lines_of[at] == 1 + psm) { bring(at); return; }
     settle(at);
     int bits = bpp(psm);
     const Block *b = layout(psm);
@@ -222,6 +256,8 @@ static int image_blocks(const uint8_t *p, uint32_t n)
     Place *pl = place(b, cols, rows);
     int listed = cols * rows <= 2048;
     if (listed && pl->ver == ver && pl->state == zd_state_of(pl->in)) { tx.on = 0; return 1; }       /* it is all there still */
+    uint32_t line = tx.w * (uint32_t)bits;
+    int in = line & 7 ? 0 : sheet(p, bytes, line / 8, ver);
     uint32_t changed = 0;                                /* the same bytes again, nearly always: then what is known of textures stays true */
     for (uint32_t by = 0; by < oy + tx.h; by += b->h) for (uint32_t bx = 0; bx < ox + tx.w; bx += b->w, k++) {
         uint32_t at = listed ? pl->at[k] : block_at(psm, b, tx.bp, tx.bw, tx.x0 - ox + bx, tx.y0 - oy + by), v = (ver + k) * 0x9E3779B1u;
@@ -236,6 +272,9 @@ static int image_blocks(const uint8_t *p, uint32_t n)
             if (zd_block_version[at] == v) continue;
             set_version(at, v); changed = 1;
             lines_of[at] = (uint8_t)(1 + psm);
+            sheet_of[at] = 0;
+            uint32_t first = ((by - oy) * tx.w + bx - ox) * (uint32_t)bits;                    /* not in a part: by >= oy, bx >= ox */
+            if (in && !(first & 7)) { sheet_of[at] = (uint8_t)in; sheet_at[at] = first / 8; continue; }
         }
         zd_stats.blocks++;
         uint8_t *d = zd_gsm + 256 * at;
@@ -364,7 +403,7 @@ void zd_tex_read(uint64_t t, ZdRect r, uint8_t *out, uint32_t stride)
                 const uint8_t *s = zd_gsm + 256 * at;
                 const uint16_t *to = b->to;
                 uint8_t *d = out + y * stride + (psm == P8 ? x : x / 2);
-                if (lines_of[at] == 1 + psm) { for (int j = 0; j < 16; j++, d += stride, s += 16) memcpy(d, s, 16); continue; }
+                if (lines_of[at] == 1 + psm) { bring(at); for (int j = 0; j < 16; j++, d += stride, s += 16) memcpy(d, s, 16); continue; }
                 settle(at);
                 if (psm == P8) for (int j = 0; j < 16; j++, d += stride, to += 16) for (int i = 0; i < 16; i++) d[i] = s[to[i]];
                 else for (int j = 0; j < 16; j++, d += stride, to += 32) for (int i = 0; i < 16; i++)
