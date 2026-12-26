@@ -4,14 +4,14 @@
 
 The game runs on a real Vita (test build) up to the first fight and draws the title menu and that fight. With sound. At or near full speed (50 fps) in the places tried so far; controls since 2026-12-26; movies on the PC, not yet tried on the Vita; nothing to install.
 
-**7 of 22 areas done, 8 in progress, 7 to do.** Areas are not equal in size, so this is no percentage of the work.
+**7 of 22 areas done, 9 in progress, 6 to do.** Areas are not equal in size, so this is no percentage of the work.
 
 ## Program
 
 | Area | State | Notes |
 | --- | --- | --- |
 | Translation of all 6,823 functions and the VU0 program | ✅ done |  |
-| PC test build | ✅ done | boots, menu, first level's scenes, first fight, next area |
+| PC test build | ✅ done | boots, menu, first level's scenes, first fight, training menu, free flight in the hangar, pause |
 | Same results on the Vita as on the PC | 🔶 in progress | with drawing and sound (`--snd 0`): every state compared is equal, up to pass 4751 (first level and first fight) |
 | Tempest fight reached and timed | ⬜ to do |  |
 | USA version | ⬜ to do | after PAL |
@@ -27,7 +27,7 @@ The game runs on a real Vita (test build) up to the first fight and draws the ti
 | Models, lights, reflections | ✅ done | on the Vita, six places compared by eye |
 | Particles, beams, HUD | 🔶 in progress | a fight and the cockpit compared on the Vita, six places by eye |
 | Effects that read the picture (heat haze, blur) | ⬜ to do | skipped on the Vita |
-| Widescreen | ⬜ to do | stretched to 16:9 now |
+| Widescreen | 🔶 in progress | `--wide 1`: 3D in real 16:9, 2D still stretched; checked on the PC only |
 
 ## Speed
 
@@ -44,7 +44,7 @@ The game runs on a real Vita (test build) up to the first fight and draws the ti
 | --- | --- | --- |
 | Sound | 🔶 in progress | music, effects, speech on the Vita, confirmed by ear; voices stuttered in the cockpit: fixed 2026-12-26, to be confirmed on the Vita; not there: noise, pitch modulation, raw PCM streams |
 | Controls | 🔶 in progress | buttons, sticks and touch zones in the test build, checked in the first fight with a tool; not yet tried by hand; no settings |
-| Saves | 🔶 in progress | memory card as files, not tried by hand |
+| Saves | 🔶 in progress | memory card as files; LOAD GAME lists an empty card (PC, 2026-12-26); saving not reached yet |
 | Movies | 🔶 in progress | on the PC: two played from start to end, skipping works; the Vita's decoder is built but not yet tried |
 | Converter for the player's own disc, installer | ⬜ to do |  |
 

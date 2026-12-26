@@ -25,6 +25,12 @@ Three layers, so that each can be checked against the one before:
 - Alpha is stored doubled, so that the GS's 128 is 1.0 and blending by the frame's alpha works as it is.
 - Alpha test "colour only" for those that fail: two draws, one for each side.
 
+## Widescreen
+- `--wide 1`: each camera's horizontal scale (+548, set in the constructor 0x451590) times 3/4, so more is in view at the sides
+- 2D (HUD, text, the cockpit's lines) stays pulled wide; the lock-on markers follow the 3D
+- Cost, PC run to pass 8350: 62,331 batches against 62,418 without it, so the game sends about the same. Vita: not measured
+- PCSX2's patch is switched off for stripes in heavy charged attacks. None seen here in one charged attack (passes 8180-8530)
+
 ## Checking
 - PC, exact pictures: `--shots FROM-TO/STEP:PREFIX`; the draw calls instead: add `--draw 1`; `--draw 2` checks textures too
 - Vita: `bare/build.py ... --draw zoe`, then `--draw 1` and `--shots` in `args.txt`; the log has `DRAW` lines
