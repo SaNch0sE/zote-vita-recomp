@@ -180,6 +180,31 @@ static inline uint32_t block_of(int psm, uint32_t bp, uint32_t bw, uint32_t x, u
 /* A piece laid over a part of a block changes nothing if it did not the last time and the block is still the same. */
 static struct { uint32_t at, piece, version; } nothing_new[2048];
 
+/* The same few transfers come in every frame: the blocks they go to, and the state of that memory after the last time. */
+typedef struct { uint32_t place, size, to, ver, state, used; ZdBlocks in; uint16_t at[2048]; } Place;
+static Place *place(const Block *b, uint32_t cols, uint32_t rows)
+{
+    static Place all[32], big;
+    static uint32_t now;
+    uint32_t to = tx.bp | tx.bw << 14 | (uint32_t)tx.psm << 20 | 1u << 31, pl = tx.x0 | tx.y0 << 16, size = tx.w | tx.h << 16;
+    if (cols * rows > 2048) return &big;
+    Place *p = all;
+    now++;
+    for (Place *q = all; q < all + 32; q++) {
+        if (q->to == to && q->place == pl && q->size == size) { q->used = now; return q; }
+        if (q->used < p->used) p = q;
+    }
+    p->used = now;
+    p->to = to; p->place = pl; p->size = size; p->ver = p->state = 0;
+    p->in.at = block_at(tx.psm, b, tx.bp, tx.bw, tx.x0 - tx.x0 % b->w, tx.y0 - tx.y0 % b->h) & ~31u; p->in.n = 0;
+    for (uint32_t y = 0, k = 0; y < rows; y++) for (uint32_t x = 0; x < cols; x++, k++) {
+        uint32_t at = block_at(tx.psm, b, tx.bp, tx.bw, tx.x0 - tx.x0 % b->w + x * b->w, tx.y0 - tx.y0 % b->h + y * b->h), n = (at - p->in.at) & 16383;
+        p->at[k] = (uint16_t)at;
+        if (n > p->in.n) p->in.n = n;
+    }
+    return p;
+}
+
 /* a whole transfer in one piece, at any place; 0: not that */
 static int image_blocks(const uint8_t *p, uint32_t n)
 {
@@ -189,9 +214,13 @@ static int image_blocks(const uint8_t *p, uint32_t n)
     uint32_t bytes = ((tx.w * tx.h * (uint32_t)bits + 7) / 8 + 15) & ~15u, ox = tx.x0 % b->w, oy = tx.y0 % b->h, k = 0;
     if (tx.x || tx.y || tx.nrest || n < bytes || tx.x0 + tx.w > 2048 || tx.y0 + tx.h > 2048) return 0;
     uint32_t ver = (of_frame && p >= hle_ram && p + bytes <= hle_ram + hle_ram_end ? sent_check(p, bytes) : hash(p, bytes)) ^ (uint32_t)psm * 0x10001u ^ tx.w << 8 ^ (ox << 6 | oy) * 0x85EBCA6Bu;
+    uint32_t cols = (ox + tx.w + b->w - 1) / b->w, rows = (oy + tx.h + b->h - 1) / b->h;
+    Place *pl = place(b, cols, rows);
+    int listed = cols * rows <= 2048;
+    if (listed && pl->ver == ver && pl->state == zd_state_of(pl->in)) { tx.on = 0; return 1; }       /* it is all there still */
     uint32_t changed = 0;                                /* the same bytes again, nearly always: then what is known of textures stays true */
     for (uint32_t by = 0; by < oy + tx.h; by += b->h) for (uint32_t bx = 0; bx < ox + tx.w; bx += b->w, k++) {
-        uint32_t at = block_at(psm, b, tx.bp, tx.bw, tx.x0 - ox + bx, tx.y0 - oy + by), v = (ver + k) * 0x9E3779B1u;
+        uint32_t at = listed ? pl->at[k] : block_at(psm, b, tx.bp, tx.bw, tx.x0 - ox + bx, tx.y0 - oy + by), v = (ver + k) * 0x9E3779B1u;
         uint32_t l = bx < ox ? ox - bx : 0, t = by < oy ? oy - by : 0;                                     /* the part of the block that is sent */
         uint32_t r = ox + tx.w - bx < b->w ? ox + tx.w - bx : b->w, e = oy + tx.h - by < b->h ? oy + tx.h - by : b->h;
         int part = l || t || r < b->w || e < b->h;
@@ -222,6 +251,7 @@ static int image_blocks(const uint8_t *p, uint32_t n)
         }
     }
     zd_uploads += changed;
+    if (listed) { pl->ver = ver; pl->state = zd_state_of(pl->in); }
     tx.on = 0;
     return 1;
 }

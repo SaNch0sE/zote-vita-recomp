@@ -86,6 +86,7 @@ First level, passes 3000-3500, 444 MHz; `--draw 2` logs what the thread is doing
 - A sheet is sent, others are laid over parts of it, and it is sent again in the next frame. So nearly every texture was examined block by
   block after each transfer, 7000-11000 blocks a frame, and 99.9 % were as before. Now each page has a sum over its blocks' versions that
   comes back when they do: textures 2.0-2.3 to 0.6-0.8 ms
+- A transfer whose memory is still as it left it is skipped, and the places of the blocks of the last 32 are kept: 0.2-0.3 ms
 - Order: solid batches may go to any group; blended and second passes stay behind the batch they followed
 - Smoke and sparks: one batch per sprite, each with its own matrix, 720 of the 760 batches left at pass 3400. Their corners are put in
   place on the processor, so they need no constants and join: 1195 to 612 draws a frame
