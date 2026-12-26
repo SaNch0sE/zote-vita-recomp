@@ -8,6 +8,7 @@
 SceGxmContext *gxvi_ctx(void);
 SceGxmShaderPatcher *gxvi_patcher(void);
 int gxvi_in_frame(void);
+void gxvi_forget(void);                                /* the context was used without gxv: its next batch sets everything again */
 int gxvi_flush(void);                                  /* submit the pending gxv batch */
 void gxvi_set_vp(SceGxmVertexProgram *vp);             /* gxv re-binds its own program before its next batch */
 /* fragment program (gxv_f, blend/colour mask from s, linked against vertex program vgxp; vpi = cache slot 0..7: 0 gxv_v,

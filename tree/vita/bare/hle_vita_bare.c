@@ -57,6 +57,7 @@ static void early_note(const char *s) { note("early.txt", s, SCE_O_APPEND); }   
 
 /* ------------------------------------------------------------------ time: paced only with real sound */
 int vita_paced;
+volatile int vita_hurry;                                 /* the start: no picture and no sound yet, so as fast as it goes */
 double hle_host_seconds(void) { return (double)(sceKernelGetProcessTimeWide() - t0_us) / 1e6; }
 uint64_t hle_plat_pace_now_us(void) { return sceKernelGetProcessTimeWide() - t0_us; }
 void hle_plat_pace_adjust(int64_t us) { (void)us; }
@@ -64,6 +65,7 @@ void hle_plat_pace(uint64_t vtime)                       /* the game has nothing
 {
     static Pace pace;
     if (!vita_paced) return;
+    if (vita_hurry) { pace.running = 0; return; }        /* the clock starts with the first picture */
     int64_t wait = pace_wait(&pace, (int64_t)hle_plat_pace_now_us(), (int64_t)(vtime * 1000u / (EE_HZ / 1000u)));
     if (wait) sceKernelDelayThread((SceUInt)(wait > 100000 ? 100000 : wait));
 }
@@ -345,6 +347,7 @@ void hle_plat_backtrace(void) { }
 void hle_plat_note_mmio(void *ra, uint32_t a) { (void)ra; (void)a; }
 void hle_alias_check(uint32_t a) { (void)a; }
 
+void bare_gfx_early(void) __attribute__((weak));         /* the back end may start before anything is loaded */
 void bare_gfx_stop(void) __attribute__((weak));          /* the back end: off the GPU before the process ends */
 void hle_plat_exit(int code)
 {
@@ -512,6 +515,7 @@ int main(void)
     __asm__ volatile("vmrs %0, fpscr" : "=r"(s));
     s |= (3u << 22) | (1u << 24);
     __asm__ volatile("vmsr fpscr, %0" : : "r"(s));
+    if (bare_gfx_early) bare_gfx_early();
     sampler_start();
     if ((rc = vita_uc_init()) < 0) { LOG("SceFiber: %08x\n", (unsigned)rc); hle_plat_exit(4); }
     hle_ram = alloc_ram();

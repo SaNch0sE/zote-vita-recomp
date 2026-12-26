@@ -12,6 +12,7 @@
 #define AHEAD 1440u                                      /* frames: 30 ms */
 
 extern int vita_paced;
+extern volatile int vita_hurry;
 static volatile unsigned played, slow, dry;
 static volatile uint64_t busy_us;
 static volatile unsigned max_us;
@@ -19,8 +20,13 @@ static volatile unsigned max_us;
 static int sound_thread(SceSize n, void *p)
 {
     static int16_t out[ZOE_SND_FRAMES * 2];
+    uint32_t hurried = 0;
     (void)n; (void)p;
     for (;;) {
+        if (vita_hurry) {                                /* the game's start runs faster than time, the driver with it, unheard */
+            if (hurried < (uint32_t)(hle_vtime / (EE_HZ / 200u))) { hurried++; zoe_snd_step(out); } else sceKernelDelayThread(200);
+            continue;
+        }
         uint32_t level = svc_audio_out_level();
         if (level >= AHEAD) { sceKernelDelayThread(1000); continue; }
         if (!level && played) dry++;
@@ -40,7 +46,7 @@ static int sound_thread(SceSize n, void *p)
 static int disc_thread(SceSize n, void *p)
 {
     (void)n; (void)p;
-    for (;;) if (!zoe_snd_load()) sceKernelDelayThread(4000);
+    for (;;) if (!zoe_snd_load()) sceKernelDelayThread(vita_hurry ? 300 : 4000);
     return 0;
 }
 

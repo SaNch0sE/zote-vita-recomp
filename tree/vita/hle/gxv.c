@@ -941,6 +941,7 @@ SceGxmContext *gxvi_ctx(void) { return G.ctx; }
 SceGxmShaderPatcher *gxvi_patcher(void) { return G.patcher; }
 int gxvi_in_frame(void) { return G.in_frame; }
 int gxvi_flush(void) { return flush_batch(); }
+void gxvi_forget(void) { G.cur_vp = NULL; G.C.valid = 0; }
 void gxvi_set_vp(SceGxmVertexProgram *vp) { if (G.cur_vp != vp) { sceGxmSetVertexProgram(G.ctx, vp); G.cur_vp = vp; } }
 int gxvi_apply(const GxvState *s, unsigned vpi, const void *vgxp)
 {

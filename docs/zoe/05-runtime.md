@@ -85,6 +85,12 @@ Found by running the PC build and reading the modules on the disc. Addresses are
 - "Is the point inside the polygon" (0x446CA8, 0x446D78) reads the signs of four cross products from VU0's MAC register. The
   runtime did not have that register until 2026-12-26: every wall let everything through
 
+## The start
+- Up to the first logo the game makes about 180 reads, nearly all of 2 KB, and looks for each only once a frame: 650 frames, 13 s, in which nothing is
+  computed or shown. Until the game's first texture is drawn it is therefore not held to its clock (`vita_hurry`), and the sound driver runs by the
+  game's clock instead of the real one, unheard. What the game does is the same. Logo 2.4 s after the start, before that 14.7 s
+- Meanwhile `tree/vita/zoe/zoe_load.h` is shown, shapes only; `docs/zoe/scripts/loadpic.c` draws it on the PC. The graphics start before the program is read
+
 ## Testing on the PC
 - `--timing 250` logs the real time per main-loop pass and hashes of the guest memory. The same input gives the same hashes
   every time, so they compare two builds; `--dump PASS:FILE` finds what differs

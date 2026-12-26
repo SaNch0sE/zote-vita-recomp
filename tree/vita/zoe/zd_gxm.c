@@ -21,6 +21,7 @@
 #include "gxv_shaders.h"
 #include <arm_neon.h>
 #include "zoe_movie.h"
+#include "zoe_load.h"
 #include "zoe_draw.h"
 #include "zoe.h"
 
@@ -1083,6 +1084,31 @@ static void look_at_frame(void)
     d.pass = was.pass; was = n;
     for (int i = 0; i < 4; i++) if (d.us > slowest[i].us) { memmove(slowest + i + 1, slowest + i, sizeof *slowest * (size_t)(3 - i)); slowest[i] = d; break; }
 }
+/* ------------------------------------------------------------------ the start: the picture of zoe_load.h until the game draws its first texture */
+#define LOAD_PASSES 1000u                                /* about that many main-loop passes it takes, PAL: 650, and those spent waiting for the sound's data */
+extern volatile int vita_hurry;                          /* hle_vita_bare.c: the game is not held to its clock */
+static int loading;
+static void load_quad(void *u, const float *p, uint32_t l, uint32_t r)
+{
+    static const uint8_t at[6] = {0, 1, 2, 0, 2, 3};
+    GxvVert v[6];
+    (void)u;
+    for (int i = 0; i < 6; i++) { int k = at[i]; v[i] = (GxvVert){p[2 * k] * GW / 960, p[2 * k + 1] * 256 / 544, 0, 1, k == 1 || k == 2 ? r : l, 0, 0, 1}; }
+    gxv_draw(GXV_TRIANGLES, v, 6, &(GxvState){.color_write = 1});
+}
+static void load_picture(void)
+{
+    static unsigned n;
+    float now = (float)sceKernelGetProcessTimeWide() / 1e6f;
+    n++;
+    if (S.tex_new || hle_mainloop_iters > 2 * LOAD_PASSES) {
+        loading = vita_hurry = 0;
+        LOG("zd_gxm: the game's first picture at pass %llu, %.1f s after the start; %u loading pictures\n", (unsigned long long)hle_mainloop_iters, now, n - 1);
+        return;
+    }
+    gxvi_forget();
+    zoe_load_picture(load_quad, NULL, .04f + .96f * (float)hle_mainloop_iters / LOAD_PASSES, now);
+}
 static void begin(void)
 {
     if (with_sampler) look_at_frame();
@@ -1099,8 +1125,14 @@ static void begin(void)
 }
 void zd_be_flip(void)
 {
+    static SceUInt64 shown;
     zd_at = ZD_AT_FRAME;
-    if (gxvi_in_frame()) { carried_out(); gxv_frame_end(); save_shot(); }
+    if (loading && !S.tex_new) {                         /* the game is much faster than the screen now: not every one is shown */
+        SceUInt64 now = sceKernelGetProcessTimeWide();
+        if (now - shown < 16000) { zd_at = ZD_AT_LISTS; return; }
+        shown = now;
+    }
+    if (gxvi_in_frame()) { carried_out(); if (loading) load_picture(); gxv_frame_end(); save_shot(); }
     frame_pass = pass_now;
     begin();
     zd_at = ZD_AT_LISTS;
@@ -1159,10 +1191,12 @@ static int draw_thread(SceSize n, void *a)
         ring_thread = sceKernelCreateThread("zoe_tell", ring_loop, 0x10000100, 0x8000, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
         if (ring_sema < 0 || ring_done < 0 || ring_thread < 0 || sceKernelStartThread(ring_thread, 0, NULL) < 0) { LOG("zd_gxm: no second thread %08x\n", (unsigned)ring_thread); split = 0; }
     }
-    LOG("zd_gxm: ready\n");
+    LOG("zd_gxm: ready after %.2f s\n", (double)sceKernelGetProcessTimeWide() / 1e6);
     alive = 1;
     SceUInt64 t1 = busy_from = sceKernelGetProcessTimeWide();
     begin();
+    while (loading && q_out == q_in && !quit) { load_picture(); gxv_frame_end(); begin(); sceKernelDelayThread(16000); }     /* the program itself is being loaded */
+    t1 = busy_from = sceKernelGetProcessTimeWide();
     for (;;) {
         if (q_out == q_in) {                             /* the game sends 200 lists a frame, all at once: no waking up for each */
             SceUInt64 t0 = sceKernelGetProcessTimeWide();
@@ -1196,6 +1230,7 @@ static int draw_thread(SceSize n, void *a)
 }
 void bare_gfx_stop(void)
 {
+    while (q_thread > 0 && !alive) sceKernelDelayThread(1000);       /* still starting */
     if (alive <= 0) return;
     alive = -1;
     quit = 1;
@@ -1243,12 +1278,22 @@ static int sampler(SceSize n, void *a)
     for (;;) { sceKernelDelayThread(150); at_n[zd_at % ZD_AT_N]++; }
     return 0;
 }
+static void start(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr);
+static void launch(void)
+{
+    q_sema = sceKernelCreateSema("zd_queue", 0, 0, NQ + 1, NULL);
+    SceUID t = q_thread = sceKernelCreateThread("zoe_draw", draw_thread, 0x10000100 - 16, 1 << 20, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
+    if (t < 0 || sceKernelStartThread(t, 0, NULL) < 0) { LOG("zd_gxm: no thread %08x\n", (unsigned)t); alive = -1; }
+}
+void bare_gfx_early(void)                                /* before anything is loaded */
+{
+    if (hle_gfx_dma != start) return;
+    loading = vita_hurry = 1;
+    launch();
+}
 static void start(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)     /* the first list */
 {
     hle_gfx_dma = NULL;
-    q_sema = sceKernelCreateSema("zd_queue", 0, 0, NQ + 1, NULL);
-    SceUID t = q_thread = sceKernelCreateThread("zoe_draw", draw_thread, 0x10000100 - 16, 1 << 20, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
-    if (t < 0 || sceKernelStartThread(t, 0, NULL) < 0) { LOG("zd_gxm: no thread %08x\n", (unsigned)t); return; }
     while (!alive) sceKernelDelayThread(1000);
     if (alive < 0) return;
     if (ck_on) {
