@@ -91,6 +91,8 @@ Found by running the PC build and reading the modules on the disc. Addresses are
   game's clock instead of the real one, unheard. What the game does is the same. Each frame waits until the driver has done its steps and
   its reads (`vita_hurry_wait`), or the game would go round hundreds of times more, waiting. Logo 2.6 s after the start, before that 14.7 s
 - Meanwhile `tree/vita/zoe/zoe_load.h` is shown, shapes only; `docs/zoe/scripts/loadpic.c` draws it on the PC. The graphics start before the program is read
+- The LiveArea's pictures are drawn with the same shapes: `docs/zoe/scripts/livearea.py` makes `tree/vita/zoe/livearea/*.png`, and `build.py --draw zoe` packs them.
+  What the Vita shows before the program runs (`pic0`) is the loading picture at its start
 
 ## Testing on the PC
 - `--timing 250` logs the real time per main-loop pass and hashes of the guest memory. The same input gives the same hashes
