@@ -60,6 +60,9 @@ Passes 3001-3250, 3251-3500, 3501-3750, 3751-4000 and 4001-4250, median ms per p
 - Later in the level (passes 4251-6250): medians 7.7-12.6 ms, 95 % of passes under 16 ms, slowest single pass 26 ms
 - Profile after these steps: VU0 program 26 %, 0x459968 12 %, hardware registers 3 %
 - The PC's profile does not show this: on the PC the registers and the VU0 program look equally cheap. Use `--sample`
+- With drawing, passes 3001-3250 and 3251-3500 (average, waiting for core 1 taken off): 19.1 and 17.2 ms
+- 0x459968 writes the head of a material's packet into the scratchpad, 570 times a pass with 40 stores each: 23,500 of the 26,000
+  scratchpad accesses that need a call. Written natively (`zoe_packet.c`): 15.9 and 14.8 ms. All 59 memory hashes of three runs are equal
 - Not measured yet: Tempest, the fixed guest address
 
 ## Drawing on core 1

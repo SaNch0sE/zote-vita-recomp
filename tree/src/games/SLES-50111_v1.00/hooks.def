@@ -11,6 +11,7 @@ HOOK(00468bc0, sceGsSyncPath)
 /* ---- packets built in the scratchpad (src/zoe_spr.c) */
 HOOK(0044ed98, zoeSprFlush)
 HOOK(0044ee80, zoeSprBuffer)
+HOOK(00459968, zoeMaterial)      /* src/zoe_packet.c */
 
 /* ---- disc */
 HOOK(0046c500, sceCdCallback)
