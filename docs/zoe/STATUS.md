@@ -2,9 +2,9 @@
 
 *Updated 2026-12-26. Made from `status.json` by `scripts/status.py`.*
 
-The game runs on a real Vita (test build) up to the first fight and draws the title menu and that fight. With sound. At or near full speed (50 fps) in the places tried so far; controls since 2026-12-26; movies on the PC, not yet tried on the Vita; nothing to install.
+The game runs on a real Vita (test build) up to the first fight and draws the title menu and that fight. With sound. At or near full speed (50 fps) in the places tried so far; controls since 2026-12-26; movies, the pause menu, saving and loading since the same day; nothing to install.
 
-**7 of 22 areas done, 9 in progress, 6 to do.** Areas are not equal in size, so this is no percentage of the work.
+**8 of 22 areas done, 8 in progress, 6 to do.** Areas are not equal in size, so this is no percentage of the work.
 
 ## Program
 
@@ -23,11 +23,11 @@ The game runs on a real Vita (test build) up to the first fight and draws the ti
 | --- | --- | --- |
 | Exact reference renderer (PC) | ✅ done | to compare with |
 | Display lists as draw calls | ✅ done | 0.00 to 0.26 % of pixels off in the places compared |
-| Menus, 2D | ✅ done | title on the Vita; pause menu, its pages, saving and loading on the PC only |
+| Menus, 2D | ✅ done | on the Vita: title, pause menu, saving, loading; the menu's other pages on the PC only |
 | Models, lights, reflections | ✅ done | on the Vita, six places compared by eye |
 | Particles, beams, HUD | 🔶 in progress | a fight and the cockpit compared on the Vita, six places by eye |
 | Effects that read the picture (heat haze, blur) | ⬜ to do | skipped on the Vita |
-| Widescreen | 🔶 in progress | `--wide 1`: 3D in real 16:9, 2D still stretched; checked on the PC only |
+| Widescreen | 🔶 in progress | `--wide 1`: 3D in real 16:9, 2D still stretched; on the Vita in the pause menu at full speed, the fight not measured |
 
 ## Speed
 
@@ -44,8 +44,8 @@ The game runs on a real Vita (test build) up to the first fight and draws the ti
 | --- | --- | --- |
 | Sound | 🔶 in progress | music, effects, speech on the Vita, confirmed by ear; voices stuttered in the cockpit: fixed 2026-12-26, to be confirmed on the Vita; not there: noise, pitch modulation, raw PCM streams |
 | Controls | 🔶 in progress | buttons, sticks and touch zones in the test build, checked in the first fight with a tool; not yet tried by hand; no settings |
-| Saves | 🔶 in progress | memory card as files; saving and loading work on the PC (2026-12-26, the menu opened by a test aid: the story allows it later); not tried on the Vita |
-| Movies | 🔶 in progress | on the PC: two played from start to end, skipping works; the Vita's decoder is built but not yet tried |
+| Saves | ✅ done | memory card as files; saved and loaded again on the Vita, with the real date (2026-12-26; the menu opened by a test aid: the story allows it later) |
+| Movies | 🔶 in progress | on the Vita with the hardware decoder at full speed: the first 15 s of the intro, skipping, three in a row; from start to end only on the PC |
 | Converter for the player's own disc, installer | ⬜ to do |  |
 
 ## Speed measured on the Vita
@@ -81,3 +81,5 @@ The game runs on a real Vita (test build) up to the first fight and draws the ti
 | 2026-12-26 | scene before the fight, passes 3751-4000 | GPU | 24.6 to 19 ms | 526fd78 to 19d1bfa |
 | 2026-12-26 | scenes and first fight, sound in real time | whole update | 20 ms (full speed), 21.9 in passes 3751-4000 | core 2 tells the GPU |
 | 2026-12-26 | first fight, passes 4001-4750, sound in real time | whole update | 20 ms (full speed), 95 % under 21.9 | core 2 tells the GPU |
+| 2026-12-26 | intro movie, passes 1501-2000 | whole update | 107 to 20 ms | f7eeabf: pictures drawn from where the decoder puts them |
+| 2026-12-26 | scene before the fight, passes 3751-4000 | core 0 | 3.6 ms less work; now waits 5.5 ms for core 1 (was 1.9) | 1f73f0a: VU0 program and debris |
