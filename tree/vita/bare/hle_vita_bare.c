@@ -61,11 +61,12 @@ volatile int vita_hurry;                                 /* the start: no pictur
 double hle_host_seconds(void) { return (double)(sceKernelGetProcessTimeWide() - t0_us) / 1e6; }
 uint64_t hle_plat_pace_now_us(void) { return sceKernelGetProcessTimeWide() - t0_us; }
 void hle_plat_pace_adjust(int64_t us) { (void)us; }
+void vita_hurry_wait(void) __attribute__((weak));        /* until all that belongs to it is there, too */
 void hle_plat_pace(uint64_t vtime)                       /* the game has nothing to do until vtime */
 {
     static Pace pace;
     if (!vita_paced) return;
-    if (vita_hurry) { pace.running = 0; return; }        /* the clock starts with the first picture */
+    if (vita_hurry) { pace.running = 0; if (vita_hurry_wait) vita_hurry_wait(); return; }        /* the clock starts with the first picture */
     int64_t wait = pace_wait(&pace, (int64_t)hle_plat_pace_now_us(), (int64_t)(vtime * 1000u / (EE_HZ / 1000u)));
     if (wait) sceKernelDelayThread((SceUInt)(wait > 100000 ? 100000 : wait));
 }

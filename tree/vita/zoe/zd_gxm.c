@@ -1085,7 +1085,7 @@ static void look_at_frame(void)
     for (int i = 0; i < 4; i++) if (d.us > slowest[i].us) { memmove(slowest + i + 1, slowest + i, sizeof *slowest * (size_t)(3 - i)); slowest[i] = d; break; }
 }
 /* ------------------------------------------------------------------ the start: the picture of zoe_load.h until the game draws its first texture */
-#define LOAD_PASSES 1000u                                /* about that many main-loop passes it takes, PAL: 650, and those spent waiting for the sound's data */
+#define LOAD_PASSES 650u                                 /* that many main-loop passes it takes, PAL */
 extern volatile int vita_hurry;                          /* hle_vita_bare.c: the game is not held to its clock */
 static int loading;
 static void load_quad(void *u, const float *p, uint32_t l, uint32_t r)

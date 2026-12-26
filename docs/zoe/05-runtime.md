@@ -88,7 +88,8 @@ Found by running the PC build and reading the modules on the disc. Addresses are
 ## The start
 - Up to the first logo the game makes about 180 reads, nearly all of 2 KB, and looks for each only once a frame: 650 frames, 13 s, in which nothing is
   computed or shown. Until the game's first texture is drawn it is therefore not held to its clock (`vita_hurry`), and the sound driver runs by the
-  game's clock instead of the real one, unheard. What the game does is the same. Logo 2.4 s after the start, before that 14.7 s
+  game's clock instead of the real one, unheard. What the game does is the same. Each frame waits until the driver has done its steps and
+  its reads (`vita_hurry_wait`), or the game would go round hundreds of times more, waiting. Logo 2.6 s after the start, before that 14.7 s
 - Meanwhile `tree/vita/zoe/zoe_load.h` is shown, shapes only; `docs/zoe/scripts/loadpic.c` draws it on the PC. The graphics start before the program is read
 
 ## Testing on the PC

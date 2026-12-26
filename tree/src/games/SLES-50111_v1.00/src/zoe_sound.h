@@ -15,6 +15,7 @@ void zoe_snd_report(void);
  * Without it, or with --snd 0, the steps follow the game's own time: such runs repeat exactly. */
 int zoe_snd_platform_start(void) __attribute__((weak));
 void zoe_snd_platform_load(void) __attribute__((weak));
+int zoe_snd_loading(void);                               /* a read is waiting to be done */
 int zoe_snd_load(void);
 void zoe_snd_platform_report(void) __attribute__((weak));
 int zoe_snd_start_platform(void);                        /* 1 = real time */

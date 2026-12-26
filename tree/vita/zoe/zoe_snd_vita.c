@@ -17,10 +17,15 @@ static volatile unsigned played, slow, dry;
 static volatile uint64_t busy_us;
 static volatile unsigned max_us;
 
+static volatile uint32_t hurried;                        /* steps done in the start */
+void vita_hurry_wait(void)                               /* else the game would go round and round waiting for the sound's data */
+{
+    for (int i = 0; i < 400 && vita_hurry && (hurried < (uint32_t)(hle_vtime / (EE_HZ / 200u)) || zoe_snd_loading()); i++) sceKernelDelayThread(50);
+}
+
 static int sound_thread(SceSize n, void *p)
 {
     static int16_t out[ZOE_SND_FRAMES * 2];
-    uint32_t hurried = 0;
     (void)n; (void)p;
     for (;;) {
         if (vita_hurry) {                                /* the game's start runs faster than time, the driver with it, unheard */

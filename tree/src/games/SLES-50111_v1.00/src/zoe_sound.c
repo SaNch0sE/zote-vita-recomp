@@ -132,6 +132,7 @@ static void disc_read(IopCpu *c)
     iop_ret(c, 0);
 }
 
+int zoe_snd_loading(void) { return LOAD(job.state) == 1; }
 int zoe_snd_load(void)
 {
     if (LOAD(job.state) != 1) return 0;
