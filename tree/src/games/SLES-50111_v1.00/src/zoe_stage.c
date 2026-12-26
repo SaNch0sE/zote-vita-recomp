@@ -4,12 +4,39 @@
  * straight-line code, one call to clear the list and one call per type with (name hash, constructor), all constants. The
  * constructors are in the main program. Nothing of it needs translating: the few instructions such code is made of are
  * carried out here, and any other instruction stops the run. */
+#include <stdlib.h>
+#include <string.h>
 #include "hle.h"
 #include "zoe.h"
 
 extern int rc_overlay_uncached;                          /* hle_main.c */
 static uint32_t stage_pc;
 static uint32_t stage_calls, stage_runs;
+
+/* --stage OFFSET, a test aid: the script of `init` still holds the makers' list of stages, routines that set the state of the story, the
+ * weapons and the stage. The one at OFFSET (hex) in init.scx is called instead of the start of a new game: docs/zoe/05-runtime.md. */
+static uint32_t stage_first;
+int zoe_stage_arg(int argc, char **argv, int *i)
+{
+    if (strcmp(argv[*i], "--stage") || *i + 1 >= argc) return 0;
+    stage_first = (uint32_t)strtoul(argv[++*i], NULL, 16);
+    return 1;
+}
+static void stage_choose(void)
+{
+    static const uint8_t START[13] = {0xA7, 0xE8, 0x41, 0xB1, 0xFD, 0xFF, 0xA7, 0xE1, 0xE7, 0x20, 0, 0, 0xAA};       /* call, call 20e7, go on */
+    uint8_t b[16];
+    uint32_t to = stage_first;
+    for (uint32_t a = HLE_BSS_END; a + 16 < hle_ram_end; a++) {
+        if ((gw(a) & 0xFFFF) != 0xE8A7) continue;
+        gcopy_in(b, a, 13);
+        if (memcmp(b, START, 13)) continue;
+        memcpy(b + 8, &to, 4); b[12] = 0xAA; b[13] = 0xA9;      /* call it, then return */
+        gcopy_out(a, b, 14);
+        LOG("--stage %x: the init script at %08x changed\n", to, a);
+        stage_first = 0;
+    }
+}
 
 static void stage_run(R5900Ctx *c)
 {
@@ -41,12 +68,12 @@ static void stage_run(R5900Ctx *c)
         } else
             hle_die(c, "stage program: instruction %08x at %08x", w, pc);
         if (!jump) continue;
-        if (jump == 1) return;
+        if (jump == 1) { if (stage_first) stage_choose(); return; }
         int tail = gw(pc - 4) >> 26 == 0x02;
         if (jump >= HLE_BSS_END) hle_die(c, "stage program: call to %08x at %08x", jump, pc - 4);
         stage_calls++;
         rc_dispatch(c, jump);
-        if (tail) return;
+        if (tail) { if (stage_first) stage_choose(); return; }
     }
     hle_die(c, "stage program: no end (return address %08x)", ra);
 }
