@@ -598,6 +598,19 @@ static const ZdVertF *placed(const ZdDraw *d, const ZdVertF *v)
     return out;
 }
 
+/* The menu's preview is cleared by an area larger than its window and cut by SCISSOR, elsewhere always the whole picture: areas of one
+ * colour (upright rectangles) get their corners moved in. Textures would need theirs moved, too; none reaches out of the window. */
+static void cut_to_scissor(uint64_t sc, ZdVertF *v, uint32_t n)
+{
+    float x0 = (float)(sc & 0x7FF) * 2 / GW - 1, x1 = (float)((sc >> 16 & 0x7FF) + 1) * 2 / GW - 1;
+    float y1 = 1 - (float)(sc >> 32 & 0x7FF) * 2 / GH, y0 = 1 - (float)((sc >> 48 & 0x7FF) + 1) * 2 / GH;
+    for (; n; n--, v++) {
+        float w = v->uv[2];
+        v->p[0] = v->p[0] < x0 * w ? x0 * w : v->p[0] > x1 * w ? x1 * w : v->p[0];
+        v->p[1] = v->p[1] < y0 * w ? y0 * w : v->p[1] > y1 * w ? y1 * w : v->p[1];
+    }
+}
+
 /* The scenes have black bars, drawn near the end over all that is there. What the last frame's bars covered is left out from the first
  * draw after the clear until they come, in whole tiles. If they do not come any more, their place is empty for one frame. */
 static struct { int top, bottom, was_top, was_bottom, wanted, on; } bars = {.bottom = 544};     /* rows; the picture lies between them */
@@ -896,6 +909,7 @@ void zd_be_draw(const ZdDraw *din, const void *verts, const uint16_t *idx)
         int square = d.kind == ZD_FLAT_CLIP && (d.prim & 7) == 6 && d.nidx == 6 && (p.fk & 2) && uvs[0] == 1 && uvs[1] == 1 && f[0].uv[2] == 1 && f[0].uv[0] + f[1].uv[0] == 1 && f[0].uv[1] + f[2].uv[1] == 1 &&
             (f[0].uv[0] == 0 || f[0].uv[0] == 1) && (f[0].uv[1] == 0 || f[0].uv[1] == 1) && zd_unseen(&d, hi, 0);      /* alpha 0 changes nothing */
         verts = placed(&d, verts);
+        if (d.scissor != 0x00FF000001FF0000ull && !(d.prim & 0x10)) cut_to_scissor(d.scissor, (ZdVertF *)(uintptr_t)verts, d.nverts);
         if (square && (outlined = outline(d.tex0, r, t, pal))) { verts = cut(outlined, verts); idx = OUTLINE_I; d.nverts = 8; d.nidx = 18; }
         if (d.kind == ZD_FLAT && !(d.prim & 0x10) && (d.prim & 7) == 6 && (p.blend == B_LERP || p.blend == B_NONE) && !(p.fk & 32) && p.mask) bars_look(verts, d.nverts);
     }
