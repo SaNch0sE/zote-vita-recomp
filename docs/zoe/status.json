@@ -1,46 +1,315 @@
-{"updated": "2026-12-26",
- "summary": "The game runs on a real Vita (test build) up to the first fight and draws the title menu and that fight. With sound. At or near full speed (50 fps) in the places tried so far; no real controls, no movies; nothing to install.",
- "areas": [
-  {"group": "Program", "name": "Translation of all 6,823 functions and the VU0 program", "state": "done", "note": ""},
-  {"group": "Program", "name": "PC test build", "state": "done", "note": "boots, menu, first level's scenes, first fight, next area"},
-  {"group": "Program", "name": "Same results on the Vita as on the PC", "state": "partial", "note": "with drawing and sound (`--snd 0`): 17 of 17 states equal up to pass 4251, the first level; later scenes not checked"},
-  {"group": "Program", "name": "Tempest fight reached and timed", "state": "todo", "note": ""},
-  {"group": "Program", "name": "USA version", "state": "todo", "note": "after PAL"},
-  {"group": "Picture", "name": "Exact reference renderer (PC)", "state": "done", "note": "to compare with"},
-  {"group": "Picture", "name": "Display lists as draw calls", "state": "done", "note": "0.00 to 0.26 % of pixels off in the places compared"},
-  {"group": "Picture", "name": "Title menu, 2D", "state": "done", "note": "on the Vita"},
-  {"group": "Picture", "name": "Models, lights, reflections", "state": "done", "note": "on the Vita, six places compared by eye"},
-  {"group": "Picture", "name": "Particles, beams, HUD", "state": "partial", "note": "a fight and the cockpit compared on the Vita, six places by eye"},
-  {"group": "Picture", "name": "Effects that read the picture (heat haze, blur)", "state": "todo", "note": "skipped on the Vita"},
-  {"group": "Picture", "name": "Widescreen", "state": "todo", "note": "stretched to 16:9 now"},
-  {"group": "Speed", "name": "Game logic on core 0", "state": "partial", "note": "10 to 15.3 ms per update with drawing, waiting not counted"},
-  {"group": "Speed", "name": "Drawing on core 1", "state": "partial", "note": "13 to 23 ms per frame, the GPU 14 to 18; goal 20"},
-  {"group": "Speed", "name": "Core 3 (CapUnlocker)", "state": "todo", "note": "optional; sound, disc and log there"},
-  {"group": "Speed", "name": "Profile-guided build", "state": "todo", "note": ""},
-  {"group": "Rest", "name": "Sound", "state": "partial", "note": "music, effects, speech on the Vita, not yet judged by ear; not there: noise, pitch modulation, raw PCM streams"},
-  {"group": "Rest", "name": "Controls", "state": "todo", "note": "layout chosen, see 04-controls.md; tests use scripted input"},
-  {"group": "Rest", "name": "Saves", "state": "partial", "note": "memory card as files, not tried by hand"},
-  {"group": "Rest", "name": "Movies", "state": "todo", "note": "skipped"},
-  {"group": "Rest", "name": "Converter for the player's own disc, installer", "state": "todo", "note": ""}],
- "speed": [
-  ["2026-12-25", "title menu", "core 1", "249 ms", "4d103eb"],
-  ["2026-12-25", "title menu", "core 1", "20 ms", "pictures by blocks"],
-  ["2026-12-25", "first level, passes 3000-3500", "core 1", "75 ms", "first 3D"],
-  ["2026-12-26", "first level, passes 3000-3500", "core 1", "60 ms", "aee90dc: vertex buffers swapped, not copied"],
-  ["2026-12-26", "first level, passes 3000-3500", "core 1", "58-62 ms", "88c368c: data read where it lies"],
-  ["2026-12-26", "first level, passes 2750-3000", "core 1", "40 ms", "f61d7a9: models kept"],
-  ["2026-12-26", "first level, passes 2750-3000", "core 1", "23 ms", "shiny models kept too"],
-  ["2026-12-26", "first level, passes 3000-3500", "core 1", "47 ms, 17-20 of it waiting for the GPU", "shiny models kept too"],
-  ["2026-12-26", "first level, passes 3000-3500", "GPU", "34-37 to 21-22 ms", "ec6d789: a leaner pixel program"],
-  ["2026-12-26", "first level, passes 3000-3500", "core 1", "21.5-24.5 ms", "core 2 checks ahead"],
-  ["2026-12-26", "cockpit scene, passes 5250-6250", "core 1", "13.4-16.6 ms", "small transfers in rows"],
-  ["2026-12-26", "first level, passes 3000-3500", "GPU", "14.9-18.2 ms", "b902759: draws that change nothing left out"],
-  ["2026-12-26", "first level, passes 3000-3500", "core 0", "14.2-15.3 ms (was 17.2-19.1)", "material packets native; core 1 woken only when it sleeps"],
-  ["2026-12-26", "first level, passes 3000-3500", "whole update", "19.5-21.9 ms (was 24.9-26.6)", "medians"],
-  ["2026-12-26", "fight, passes 4500-5250", "whole update", "16.2-20.7 ms", "medians"],
-  ["2026-12-26", "cockpit scene, passes 5250-6250", "whole update", "13.4-14.0 ms", "medians"],
-  ["2026-12-26", "title and scenes, passes 1-3000, with sound", "whole update", "20.0 ms, paced", "medians"],
-  ["2026-12-26", "first level, passes 3000-4500, with sound", "whole update", "20.0-25.5 ms, paced", "medians; other scripted input than above"],
-  ["2026-12-26", "fight and cockpit, passes 4500-6250, with sound", "whole update", "20.0-20.2 ms, paced", "medians"],
-  ["2026-12-26", "menu to cockpit, passes 1-6360", "sound, core 2", "1.2 ms per 5 ms on average, 3.4 at most", "never ran dry"],
-  ["2026-12-25", "first level, passes 3001-4250, nothing drawn", "core 0", "10.4 to 13.5 ms", "medians"]]}
+{
+  "updated": "2026-12-26",
+  "summary": "The game runs on a real Vita (test build) up to the first fight and draws the title menu and that fight. With sound. At or near full speed (50 fps) in the places tried so far; no real controls, no movies; nothing to install.",
+  "areas": [
+    {
+      "group": "Program",
+      "name": "Translation of all 6,823 functions and the VU0 program",
+      "state": "done",
+      "note": ""
+    },
+    {
+      "group": "Program",
+      "name": "PC test build",
+      "state": "done",
+      "note": "boots, menu, first level's scenes, first fight, next area"
+    },
+    {
+      "group": "Program",
+      "name": "Same results on the Vita as on the PC",
+      "state": "partial",
+      "note": "with drawing and sound (`--snd 0`): every state compared is equal, up to pass 4751 (first level and first fight)"
+    },
+    {
+      "group": "Program",
+      "name": "Tempest fight reached and timed",
+      "state": "todo",
+      "note": ""
+    },
+    {
+      "group": "Program",
+      "name": "USA version",
+      "state": "todo",
+      "note": "after PAL"
+    },
+    {
+      "group": "Program",
+      "name": "Collisions with walls",
+      "state": "done",
+      "note": "since 2026-12-26: VU0 flags; first fight checked on the PC and the Vita"
+    },
+    {
+      "group": "Picture",
+      "name": "Exact reference renderer (PC)",
+      "state": "done",
+      "note": "to compare with"
+    },
+    {
+      "group": "Picture",
+      "name": "Display lists as draw calls",
+      "state": "done",
+      "note": "0.00 to 0.26 % of pixels off in the places compared"
+    },
+    {
+      "group": "Picture",
+      "name": "Title menu, 2D",
+      "state": "done",
+      "note": "on the Vita"
+    },
+    {
+      "group": "Picture",
+      "name": "Models, lights, reflections",
+      "state": "done",
+      "note": "on the Vita, six places compared by eye"
+    },
+    {
+      "group": "Picture",
+      "name": "Particles, beams, HUD",
+      "state": "partial",
+      "note": "a fight and the cockpit compared on the Vita, six places by eye"
+    },
+    {
+      "group": "Picture",
+      "name": "Effects that read the picture (heat haze, blur)",
+      "state": "todo",
+      "note": "skipped on the Vita"
+    },
+    {
+      "group": "Picture",
+      "name": "Widescreen",
+      "state": "todo",
+      "note": "stretched to 16:9 now"
+    },
+    {
+      "group": "Speed",
+      "name": "Game logic on core 0",
+      "state": "partial",
+      "note": "10 to 15.3 ms per update with drawing, waiting not counted"
+    },
+    {
+      "group": "Speed",
+      "name": "Drawing on core 1",
+      "state": "partial",
+      "note": "14 to 19 ms per frame, 22 in the heaviest scene (passes 3751-4000); the GPU 9 to 14, 19 there; goal 20"
+    },
+    {
+      "group": "Speed",
+      "name": "Core 3 (CapUnlocker)",
+      "state": "todo",
+      "note": "optional; sound, disc and log there"
+    },
+    {
+      "group": "Speed",
+      "name": "Profile-guided build",
+      "state": "todo",
+      "note": ""
+    },
+    {
+      "group": "Rest",
+      "name": "Sound",
+      "state": "partial",
+      "note": "music, effects, speech on the Vita, confirmed by ear; not there: noise, pitch modulation, raw PCM streams"
+    },
+    {
+      "group": "Rest",
+      "name": "Controls",
+      "state": "todo",
+      "note": "layout chosen, see 04-controls.md; tests use scripted input"
+    },
+    {
+      "group": "Rest",
+      "name": "Saves",
+      "state": "partial",
+      "note": "memory card as files, not tried by hand"
+    },
+    {
+      "group": "Rest",
+      "name": "Movies",
+      "state": "todo",
+      "note": "skipped"
+    },
+    {
+      "group": "Rest",
+      "name": "Converter for the player's own disc, installer",
+      "state": "todo",
+      "note": ""
+    }
+  ],
+  "speed": [
+    [
+      "2026-12-25",
+      "title menu",
+      "core 1",
+      "249 ms",
+      "4d103eb"
+    ],
+    [
+      "2026-12-25",
+      "title menu",
+      "core 1",
+      "20 ms",
+      "pictures by blocks"
+    ],
+    [
+      "2026-12-25",
+      "first level, passes 3000-3500",
+      "core 1",
+      "75 ms",
+      "first 3D"
+    ],
+    [
+      "2026-12-26",
+      "first level, passes 3000-3500",
+      "core 1",
+      "60 ms",
+      "aee90dc: vertex buffers swapped, not copied"
+    ],
+    [
+      "2026-12-26",
+      "first level, passes 3000-3500",
+      "core 1",
+      "58-62 ms",
+      "88c368c: data read where it lies"
+    ],
+    [
+      "2026-12-26",
+      "first level, passes 2750-3000",
+      "core 1",
+      "40 ms",
+      "f61d7a9: models kept"
+    ],
+    [
+      "2026-12-26",
+      "first level, passes 2750-3000",
+      "core 1",
+      "23 ms",
+      "shiny models kept too"
+    ],
+    [
+      "2026-12-26",
+      "first level, passes 3000-3500",
+      "core 1",
+      "47 ms, 17-20 of it waiting for the GPU",
+      "shiny models kept too"
+    ],
+    [
+      "2026-12-26",
+      "first level, passes 3000-3500",
+      "GPU",
+      "34-37 to 21-22 ms",
+      "ec6d789: a leaner pixel program"
+    ],
+    [
+      "2026-12-26",
+      "first level, passes 3000-3500",
+      "core 1",
+      "21.5-24.5 ms",
+      "core 2 checks ahead"
+    ],
+    [
+      "2026-12-26",
+      "cockpit scene, passes 5250-6250",
+      "core 1",
+      "13.4-16.6 ms",
+      "small transfers in rows"
+    ],
+    [
+      "2026-12-26",
+      "first level, passes 3000-3500",
+      "GPU",
+      "14.9-18.2 ms",
+      "b902759: draws that change nothing left out"
+    ],
+    [
+      "2026-12-26",
+      "first level, passes 3000-3500",
+      "core 0",
+      "14.2-15.3 ms (was 17.2-19.1)",
+      "material packets native; core 1 woken only when it sleeps"
+    ],
+    [
+      "2026-12-26",
+      "first level, passes 3000-3500",
+      "whole update",
+      "19.5-21.9 ms (was 24.9-26.6)",
+      "medians"
+    ],
+    [
+      "2026-12-26",
+      "fight, passes 4500-5250",
+      "whole update",
+      "16.2-20.7 ms",
+      "medians"
+    ],
+    [
+      "2026-12-26",
+      "cockpit scene, passes 5250-6250",
+      "whole update",
+      "13.4-14.0 ms",
+      "medians"
+    ],
+    [
+      "2026-12-26",
+      "title and scenes, passes 1-3000, with sound",
+      "whole update",
+      "20.0 ms, paced",
+      "medians"
+    ],
+    [
+      "2026-12-26",
+      "first level, passes 3000-4500, with sound",
+      "whole update",
+      "20.0-25.5 ms, paced",
+      "medians; other scripted input than above"
+    ],
+    [
+      "2026-12-26",
+      "fight and cockpit, passes 4500-6250, with sound",
+      "whole update",
+      "20.0-20.2 ms, paced",
+      "medians"
+    ],
+    [
+      "2026-12-26",
+      "menu to cockpit, passes 1-6360",
+      "sound, core 2",
+      "1.2 ms per 5 ms on average, 3.4 at most",
+      "never ran dry"
+    ],
+    [
+      "2026-12-25",
+      "first level, passes 3001-4250, nothing drawn",
+      "core 0",
+      "10.4 to 13.5 ms",
+      "medians"
+    ],
+    [
+      "2026-12-26",
+      "first fight with walls, passes 4251-4500",
+      "core 1",
+      "21.5 ms",
+      "526fd78: walls are solid"
+    ],
+    [
+      "2026-12-26",
+      "first fight with walls, passes 4251-4500",
+      "core 1",
+      "19 ms",
+      "19d1bfa"
+    ],
+    [
+      "2026-12-26",
+      "scene before the fight, passes 3751-4000",
+      "core 1",
+      "30 to 22 ms",
+      "526fd78 to 19d1bfa"
+    ],
+    [
+      "2026-12-26",
+      "scene before the fight, passes 3751-4000",
+      "GPU",
+      "24.6 to 19 ms",
+      "526fd78 to 19d1bfa"
+    ]
+  ]
+}

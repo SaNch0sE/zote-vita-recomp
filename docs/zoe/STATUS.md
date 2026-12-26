@@ -4,7 +4,7 @@
 
 The game runs on a real Vita (test build) up to the first fight and draws the title menu and that fight. With sound. At or near full speed (50 fps) in the places tried so far; no real controls, no movies; nothing to install.
 
-**6 of 21 areas done, 6 in progress, 9 to do.** Areas are not equal in size, so this is no percentage of the work.
+**7 of 22 areas done, 6 in progress, 9 to do.** Areas are not equal in size, so this is no percentage of the work.
 
 ## Program
 
@@ -12,9 +12,10 @@ The game runs on a real Vita (test build) up to the first fight and draws the ti
 | --- | --- | --- |
 | Translation of all 6,823 functions and the VU0 program | ✅ done |  |
 | PC test build | ✅ done | boots, menu, first level's scenes, first fight, next area |
-| Same results on the Vita as on the PC | 🔶 in progress | with drawing and sound (`--snd 0`): 17 of 17 states equal up to pass 4251, the first level; later scenes not checked |
+| Same results on the Vita as on the PC | 🔶 in progress | with drawing and sound (`--snd 0`): every state compared is equal, up to pass 4751 (first level and first fight) |
 | Tempest fight reached and timed | ⬜ to do |  |
 | USA version | ⬜ to do | after PAL |
+| Collisions with walls | ✅ done | since 2026-12-26: VU0 flags; first fight checked on the PC and the Vita |
 
 ## Picture
 
@@ -33,7 +34,7 @@ The game runs on a real Vita (test build) up to the first fight and draws the ti
 | Area | State | Notes |
 | --- | --- | --- |
 | Game logic on core 0 | 🔶 in progress | 10 to 15.3 ms per update with drawing, waiting not counted |
-| Drawing on core 1 | 🔶 in progress | 13 to 23 ms per frame, the GPU 14 to 18; goal 20 |
+| Drawing on core 1 | 🔶 in progress | 14 to 19 ms per frame, 22 in the heaviest scene (passes 3751-4000); the GPU 9 to 14, 19 there; goal 20 |
 | Core 3 (CapUnlocker) | ⬜ to do | optional; sound, disc and log there |
 | Profile-guided build | ⬜ to do |  |
 
@@ -41,7 +42,7 @@ The game runs on a real Vita (test build) up to the first fight and draws the ti
 
 | Area | State | Notes |
 | --- | --- | --- |
-| Sound | 🔶 in progress | music, effects, speech on the Vita, not yet judged by ear; not there: noise, pitch modulation, raw PCM streams |
+| Sound | 🔶 in progress | music, effects, speech on the Vita, confirmed by ear; not there: noise, pitch modulation, raw PCM streams |
 | Controls | ⬜ to do | layout chosen, see 04-controls.md; tests use scripted input |
 | Saves | 🔶 in progress | memory card as files, not tried by hand |
 | Movies | ⬜ to do | skipped |
@@ -74,3 +75,7 @@ The game runs on a real Vita (test build) up to the first fight and draws the ti
 | 2026-12-26 | fight and cockpit, passes 4500-6250, with sound | whole update | 20.0-20.2 ms, paced | medians |
 | 2026-12-26 | menu to cockpit, passes 1-6360 | sound, core 2 | 1.2 ms per 5 ms on average, 3.4 at most | never ran dry |
 | 2026-12-25 | first level, passes 3001-4250, nothing drawn | core 0 | 10.4 to 13.5 ms | medians |
+| 2026-12-26 | first fight with walls, passes 4251-4500 | core 1 | 21.5 ms | 526fd78: walls are solid |
+| 2026-12-26 | first fight with walls, passes 4251-4500 | core 1 | 19 ms | 19d1bfa |
+| 2026-12-26 | scene before the fight, passes 3751-4000 | core 1 | 30 to 22 ms | 526fd78 to 19d1bfa |
+| 2026-12-26 | scene before the fight, passes 3751-4000 | GPU | 24.6 to 19 ms | 526fd78 to 19d1bfa |
