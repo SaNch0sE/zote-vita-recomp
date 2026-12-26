@@ -71,6 +71,7 @@ void zoe_ref_tick(void)
     if (vram_to && n == vram_at) gsr_vram(vram_to);
     if (gsr_vif) { fclose(gsr_vif); gsr_vif = NULL; }
     if (vif_to && n >= vif_at && n < vif_at + 2) gsr_vif = fopen(vif_to, n == vif_at ? "w" : "a");
+    if (!step) return;
     unsigned left = n < from ? from - n : step - (n - from) % step;
     gsr_draw = prefix && n < to && left <= 8;
     gsr_log = left == 1 ? prims : 0;
