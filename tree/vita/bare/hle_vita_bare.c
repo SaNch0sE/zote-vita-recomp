@@ -20,6 +20,7 @@
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/power.h>
+#include <psp2/rtc.h>
 #include <psp2/sysmodule.h>
 #include "hle.h"
 #include "pace.h"
@@ -508,4 +509,15 @@ int main(void)
     LOG("scheduler returned\n");
     hle_exit(0);
     return 0;
+}
+
+int hle_plat_clock(int t[6])
+{
+    SceDateTime d;
+    SceRtcTick k;
+    if (sceRtcGetCurrentClockLocalTime(&d) < 0 || sceRtcGetTick(&d, &k) < 0) return 0;
+    k.tick += 9ull * 3600 * 1000000;
+    if (sceRtcSetTick(&d, &k) < 0) return 0;
+    t[0] = d.year; t[1] = d.month; t[2] = d.day; t[3] = d.hour; t[4] = d.minute; t[5] = d.second;
+    return 1;
 }

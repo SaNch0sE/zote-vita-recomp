@@ -87,4 +87,9 @@ void *hle_plat_prof_alloc(size_t n);
 /* writes a whole file next to the log (PSP: the EBOOT directory; host: --prof-bin decides the name); 0 = ok */
 int hle_plat_write_file(const char *name, const void *data, size_t n);
 
+/* The console's clock: year, month, day, hour, minute, second of the local time plus 9 hours, because a PS2 keeps Japan's time and
+ * its games take 9 hours off. Returns 0 if not known. Used when hle_real_clock is set; else every run has the same date. */
+extern int hle_real_clock;
+int hle_plat_clock(int t[6]) __attribute__((weak));
+
 #endif

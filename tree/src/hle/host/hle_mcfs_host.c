@@ -151,3 +151,12 @@ int64_t hle_plat_mc_write(const char *path, uint32_t off, const void *src, uint3
     return w < 0 ? -1 : (int64_t)w;
 }
 #endif
+
+int hle_plat_clock(int t[6])
+{
+    struct tm b;
+    time_t now = time(NULL) + 9 * 3600;
+    if (!localtime_r(&now, &b)) return 0;
+    t[0] = b.tm_year + 1900; t[1] = b.tm_mon + 1; t[2] = b.tm_mday; t[3] = b.tm_hour; t[4] = b.tm_min; t[5] = b.tm_sec;
+    return 1;
+}

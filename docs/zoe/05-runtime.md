@@ -65,6 +65,7 @@ Found by running the PC build and reading the modules on the disc. Addresses are
 - `--timing 250` logs the real time per main-loop pass and hashes of the guest memory. The same input gives the same hashes
   every time, so they compare two builds; `--dump PASS:FILE` finds what differs
 - `--memcard DIR` is needed: without a card the game stays on the memory card check
+- `--clock 1` gives the game the real date (PC and Vita); without it every run has 26/10/2005, 12:00 in Japan
 - An empty card slot answers -11. The game takes -10 for "card changed" and closes its save window then (every 15 passes it asks)
 - Start is a plain pause until bit 10 of 0x48F8A4 is set (later in the story), then the menu. SAVE there needs area 1 (0x48F891)
 - `--pad` bits: Start 0008, Up 0010, Right 0020, Down 0040, Left 0080, L2 0100, R2 0200, L1 0400, R1 0800,

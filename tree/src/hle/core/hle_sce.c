@@ -334,9 +334,14 @@ HLE_SCE(sceCdReadDvdDualInfo)                                                 /*
     if (ARG(1)) sw_(ARG(1), 0);
     RET(1);
 }
-HLE_SCE(sceCdReadClock)                                                 /* sceCdReadClock: fixed date 2005-10-26 12:00:00 */
+int hle_real_clock;
+HLE_SCE(sceCdReadClock)                                                 /* sceCdReadClock: fixed date 2005-10-26 12:00:00, or the real one */
 {
     uint8_t clk[8] = {0, 0x00, 0x00, 0x12, 0, 0x26, 0x10, 0x05};
+    static const uint8_t at[6] = {7, 6, 5, 3, 2, 1};
+    int t[6];
+    if (hle_real_clock && hle_plat_clock && hle_plat_clock(t))
+        for (int i = 0; i < 6; i++) clk[at[i]] = (uint8_t)(t[i] % 100 / 10 << 4 | t[i] % 10);
     gcopy_out(ARG(0), clk, 8);
     RET(1);
 }
@@ -409,7 +414,7 @@ HLE_SCE(scePadSetDmaCallback) { RET(0); }                                     /*
 
 /* ================================================================== libmc: hle_memcard.c (a memory card in slot 1
    backed by files - host --memcard DIR, PSP run option memcard=1; without a card the "no memory card" behaviour,
-   result -10) */
+   result -11) */
 
 /* ================================================================== libgraph (only what polls GS/VU state) */
 HLE_SCE(sceGsResetGraph)                                                 /* sceGsResetGraph(mode, inter, omode, ffmode) */
