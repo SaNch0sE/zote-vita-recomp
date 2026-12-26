@@ -147,6 +147,9 @@ First level, passes 3000-3500, 444 MHz; `--draw 2` logs what the thread is doing
 - Outside, most single sprites come each in a transfer of its own (0x180 bytes apart), so no run was seen; and word 7 of each, which no program reads,
   counts up, which ended other runs early. Now one that is like the one before it goes straight to the back end: 150-210 a frame, the same test 20.2 to
   19.9 ms, all 21 pictures the same on the PC
+- Large copies out of the lists (144 quadwords for a batch of effects, 200-270 KB a frame outside) fetch ahead while they copy, not only at the start:
+  2.2 to 1.5 ms, a pass 19.9 to 19.7 (`--snd 2`, 16:9)
+- No gain, left out: the vertex constants written to one memory instead of two; the last palette of a place tried before the search
 - Tried and left out: the settings worked out from a model's registers (texture, palette, blending, tests) kept in a table. 69 % of the draws found
   theirs, 1,000,000 compared, none wrong; but core 1 was 0.2 to 0.35 ms slower: reading the table costs more than working them out
 - Core 1 works out what a draw needs, core 2 tells the GPU (`zd_gxm.c`, a ring of 1024 draws). The same build with `--split 0` (core 1 does both) and

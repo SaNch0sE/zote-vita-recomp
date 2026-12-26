@@ -889,10 +889,19 @@ static void start(uint32_t pc, int cont)
 }
 
 /* ------------------------------------------------------------------ VIF1 */
-/* quadwords as they are: nearly all of what is unpacked, in pieces of 1 to 12 */
+/* quadwords as they are: nearly all of what is unpacked, most in pieces of 1 to 12; most bytes come in batches of effects, up to 144 */
 static inline void quads(Q *d, const uint8_t *s, uint32_t n)
 {
     __builtin_prefetch(s + 64); __builtin_prefetch(s + 96);
+    if (n >= 16) {
+        __builtin_prefetch(s + 128); __builtin_prefetch(s + 160);
+        for (; n >= 4; n -= 4, d += 4, s += 64) {
+            __builtin_prefetch(s + 192); __builtin_prefetch(s + 224);
+            const V4 *v = (const V4 *)(const void *)s;
+            V4 *o = (V4 *)(void *)d, a = v[0], b = v[1], c = v[2], e = v[3];
+            o[0] = a; o[1] = b; o[2] = c; o[3] = e;
+        }
+    }
     for (; n; n--, d++, s += 16) *(V4 *)(void *)d = *(const V4 *)(const void *)s;
 }
 static void unpack(uint32_t code, const uint8_t *s)
