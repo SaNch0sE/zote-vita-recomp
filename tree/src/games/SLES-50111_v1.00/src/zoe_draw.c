@@ -7,6 +7,9 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
 #include "hle.h"
 #include "zoe_draw.h"
 
@@ -308,7 +311,7 @@ ZdRect zd_tex_rect(const ZdDraw *d, const void *verts)
     const ZdVertF *f = verts;
     float hi = 0;
     for (uint32_t i = 0; i < d->nverts; i++) {
-        float v = f[i].uv[1] / f[i].uv[2];
+        float v = f[i].uv[2] == 1 ? f[i].uv[1] : f[i].uv[1] / f[i].uv[2];
         if (!(v >= 0 && v <= 1)) return r;
         if (v > hi) hi = v;
     }
@@ -632,8 +635,15 @@ static void batch(uint32_t top, int bones, uint32_t b0, uint32_t b1, int morph)
     if (d.is_float) {
         ZdVertF *o = cur.f;
         for (uint32_t i = 0; i < n; i++, v += 3, o++) {
+#ifdef __ARM_NEON                                         /* a fourth word goes where the next thing is written */
+            vst1q_f32(o->p, vld1q_f32(v[2].f));
+            vst1q_f32(o->uv, vld1q_f32(v[0].f));
+            uint16x4_t c = vmovn_u32(vreinterpretq_u32_s32(vcvtq_s32_f32(vld1q_f32(v[1].f))));
+            vst1_lane_u32((uint32_t *)(void *)o->c, vreinterpret_u32_u8(vmovn_u16(vcombine_u16(c, c))), 0);
+#else
             memcpy(o->uv, v[0].f, 12); memcpy(o->p, v[2].f, 12);
             for (int k = 0; k < 4; k++) o->c[k] = (uint8_t)(int32_t)v[1].f[k];
+#endif
             adc[i] = ((v[2].w[3] | vum[8].w[3]) >> 15 & 1) != 0;
         }
         if (type == 6) {                                 /* sprites: two corners become four, all with the second's colour and depth */

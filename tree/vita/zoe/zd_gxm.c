@@ -471,6 +471,21 @@ static const ZdVertF *placed(const ZdDraw *d, const ZdVertF *v)
     if (d->kind != ZD_SCREEN) { da = d->hdr[2][2]; db = da * k[5][2]; }
     float32x4_t c[4], s = {sc[0], sc[1], 1, 1}, o = {of[0], of[1], 0, 0};
     for (int i = 0; i < 4; i++) { float32x4_t x = vld1q_f32(m[i]); c[i] = vmlaq_n_f32(vmulq_f32(x, s), o, m[i][3]); }
+    if (d->kind != ZD_FLAT && da == 0) {                 /* nearly all: the same sums in one go, and the same bits */
+        const float32x4_t zs = {1, 1, sc[2], 1}, zo = {0, 0, of[2], 0};
+        const float32x2_t us = vld1_f32(uvs);
+        for (uint32_t i = 0; i < d->nverts; i++) {
+            float32x4_t p = vld1q_f32(v[i].p), r = vmlaq_lane_f32(c[3], c[0], vget_low_f32(p), 0);
+            r = vmlaq_lane_f32(r, c[1], vget_low_f32(p), 1); r = vmlaq_lane_f32(r, c[2], vget_high_f32(p), 0);
+            float32x2_t uv = vld1_f32(v[i].uv), w = vget_high_f32(r);
+            if (v[i].uv[2] != 1) uv = vmul_n_f32(uv, 1 / v[i].uv[2]);
+            vst1q_f32(out[i].p, vmlaq_lane_f32(vmulq_f32(r, zs), zo, w, 1));     /* its fourth word is written over */
+            vst1_f32(out[i].uv, vmul_f32(uv, us));
+            vst1_lane_f32(&out[i].uv[2], w, 1);
+            memcpy(out[i].c, v[i].c, 4);
+        }
+        return out;
+    }
     for (uint32_t i = 0; i < d->nverts; i++) {
         float r[4], q = 1 / v[i].uv[2];
         vst1q_f32(r, vmlaq_n_f32(vmlaq_n_f32(vmlaq_n_f32(c[3], c[0], v[i].p[0]), c[1], v[i].p[1]), c[2], v[i].p[2]));
