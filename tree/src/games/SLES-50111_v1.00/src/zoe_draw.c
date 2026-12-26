@@ -944,7 +944,14 @@ static void vif_words(const uint32_t *p, uint32_t n)
  * same material together; after that the groups are drawn. Matrices, lights and the frame's registers are those of the moment.
  * A list that does anything else, or reads what one before it left, is decoded each time. */
 enum { NKEPT = 8 };
-typedef struct { ZdDraw d; const ZdVertI *v; const uint16_t *i; uint32_t nk, own; float box[6]; } Group;  /* nk: constants set before it; own: registers the list has set */
+typedef struct {                                         /* what a draw needs that is not of the moment: 128 bytes, for a thousand are read each frame */
+    uint64_t r[4];                                       /* TEX0, CLAMP, ALPHA, TEST */
+    float hdr[2][4], box[6];
+    const ZdVertI *v;
+    const uint16_t *i;
+    uint32_t prim, nverts, nidx;
+    uint8_t nk, own, kind, base, bones, bone[2], fixed4, cull, to_clip, lines, flat;     /* nk: constants set before it; own: registers the list has set */
+} __attribute__((aligned(32))) Group;
 typedef struct { uint32_t a, at, n; } Const;             /* n quadwords from the game's memory at a to constant `at`, read anew each time */
 typedef struct {
     uint32_t a, prog, len, h, first, n;
@@ -960,6 +967,7 @@ typedef struct {
 enum { NMODEL = 4096, NGROUP = 12288, NREF = 65536, LREF = 1024, NCON = 4096, RC = 64, RV = 24000, RI = 60000, RB = 2048 };
 static Model models[NMODEL];
 static Group groups[NGROUP];
+_Static_assert(sizeof(void *) > 4 || sizeof(Group) == 128, "a group is four cache lines");
 static struct Range { uint32_t a, n; } refs[NREF];
 static Const consts[NCON];
 static uint32_t nmodels, ngroups, nrefs, nconsts;
@@ -1077,7 +1085,11 @@ static void rec_end(Model *m)
         if (!v) { models_full = 1; m->state = 0; return; }
         uint16_t *o = (uint16_t *)(void *)(v + nv);
         Group *g = &groups[ngroups++];
-        g->d = rec.d[b]; g->v = v; g->i = o; g->d.nverts = nv; g->d.nidx = ni; g->d.fixed = 1; g->nk = rec.k[b]; g->own = rec.own[b];
+        const ZdDraw *d = &rec.d[b];
+        g->r[0] = d->tex0; g->r[1] = d->clamp; g->r[2] = d->alpha; g->r[3] = d->test; g->prim = d->prim;
+        memcpy(g->hdr, d->hdr, sizeof g->hdr);
+        g->kind = d->kind; g->base = d->base; g->bones = d->bones; memcpy(g->bone, d->bone, 2); g->fixed4 = d->fixed4; g->cull = d->cull; g->to_clip = d->to_clip; g->lines = d->lines; g->flat = d->flat;
+        g->v = v; g->i = o; g->nverts = nv; g->nidx = ni; g->nk = (uint8_t)rec.k[b]; g->own = (uint8_t)rec.own[b];
         nv = 0;
         int lo[3] = {32767, 32767, 32767}, hi[3] = {-32768, -32768, -32768};
         for (uint32_t c = b; c < rec.nb; c++) if (in[c] == k) {
@@ -1109,13 +1121,17 @@ static void set_const(const Const *c)
 static void replay(const Model *m)
 {
     uint32_t nk = 0;
+    ZdDraw d;
+    memset(&d, 0, sizeof d);
+    d.fixed = 1; d.k = &K;
     for (const Group *g = groups + m->first; g < groups + m->first + m->n; g++) {
-        for (uint32_t i = 0; i < sizeof *g; i += 32) __builtin_prefetch((const char *)(g + 1) + i);      /* the Vita fetches nothing ahead by itself */
-        ZdDraw d = g->d;
+        for (uint32_t i = 0; i < sizeof *g; i += 32) __builtin_prefetch((const char *)(g + 2) + i);      /* the Vita fetches nothing ahead by itself */
+        memcpy(d.hdr, g->hdr, sizeof g->hdr);
+        d.kind = g->kind; d.base = g->base; d.bones = g->bones; memcpy(d.bone, g->bone, 2); d.fixed4 = g->fixed4; d.cull = g->cull; d.to_clip = g->to_clip; d.lines = g->lines; d.flat = g->flat;
+        d.nverts = g->nverts; d.nidx = g->nidx;
         while (nk < g->nk) set_const(&consts[m->con + nk++]);
-        const uint64_t v[4] = {d.tex0, d.clamp, d.alpha, d.test};
-        for (int r = d.prim >> 9 & 1; r < NKEPT; r += 2) if (g->own >> r & 1) gr[KEPT[r]] = v[r / 2];
-        int seen = state(&d, d.prim);
+        for (int r = g->prim >> 9 & 1; r < NKEPT; r += 2) if (g->own >> r & 1) gr[KEPT[r]] = g->r[r / 2];
+        int seen = state(&d, g->prim);
         d.k = &K; d.const_gen = const_gen;
         d.box = d.bones ? NULL : g->box;
         if (d.flat) memcpy(d.flat_c, K.m[0x1C], 16);

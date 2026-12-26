@@ -90,6 +90,8 @@ Passes 3001-3250, 3251-3500, 3501-3750, 3751-4000 and 4001-4250, median ms per p
 - View test: outside, 230-320 of 1100-1350 draws a frame are wholly beyond an edge of the picture (more than half of the effects, a tenth of the
   models' groups). Leaving them out (`--cull`, on) saves core 1 only 0.2 ms, because an effect's corners must be read to know, and core 2
   0.4 ms; the pass 20.9 to 20.75 ms. Four pictures with and without: two equal, two with 39 and 62 pixels 1 to 11 levels (of 255) off
+- A recorded model's groups were 360 bytes each, and a thousand are read every frame. With only what is not of the moment they are 128 bytes
+  (four cache lines): draws 0.2 ms, state 0.1 ms less on core 1, the pass 0.2 ms. 21 pictures on the PC equal
 - Slow memory path, counted in passes 3751-4750: 3,260 scratchpad accesses and 890 hardware registers a pass; 750 of the
   latter are `fn_00469860` starting DMA. Too little to be worth the work now
 - How: `qemu-arm` runs both versions on the same input; its trace goes through `llvm-mca -mcpu=cortex-a9`. It knows neither
