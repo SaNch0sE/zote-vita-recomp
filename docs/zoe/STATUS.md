@@ -1,10 +1,10 @@
 # Where it stands
 
-*Updated 2026-12-26. Made from `status.json` by `scripts/status.py`.*
+*Updated 2026-12-27. Made from `status.json` by `scripts/status.py`.*
 
 The game runs on a real Vita (test build) through the first fight and the training, out of the hangar and into the first fight outside. With sound. At or near full speed (50 fps) in most places tried so far, 47 on average in the heaviest part of the first fight outside, with short drops below; controls since 2026-12-26; movies, the pause menu, saving and loading since the same day; nothing to install.
 
-**10 of 22 areas done, 8 in progress, 4 to do.** Areas are not equal in size, so this is no percentage of the work.
+**11 of 22 areas done, 8 in progress, 3 to do.** Areas are not equal in size, so this is no percentage of the work.
 
 ## Program
 
@@ -13,7 +13,7 @@ The game runs on a real Vita (test build) through the first fight and the traini
 | Translation of all 6,823 functions and the VU0 program | ✅ done |  |
 | PC test build | ✅ done | boots, menu, first level's scenes, first fight, training menu, free flight in the hangar, pause |
 | Same results on the Vita as on the PC | 🔶 in progress | with drawing and sound (`--snd 0`): every state compared is equal, up to pass 4751 (first level and first fight) |
-| Tempest fight reached and timed | ⬜ to do |  |
+| Tempest fight reached and timed | ✅ done | played by hand up to it; `--stage 1b42` starts there; 16.5-22.8 ms per pass (medians of parts, 2026-12-27) |
 | USA version | ⬜ to do | after PAL |
 | Collisions with walls | ✅ done | since 2026-12-26: VU0 flags; first fight checked on the PC and the Vita |
 
@@ -43,7 +43,7 @@ The game runs on a real Vita (test build) through the first fight and the traini
 | Area | State | Notes |
 | --- | --- | --- |
 | Sound | 🔶 in progress | music, effects, speech on the Vita, confirmed by ear; voices: no late block in 12500 passes, a scene that could stop for good fixed (2026-12-26); not there: noise, pitch modulation, raw PCM streams |
-| Controls | 🔶 in progress | buttons, sticks and touch zones in the test build, checked in the first fight with a tool; not yet tried by hand; no settings |
+| Controls | 🔶 in progress | buttons, sticks and touch zones in the test build, played by hand up to the Tempest fight (2026-12-26); the guard zone by console model since then, not yet tried by hand; no settings |
 | Saves | ✅ done | memory card as files; saved and loaded again on the Vita, with the real date (2026-12-26; the menu opened by a test aid: the story allows it later) |
 | Movies | 🔶 in progress | on the Vita with the hardware decoder at full speed: the intro and the 4.4 minutes before the first level from start to end, skipping, three in a row |
 | Converter for the player's own disc, installer | ⬜ to do |  |
@@ -90,3 +90,4 @@ The game runs on a real Vita (test build) through the first fight and the traini
 | 2026-12-26 | first fight outside, passes 10501-12500, 16:9, a load as large as the sound | whole update | 95 % under 23.5 to 21.9 ms, median 18.2 to 18.3; explosion (12252-12255) 29.0-34.5 to 24.0-30.4 | a571579 to 6114782: sound on core 3, drawing shared by cores 1 and 2 |
 | 2026-12-26 | pause menu outside | whole update | 21.2 to 16.6 ms | 2d15ea2: its map is kept |
 | 2026-12-26 | start of the app | until the first logo | 14.7 to 2.6 s, with a loading picture | c1b6a8d, 0840a6f |
+| 2026-12-27 | Tempest fight, passes 4501-5500, 16:9, core 2 as busy as with sound | whole update | 33-35.5 to 16.5-20.8 ms | medians; what is hit flashes, and is kept all the same |

@@ -177,6 +177,13 @@ First level, passes 3000-3500, 444 MHz; `--draw 2` logs what the thread is doing
 - The game sends about 200 lists a frame, all at once. Core 1 is woken only when it sleeps: 1 ms a pass on both cores
 - What a function costs may be somewhere else: the sampler counts a native helper for its caller unless it has a name of its own
 
+- The Tempest fight (`--stage 1b42`, 16:9, `--snd 2`): from pass 4500 on a pass took 33 to 35.5 ms, with 3200 draws a frame. What is hit flashes: the colour of its
+  material goes to 8, 0, 0 and back in six frames. Each step made the model another one, and after 20 changes it was given up for good and decoded from then on: 47 lists,
+  1858 batches of a few corners. Now the material is read anew at each drawing, as the matrices are, and does not count as a change. Passes 4501-5500, medians: 33-35.5
+  to 16.5-20.8 ms, core 1 33-37 to 15.5-19.3, core 2 27-30 to 11-14; before pass 4250 as it was. 20 pictures on the PC, the flash too, against all lists decoded:
+  at most 28 of 393231 bytes differ, where solid parts of one depth come in another order
+- 24 lists of one or two batches still change in nearly every frame (a texture that moves) and are decoded
+
 ## Sound on core 2
 
 - 70 s up to the first level: 0.8 ms per 5 ms step on average, 2.8 at most. 126 s with the fight and the cockpit: 1.2 and 3.4 ms,
