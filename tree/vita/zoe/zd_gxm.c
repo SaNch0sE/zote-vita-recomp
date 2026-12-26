@@ -35,7 +35,8 @@ static uint8_t gs_memory[0x400000] __attribute__((aligned(16)));
 uint8_t *zd_gsm = gs_memory;
 
 static struct { unsigned frames, merged, tex_new, pal_new, no_memory, no_program, skipped, unseen, away, empty, late, outside; unsigned us_wait, us_busy, us_tex, us_tail; } S;
-static int alive;
+static int alive, with_sampler;                          /* with_sampler: --draw 2 */
+static uint32_t pass_now;                                /* the game's, when it sent the list being read */
 
 /* ------------------------------------------------------------------ programs */
 static const char VS[] =
@@ -354,13 +355,18 @@ static Tx *texture(uint64_t tex0, ZdRect r, int tiled)       /* tiled: r.h is al
     SceUInt64 t0 = sceKernelGetProcessTimeWide();
     int g = gxv_tex_create_fmt(w, h, pal == 256 ? GXV_TEX_P8 : pal ? GXV_TEX_P4 : GXV_TEX_RGBA8);
     if (g <= 0) { S.no_memory++; return NULL; }          /* again in the next frame */
+    SceUInt64 t1 = sceKernelGetProcessTimeWide();
     zd_tex_read(tex0, r, px, stride);
+    SceUInt64 t2 = sceKernelGetProcessTimeWide();
     if (!pal) for (uint32_t i = 0; i < w * r.h; i++) px[4 * i + 3] = px[4 * i + 3] >= 128 ? 255 : (uint8_t)(2 * px[4 * i + 3]);
     gxv_tex_update(g, px, stride);
     Tx *t = &txs[s & (NTEX - 1)];
     t->key = key; t->ver = ver; t->used = S.frames; t->h = g;
     ntx++; S.tex_new++;
-    S.us_tex += (unsigned)(sceKernelGetProcessTimeWide() - t0);
+    SceUInt64 t3 = sceKernelGetProcessTimeWide();
+    S.us_tex += (unsigned)(t3 - t0);
+    if (with_sampler && t3 - t0 > 2000) LOG("DRAW   slow texture, pass %u: %ux%u format %02x at %04x (from %u,%u), ms: made %.1f, read %.1f, written %.1f\n", (unsigned)pass_now, (unsigned)w, (unsigned)h, (unsigned)psm, (unsigned)(tex0 & 0x3FFF),
+        (unsigned)r.x, (unsigned)r.y, (float)(t1 - t0) / 1000.f, (float)(t2 - t1) / 1000.f, (float)(t3 - t2) / 1000.f);
     return t;
 }
 
@@ -815,7 +821,7 @@ static void bars_near(const ZdDraw *like)
 
 /* Is all of it beyond one edge of the picture, or behind the eye? A tenth of the models' groups and more than half of the effects are. An edge
  * is a plane through the eye: a corner is beyond it if x > w, -x > w, y > w or -y > w. Of a model only the box round it is looked at. */
-static uint32_t pass_now, draw_from;                               /* --draw-from: a test gets to its place sooner */
+static uint32_t draw_from;                               /* --draw-from: a test gets to its place sooner */
 static int cull = 1, gone;                               /* gone: the last draw was left out for that */
 static int away(const ZdDraw *d, const void *verts)
 {
@@ -1063,8 +1069,23 @@ static void save_shot(void)
     }
     free(px);
 }
+/* --draw 2: the frames core 1 worked longest on since the last report, and what they had more of than others */
+static SceUInt64 busy_from;                              /* since when core 1 has had work */
+static struct Slow { unsigned pass, us, draws, tex, tex_us, pal, batches, blocks, recorded, self, at[ZD_AT_N]; } slowest[4];
+static unsigned at_n[ZD_AT_N];                           /* what core 1 does, seen from core 2 */
+static void look_at_frame(void)
+{
+    static struct Slow was;
+    unsigned busy = S.us_busy + (unsigned)(sceKernelGetProcessTimeWide() - busy_from);
+    struct Slow n = {pass_now, busy, to2.own, S.tex_new, S.us_tex, S.pal_new, zd_stats.batches, zd_stats.blocks, zd_stats.recorded, zd_stats.self, {0}}, d;
+    memcpy(n.at, at_n, sizeof n.at);
+    for (unsigned i = 0; i < sizeof n / 4; i++) ((unsigned *)&d)[i] = ((unsigned *)&n)[i] - ((unsigned *)&was)[i];
+    d.pass = was.pass; was = n;
+    for (int i = 0; i < 4; i++) if (d.us > slowest[i].us) { memmove(slowest + i + 1, slowest + i, sizeof *slowest * (size_t)(3 - i)); slowest[i] = d; break; }
+}
 static void begin(void)
 {
+    if (with_sampler) look_at_frame();
     if (gxv_frame_begin() < 0) return;
     S.frames++;
     sceGxmSetViewport(gxvi_ctx(), 480, 480, 272, -272, 1, -1);
@@ -1107,7 +1128,6 @@ static int check_thread(SceSize n, void *a)             /* core 2: models and te
 static int only_gpu;                                     /* --draw 3: the GPU's time by itself */
 
 static void barrier(void) { __asm__ volatile("dmb ish" : : : "memory"); }
-static int with_sampler;
 static int draw_thread(SceSize n, void *a)
 {
     (void)n; (void)a;
@@ -1141,8 +1161,8 @@ static int draw_thread(SceSize n, void *a)
     }
     LOG("zd_gxm: ready\n");
     alive = 1;
+    SceUInt64 t1 = busy_from = sceKernelGetProcessTimeWide();
     begin();
-    SceUInt64 t1 = sceKernelGetProcessTimeWide();
     for (;;) {
         if (q_out == q_in) {                             /* the game sends 200 lists a frame, all at once: no waking up for each */
             SceUInt64 t0 = sceKernelGetProcessTimeWide();
@@ -1154,7 +1174,7 @@ static int draw_thread(SceSize n, void *a)
             }
             __atomic_store_n(&asleep, 0, __ATOMIC_SEQ_CST);
             zd_at = ZD_AT_LISTS;
-            t1 = sceKernelGetProcessTimeWide();
+            t1 = busy_from = sceKernelGetProcessTimeWide();
             S.us_wait += (unsigned)(t1 - t0);
         }
         if (quit) break;
@@ -1217,7 +1237,6 @@ static void enqueue(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t
     if (!frame) { S.outside++; drain(); }                /* a buffer the game fills again as soon as it is sent: textures being loaded */
 }
 
-static unsigned at_n[ZD_AT_N];                           /* --draw 2: what core 1 does, seen from core 2 */
 static int sampler(SceSize n, void *a)
 {
     (void)n; (void)a;
@@ -1286,6 +1305,16 @@ static void report(void)
         for (int i = 0; i < ZD_AT_N; i++) sum += at_n[i] - was[i];
         for (int i = 0; i < ZD_AT_N && sum; i++) { unsigned n = at_n[i]; at += (unsigned)snprintf(b + at, sizeof b - at, " %s %.2f", N[i], (float)(n - was[i]) / (float)sum * ms); was[i] = n; }
         if (sum) LOG("DRAW   sampled, ms per frame:%s\n", b);
+        for (int i = 0; i < 4; i++) {
+            const struct Slow *w = &slowest[i];
+            unsigned t = 0;
+            at = 0; b[0] = 0;
+            for (int k = 0; k < ZD_AT_N; k++) t += w->at[k];
+            for (int k = 0; k < ZD_AT_N && t; k++) if (k != ZD_AT_WAIT && w->at[k] * 100 > t * 6) at += (unsigned)snprintf(b + at, sizeof b - at, " %s %u%%", N[k], w->at[k] * 100 / t);
+            LOG("DRAW   slow frame, pass %u: %.1f ms; %u draws, %u batches, new: %u textures (%.1f ms), %u palettes, %u models; %u blocks sent, %u own checks;%s\n", w->pass, (float)w->us / 1000.f, w->draws, w->batches, w->tex,
+                (float)w->tex_us / 1000.f, w->pal, w->recorded, w->blocks, w->self, b);
+        }
+        memset(slowest, 0, sizeof slowest);
     }
     o = g; t0 = S.us_tex;
     f0 = S.frames; d0 = tl2.draws; m0 = S.merged + tl2.merged; b0 = S.us_busy; w0 = S.us_wait; n0 = S.tex_new; l0 = S.late;
