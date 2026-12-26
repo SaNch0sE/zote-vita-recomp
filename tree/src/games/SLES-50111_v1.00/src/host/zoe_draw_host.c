@@ -65,8 +65,8 @@ static void check_texture(uint64_t t, ZdRect r)
     uint32_t pal[256], k = psm == 0x13 || psm == 0x14 ? zd_palette(t, pal) : 0;
     for (uint32_t i = 0; i < k; i++) sum = sum * 31 + pal[i];
     uint32_t slot = (uint32_t)(((t ^ h ^ (uint64_t)r.x << 40 ^ (uint64_t)r.y << 50) * 0x9E3779B97F4A7C15ull) >> 52);
-    int wraps = (t & 0x3FFF) + n * (r.y + h) / 256 > 0x4000;         /* declared larger than it is: the rest is the frame buffer */
-    if (!wraps && seen[slot].t == (t ^ (uint64_t)r.x << 36 ^ (uint64_t)r.y << 46) && seen[slot].v == v && seen[slot].h != sum) { if (!bad_tex++) LOG("zoe_draw: texture %llx changed without a new version\n", (unsigned long long)t); }
+    int wraps = (t & 0x3FFF) + n * (r.y + h) / 256 > 0x4000 || at.at + at.n >= 0x4000;      /* declared larger than it is: the rest is the frame buffer */
+    if (!wraps && seen[slot].t == (t ^ (uint64_t)r.x << 36 ^ (uint64_t)r.y << 46) && seen[slot].v == v && seen[slot].h != sum) { if (!bad_tex++) LOG("zoe_draw: texture %llx (%ux%u) changed without a new version\n", (unsigned long long)t, w, h); }
     else good_tex++;
     seen[slot].t = t ^ (uint64_t)r.x << 36 ^ (uint64_t)r.y << 46; seen[slot].v = v; seen[slot].h = sum;
     zd_settle();
