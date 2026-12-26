@@ -183,6 +183,11 @@ First level, passes 3000-3500, 444 MHz; `--draw 2` logs what the thread is doing
   to 16.5-20.8 ms, core 1 33-37 to 15.5-19.3, core 2 27-30 to 11-14; before pass 4250 as it was. 20 pictures on the PC, the flash too, against all lists decoded:
   at most 28 of 393231 bytes differ, where solid parts of one depth come in another order
 - 24 lists of one or two batches still change in nearly every frame (a texture that moves) and are decoded
+- The same fight with the sound in real time: 20.0-20.3 ms (full speed) in nine of eleven parts, the output never ran dry. Not in passes 3251-3500 and 3501-3750,
+  averages 24.2 and 21.7: a volley of fire, columns of explosions and a building that breaks, 2000-3100 draws in the worst frames, 13 new textures in one of them
+  (58 ms). A shorter burst at 4895-4902: 29 ms on core 1
+- The GPU alone takes 12.5-13.9 ms there. On core 0 the largest part is the walk over the city's 1790 parts (953 view tests, all by the last order): 14.5 % of
+  the samples. It has no name of its own in the sampler and counts for its caller, `fn_00450990`
 
 ## Sound on core 2
 

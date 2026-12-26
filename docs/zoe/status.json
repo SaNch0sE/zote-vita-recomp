@@ -4,7 +4,7 @@
   {"group": "Program", "name": "Translation of all 6,823 functions and the VU0 program", "state": "done", "note": ""},
   {"group": "Program", "name": "PC test build", "state": "done", "note": "boots, menu, first level's scenes, first fight, training menu, free flight in the hangar, pause"},
   {"group": "Program", "name": "Same results on the Vita as on the PC", "state": "partial", "note": "with drawing and sound (`--snd 0`): every state compared is equal, up to pass 4751 (first level and first fight)"},
-  {"group": "Program", "name": "Tempest fight reached and timed", "state": "done", "note": "played by hand up to it; `--stage 1b42` starts there; 16.5-22.8 ms per pass (medians of parts, 2026-12-27)"},
+  {"group": "Program", "name": "Tempest fight reached and timed", "state": "done", "note": "played by hand up to it; `--stage 1b42` starts there; full speed with sound in nine of eleven parts (2026-12-27)"},
   {"group": "Program", "name": "USA version", "state": "todo", "note": "after PAL"},
   {"group": "Program", "name": "Collisions with walls", "state": "done", "note": "since 2026-12-26: VU0 flags; first fight checked on the PC and the Vita"},
   {"group": "Picture", "name": "Exact reference renderer (PC)", "state": "done", "note": "to compare with"},
@@ -60,4 +60,5 @@
   ["2026-12-26", "first fight outside, passes 10501-12500, 16:9, a load as large as the sound", "whole update", "95 % under 23.5 to 21.9 ms, median 18.2 to 18.3; explosion (12252-12255) 29.0-34.5 to 24.0-30.4", "a571579 to 6114782: sound on core 3, drawing shared by cores 1 and 2"],
   ["2026-12-26", "pause menu outside", "whole update", "21.2 to 16.6 ms", "2d15ea2: its map is kept"],
   ["2026-12-26", "start of the app", "until the first logo", "14.7 to 2.6 s, with a loading picture", "c1b6a8d, 0840a6f"],
-  ["2026-12-27", "Tempest fight, passes 4501-5500, 16:9, core 2 as busy as with sound", "whole update", "33-35.5 to 16.5-20.8 ms", "medians; what is hit flashes, and is kept all the same"]]}
+  ["2026-12-27", "Tempest fight, passes 4501-5500, 16:9, core 2 as busy as with sound", "whole update", "33-35.5 to 16.5-20.8 ms", "medians; what is hit flashes, and is kept all the same"],
+  ["2026-12-27", "the same fight with sound in real time, passes 2751-5500", "whole update", "20.0-20.6 ms (full speed) but for 24.2 and 21.7 in passes 3251-3750", "averages; explosions and a building that breaks"]]}
