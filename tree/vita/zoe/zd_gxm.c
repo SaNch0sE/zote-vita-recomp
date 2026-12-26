@@ -211,7 +211,7 @@ static Vs *vertex_program(unsigned key)
 }
 
 /* fragment programs: TEX 1, TEXALPHA 2, TEST 4 8, FOG 16, FIXED 32 */
-static struct { int tried; const SceGxmProgram *gxp; SceGxmShaderPatcherId id; const SceGxmProgramParameter *fog, *test, *tex; } fss[64];
+static struct { int tried; const SceGxmProgram *gxp; SceGxmShaderPatcherId id; const SceGxmProgramParameter *fog, *test; unsigned unit; } fss[64];
 static struct { uint32_t key; SceGxmFragmentProgram *fp; } fps[512];
 static unsigned nfp;
 enum { B_NONE, B_LERP, B_ADD, B_ADD_DEST, B_SUB, B_SCALE, B_MASKED };
@@ -232,7 +232,8 @@ static SceGxmFragmentProgram *fragment_program(unsigned fk, unsigned blend, unsi
         if (fss[fk].gxp) {
             fss[fk].fog = sceGxmProgramFindParameterByName(fss[fk].gxp, "uFog");
             fss[fk].test = sceGxmProgramFindParameterByName(fss[fk].gxp, "uTest");
-            fss[fk].tex = sceGxmProgramFindParameterByName(fss[fk].gxp, "tex");
+            const SceGxmProgramParameter *tex = sceGxmProgramFindParameterByName(fss[fk].gxp, "tex");
+            fss[fk].unit = tex ? sceGxmProgramParameterGetResourceIndex(tex) : 0;
         }
     }
     SceGxmFragmentProgram *fp = NULL;
@@ -512,12 +513,18 @@ static void one_pass(const ZdDraw *d, Vs *v, unsigned vkey, const Tx *t, const P
         SceGxmTexture g;
         if (gxvi_tex(tex, &g) == 0) {
             /* GS wrap: 0 repeat, 1 clamp, 2 clamp to a region, 3 repeat a region */
+            static struct { SceGxmTexture from, g; const Pal *pal; int tmode; } kept_g[512];
+            uint32_t m = ((uint32_t)tex * 0x9E3779B1u ^ (uint32_t)(uintptr_t)pal * 0x85EBCA6Bu ^ (uint32_t)tmode * 0xC2B2AE35u) >> 23;
+            if (kept_g[m].pal != pal || kept_g[m].tmode != tmode || memcmp(&kept_g[m].from, &g, sizeof g)) {
+            kept_g[m].from = g; kept_g[m].pal = pal; kept_g[m].tmode = tmode;
             static const SceGxmTextureAddrMode A[4] = {SCE_GXM_TEXTURE_ADDR_REPEAT, SCE_GXM_TEXTURE_ADDR_CLAMP, SCE_GXM_TEXTURE_ADDR_CLAMP, SCE_GXM_TEXTURE_ADDR_REPEAT};
             SceGxmTextureFilter f = d->tex1 >> 5 & 1 ? SCE_GXM_TEXTURE_FILTER_LINEAR : SCE_GXM_TEXTURE_FILTER_POINT;
             sceGxmTextureSetMinFilter(&g, f); sceGxmTextureSetMagFilter(&g, f);
             if (pal) sceGxmTextureSetPalette(&g, pal_mem[pal - pals]);
             sceGxmTextureSetUAddrMode(&g, A[d->clamp & 3]); sceGxmTextureSetVAddrMode(&g, A[d->clamp >> 2 & 3]);
-            sceGxmSetFragmentTexture(ctx, fss[p->fk].tex ? sceGxmProgramParameterGetResourceIndex(fss[p->fk].tex) : 0, &g);
+            kept_g[m].g = g;
+            }
+            sceGxmSetFragmentTexture(ctx, fss[p->fk].unit, &kept_g[m].g);
         }
     }
     if (!C.valid || C.zfunc != p->zfunc) sceGxmSetFrontDepthFunc(ctx, (SceGxmDepthFunc)p->zfunc);
