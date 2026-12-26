@@ -93,6 +93,7 @@ Found by running the PC build and reading the modules on the disc. Addresses are
 - Meanwhile `tree/vita/zoe/zoe_load.h` is shown, shapes only; `docs/zoe/scripts/loadpic.c` draws it on the PC. The graphics start before the program is read
 - The LiveArea's pictures are drawn with the same shapes: `docs/zoe/scripts/livearea.py` makes `tree/vita/zoe/livearea/*.png`, and `build.py --draw zoe` packs them.
   What the Vita shows before the program runs (`pic0`) is the loading picture at its start
+- The Vita keeps an app's page when it is installed again: after a change of the pictures raise `content-rev` in `livearea/template.xml`
 
 ## Testing on the PC
 - `--timing 250` logs the real time per main-loop pass and hashes of the guest memory. The same input gives the same hashes

@@ -157,8 +157,12 @@ def main():
     app = {"title": a.title, "title_id": a.title_id, "app_ver": "01.00", "version": "01.00", "category": "gd",
            "content_id": "EP9000-%s_00-PS2RCBARE0000000" % a.title_id}
     vpk = os.path.join(out, "bare.vpk")
-    art = os.path.join(VITA, a.draw or "", "livearea")     # the pack's own LiveArea pictures, if its back end has them
-    art = {k: os.path.join(art, k + ".png") for k in package.SIZES if a.draw and os.path.exists(os.path.join(art, k + ".png"))}
+    art = {}
+    if a.draw:                                           # the pack's own LiveArea, if its back end has one
+        for slot, name in package.MEMBERS.items():
+            f = os.path.join(VITA, a.draw, "livearea", os.path.basename(name))
+            if os.path.exists(f):
+                art[slot] = f
     package.build_vpk(sdk, eboot, app, art, vpk, os.path.join(out, "pkg"), log)
     subprocess.run([sdk.tool("arm-vita-eabi-size"), elf])
     print("%s: %d bytes" % (os.path.basename(vpk), os.path.getsize(vpk)))

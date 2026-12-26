@@ -140,9 +140,11 @@ def build_vpk(sdk, eboot, app, assets, out_vpk, workdir, log):
             default_art(slot, src)
         check_png(src, slot)
         files.append((src, MEMBERS[slot]))
-    tpl = os.path.join(workdir, "template.xml")
-    with open(tpl, "w", encoding="utf-8", newline="\n") as f:
-        f.write(TEMPLATE)
+    tpl = assets.get("template")
+    if tpl is None:
+        tpl = os.path.join(workdir, "template.xml")
+        with open(tpl, "w", encoding="utf-8", newline="\n") as f:
+            f.write(TEMPLATE)
     files.append((tpl, MEMBERS["template"]))
     if os.path.exists(out_vpk):
         os.remove(out_vpk)

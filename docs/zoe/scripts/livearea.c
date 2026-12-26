@@ -101,17 +101,19 @@ int main(int n, char **a)
         word("ZOE", 71, 53, 38, 28, 6, 50, LIGHT);
     } else if (!strcmp(s, "bg")) {
         W = 840; H = 500;
-        zl_box(quad, NULL, 0, 96, 840, 1, ZL_FAINT, ZL_DARK); zl_box(quad, NULL, 0, 452, 840, 1, ZL_DARK, ZL_FAINT);
+        /* the Vita puts its round buttons over x 270-570, y 0-63, the page's corner over 765-840, 0-70, the gate over 275-565, 134-302 */
+        zl_box(quad, NULL, 0, 60, 840, 1, ZL_FAINT, ZL_DARK); zl_box(quad, NULL, 0, 402, 840, 1, ZL_DARK, ZL_FAINT);
         zl_box(quad, NULL, 120, 0, 1, 500, ZL_FAINT, ZL_FAINT); zl_box(quad, NULL, 720, 0, 1, 500, ZL_FAINT, ZL_FAINT);
-        map(420, 300, 46, .5f);
-        zl_box(quad, NULL, 0, 0, 840, 112, ZL(0, 0, 0), ZL(0, 0, 0)); zl_box(quad, NULL, 0, 458, 840, 42, ZL(0, 0, 0), ZL(0, 0, 0));
-        frame(40, 112, 760, 348, 3, 10);
-        word("ZONE OF THE ENDERS", 42, 44, 30, 28, 4.4f, 42.7f, LIGHT);
-        word("VITA", 42, 474, 13, 12, 2, 19, GREY);
+        map(420, 232, 44, .5f);
+        zl_box(quad, NULL, 0, 0, 840, 78, ZL(0, 0, 0), ZL(0, 0, 0)); zl_box(quad, NULL, 0, 386, 840, 114, ZL(0, 0, 0), ZL(0, 0, 0));
+        zl_box(quad, NULL, 0, 402, 840, 1, ZL_DARK, ZL_FAINT); zl_box(quad, NULL, 120, 386, 1, 114, ZL_FAINT, ZL_FAINT); zl_box(quad, NULL, 720, 386, 1, 114, ZL_FAINT, ZL_FAINT);
+        frame(40, 78, 760, 308, 3, 10);
+        word("ZONE OF THE ENDERS", 42, 416, 30, 28, 4.4f, 42.7f, LIGHT);
+        word("VITA", 42, 466, 13, 12, 2, 19, GREY);
         /* a gauge at the bottom right, as beside the menus */
-        zl_box(quad, NULL, 480, 480, 120, 1, ZL_FAINT, ZL_GREEN);
-        zl_frame(quad, NULL, 600, 472, 200, 16, 2, ZL_GREEN); zl_box(quad, NULL, 606, 477, 150, 6, ZL(0x0C, 0x5A, 0x36), ZL_GREEN);
-        zl_box(quad, NULL, 600, 472, 4, 16, ZL_GREEN, ZL_GREEN); zl_box(quad, NULL, 796, 472, 4, 16, ZL_GREEN, ZL_GREEN);
+        zl_box(quad, NULL, 480, 472, 120, 1, ZL_FAINT, ZL_GREEN);
+        zl_frame(quad, NULL, 600, 464, 200, 16, 2, ZL_GREEN); zl_box(quad, NULL, 606, 469, 150, 6, ZL(0x0C, 0x5A, 0x36), ZL_GREEN);
+        zl_box(quad, NULL, 600, 464, 4, 16, ZL_GREEN, ZL_GREEN); zl_box(quad, NULL, 796, 464, 4, 16, ZL_GREEN, ZL_GREEN);
     } else return fprintf(stderr, "livearea icon0|bg|startup|pic0\n"), 2;
     printf("P6 %d %d 255\n", W, H);
     for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) for (int k = 0; k < 3; k++) {
