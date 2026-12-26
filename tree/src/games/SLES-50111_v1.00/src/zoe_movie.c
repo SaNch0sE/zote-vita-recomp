@@ -25,6 +25,7 @@ static int open_state;                                   /* 0 not tried yet, 1 d
 static uint64_t key;
 static uint32_t player;                                  /* the sceMpeg that asks for data */
 static uint32_t bytes, headers, served, last4;           /* of the MPEG-2 stream: read, picture headers seen, pictures given out */
+static uint32_t decoded;                                 /* ... and taken from the file */
 static uint32_t begins[1024];                            /* guest addresses of the last picture headers */
 static int ended;
 static struct { uint32_t movies, pictures, missing; } stat;
@@ -43,7 +44,7 @@ static void forget(void)
     if (served) LOG("movie: closed after %u pictures\n", served);
     close_movie();
     key = 0xCBF29CE484222325ull;
-    bytes = headers = served = ended = 0;
+    bytes = headers = served = decoded = ended = 0;
     last4 = 0xFFFFFFFFu;
 }
 
@@ -120,18 +121,22 @@ HLE_FN(sceMpegGetPicture)                                /* (sceMpeg, picture, b
     sw_(own, 0);
     player = mp;
     /* a picture is complete when the next one begins; with the last one the game wants to hear that it was the last */
-    while (!ended && (headers < served + 2 || bytes < KEY_BYTES))
+    while (!ended && headers < served + 2)
         if (!callback(c, own, 1)) hle_wait_vsync();
     if (served < headers) hle_mem_write(c, IPU_READS_AT, 4, begins[served % 1024]);
     callback(c, own, 5);
     uint32_t n = blocks * 1024u;
     uint8_t *p = gptr(to, n);
-    if (!open_state) open_state = open_movie();
-    if (open_state > 0 && (movie.w * movie.h * 4 != n || served >= movie.n || zoe_movie_dec_picture(p))) {
-        LOG("movie: no picture %u\n", served);
-        close_movie();
-        open_state = -1;
-    }
+    if (!open_state && (ended || bytes >= KEY_BYTES)) open_state = open_movie();
+    if (!open_state)                                     /* which file is not known yet, and a movie that does not begin within 50 passes is
+                                                          * given up (0x4397E0). Only one is that slow, and it begins with 2 s of this colour */
+        for (uint32_t i = 0; i < n; i += 4) sw_(to + i, 0x80090909u);
+    for (int two = 0; open_state > 0 && two < 2 && decoded <= served; two++, decoded++)      /* two at a time until it is level */
+        if (movie.w * movie.h * 4 != n || served >= movie.n || zoe_movie_dec_picture(p)) {
+            LOG("movie: no picture %u\n", served);
+            close_movie();
+            open_state = -1;
+        }
     if (open_state < 0) {
         stat.missing++;
         for (uint32_t i = 0; i < n; i += 4) sw_(to + i, 0x80000000u);

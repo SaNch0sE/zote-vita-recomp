@@ -43,6 +43,9 @@ Found by running the PC build and reading the modules on the disc. Addresses are
 - The game has two buffers for pictures and fills one again as soon as its upload is reported done, which is at once. Core 1 reads it later:
   the lower half showed the next picture but one. Now the game's thread waits for core 1 before a picture goes in (about 1 ms each); the log
   says so if halves differ
+- A movie, voice or subtitle that has not begun after 50 passes without a disc read is given up (0x4397E0, state 9 at +36). The movie after
+  the opening of a new game starts with 2 s of one dark colour, and its first 16 KB, which name the file, take longer than that: the
+  screen stayed dark for good. Until the name is known the game now gets pictures of that colour, then the file catches up, two at a time
 - The decoder keeps five pictures back: the first units give none, and the last five never come. The one before them stays for that 0.2 s
 - The player's thread (0x435C68) calls its step function over and over, 730,000 times a frame when each turn counts 8 cycles: it is in
   `wait_loops`, as are its two waits for the DMA. Before: 107 ms a pass on the Vita. Now 20.0 (50 passes a second), cores at 10 to 20 %
