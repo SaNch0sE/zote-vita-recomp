@@ -2,9 +2,9 @@
 
 *Updated 2026-12-26. Made from `status.json` by `scripts/status.py`.*
 
-The game runs on a real Vita (test build) up to the first fight and draws the title menu and that fight. Much too slow yet, no sound, no real controls; nothing to install.
+The game runs on a real Vita (test build) up to the first fight and draws the title menu and that fight. With sound. At or near full speed (50 fps) in the places tried so far; no real controls, no movies; nothing to install.
 
-**6 of 21 areas done, 5 in progress, 10 to do.** Areas are not equal in size, so this is no percentage of the work.
+**6 of 21 areas done, 6 in progress, 9 to do.** Areas are not equal in size, so this is no percentage of the work.
 
 ## Program
 
@@ -12,7 +12,7 @@ The game runs on a real Vita (test build) up to the first fight and draws the ti
 | --- | --- | --- |
 | Translation of all 6,823 functions and the VU0 program | ✅ done |  |
 | PC test build | ✅ done | boots, menu, first level's scenes, first fight, next area |
-| Same results on the Vita as on the PC | 🔶 in progress | checked without drawing; not yet again with it |
+| Same results on the Vita as on the PC | 🔶 in progress | with drawing and sound (`--snd 0`): 17 of 17 states equal up to pass 4251, the first level; later scenes not checked |
 | Tempest fight reached and timed | ⬜ to do |  |
 | USA version | ⬜ to do | after PAL |
 
@@ -41,7 +41,7 @@ The game runs on a real Vita (test build) up to the first fight and draws the ti
 
 | Area | State | Notes |
 | --- | --- | --- |
-| Sound | ⬜ to do |  |
+| Sound | 🔶 in progress | music, effects, speech on the Vita, not yet judged by ear; not there: noise, pitch modulation, raw PCM streams |
 | Controls | ⬜ to do | layout chosen, see 04-controls.md; tests use scripted input |
 | Saves | 🔶 in progress | memory card as files, not tried by hand |
 | Movies | ⬜ to do | skipped |
@@ -69,4 +69,8 @@ The game runs on a real Vita (test build) up to the first fight and draws the ti
 | 2026-12-26 | first level, passes 3000-3500 | whole update | 19.5-21.9 ms (was 24.9-26.6) | medians |
 | 2026-12-26 | fight, passes 4500-5250 | whole update | 16.2-20.7 ms | medians |
 | 2026-12-26 | cockpit scene, passes 5250-6250 | whole update | 13.4-14.0 ms | medians |
+| 2026-12-26 | title and scenes, passes 1-3000, with sound | whole update | 20.0 ms, paced | medians |
+| 2026-12-26 | first level, passes 3000-4500, with sound | whole update | 20.0-25.5 ms, paced | medians; other scripted input than above |
+| 2026-12-26 | fight and cockpit, passes 4500-6250, with sound | whole update | 20.0-20.2 ms, paced | medians |
+| 2026-12-26 | menu to cockpit, passes 1-6360 | sound, core 2 | 1.2 ms per 5 ms on average, 3.4 at most | never ran dry |
 | 2026-12-25 | first level, passes 3001-4250, nothing drawn | core 0 | 10.4 to 13.5 ms | medians |

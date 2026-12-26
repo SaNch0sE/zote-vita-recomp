@@ -9,8 +9,22 @@ Found by running the PC build and reading the modules on the disc. Addresses are
 - No SIF RPC for the game's own modules: SIF commands plus status blocks in EE memory. Disc service and stream clock:
   comments in `src/zoe_jsif.c`
 - Sound status block, 32 bytes, sent every 5 ms (IOP_MAIN 0x1000): +4 flags, +12 bytes played per channel, +20 ticks of
-  5 ms played
+  5 ms played. Flags: 0x80000000 set by the game with every command and gone when the driver has taken it; 0x2000 a
+  stream block is being fetched, 0x40 a stream plays, 0x4000 a bank is being loaded
 - `sent - played` below 18 KB makes the game send the next 16 KB; cutscene frames also follow the +20 clock
+
+## Sound
+- The game's own driver, `IOP_MAIN.IRX` (module "SOUND"), is translated to C like the game and runs unchanged on the IOP
+  runtime (`src/zoe_sound.c`); no code of it is in this repository. Its clock is a 5 ms hardware timer = 240 samples
+- Commands: one word, through JSIFMAN. `00...` effect, `01...` music and banks, `C0...` load a bank from a disc sector,
+  `F2` stream size / 16, `F3` address / 16 of the next 16 KB, `F4` open a stream (channels, rate), `FA` volumes, `FF` control
+- JSIFMAN functions it uses: 4 command handler, 9 (EE, IOP, bytes) IOP to EE, 17 (IOP, EE, bytes) EE to IOP, 12 release
+- SPU2: 4-point interpolation, effect sends and the "hall" reverb (`tree/src/audio`). Not there: noise, pitch modulation, raw
+  PCM streams (logged if the game ever starts one; not seen yet)
+- Two clocks. In step with the game's time (PC, and `--snd 0` on the Vita): runs repeat bit for bit, `--snd-wav FILE` keeps
+  the sound. Real time (Vita, the default): threads on core 2, `tree/vita/zoe/zoe_snd_vita.c`; the game is then paced
+- The driver's loading times are now real, so scenes start a little later than before 2026-12-26: scripted input has to follow
+- A movie that is not skipped stops after some seconds (17 blocks of sound in one test): there is no video decoder yet, and the game waits for the picture
 
 ## Stages
 - 0x20E678 changes the stage: name buffers 0x48FCE0 (current), 0x48FD00 (before), 0x48FD20 (next). File lists per stage at

@@ -88,6 +88,13 @@ First level, passes 3000-3500, 444 MHz; `--draw 2` logs what the thread is doing
 - The game sends about 200 lists a frame, all at once. Core 1 is woken only when it sleeps: 1 ms a pass on both cores
 - What a function costs may be somewhere else: the sampler counts a native helper for its caller unless it has a name of its own
 
+## Sound on core 2
+
+- 70 s up to the first level: 0.8 ms per 5 ms step on average, 2.8 at most. 126 s with the fight and the cockpit: 1.2 and 3.4 ms,
+  37 voices. 30 ms are kept ready; the output never ran dry
+- It comes before the checks for core 1 there. What that costs the drawing is not measured: real-time runs do not repeat exactly
+- Speed tests use `--snd 0`: not paced, repeatable; the driver then runs on core 0, without mixing
+
 ## The GPU
 
 First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.

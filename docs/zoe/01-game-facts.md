@@ -34,9 +34,7 @@
 
 ## Sound and streaming
 - `IOP_MAIN.IRX` (189 KB) = Konami sound driver; `JSIFMAN` = messaging; `CDBIOS` = disc
-- `JSIFMAN` imports sifcmd 4, 8, 10, 12, 13 and sifman 7, 8 [scan]. PS2RC's IOP runtime only has the RPC part of sifcmd.
-  `IOP_MAIN` uses just 4 `jsifman` functions, so replacing JSIFMAN at that boundary looks cheapest
-- `IOP_MAIN` also imports timrman 4, 7, 11, 16; PS2RC lacks 7, 11 and 16 [scan]
+- `IOP_MAIN` runs translated; the four `jsifman` functions it uses are our own code: 05-runtime.md, "Sound"
 - `.pss` files also carry voice and cutscene camera/motion data [ZR], so they cannot just be skipped. PS2RC drops
   IPU (video decoder) data: a movie decoder is needed
 
