@@ -4,9 +4,9 @@
  * (counter-based rate model of the hardware: psx-spx "SPU Envelope", same model as current PCSX2), the SPU2 IRQ on an
  * address, and a stereo s16 mix at 48 kHz (native) or 44.1 kHz (linear resampling of the mix).
  *
- * Not modelled (unused by the driver it was written for): reverb, noise, pitch modulation, external input,
- * per-core effect sends, the key-on delay, the decoder FIFO run-ahead of NAX. Interpolation is linear (0) or nearest
- * (1); the hardware's 4-tap Gaussian filter is an open item.
+ * Not modelled: noise, pitch modulation, external input, the key-on delay, the decoder FIFO run-ahead of NAX.
+ * Interpolation is linear (0), nearest (1) or the hardware's 4-tap Gaussian filter (2). With `rev` set (see
+ * spu2_set_core) also the effect sends, the reverb units and the volumes of the two cores.
  *
  * Header + one C file, C99, no libc calls (the render path is meant to be portable to the PSP Media Engine).
  * Not thread-safe: the platform serialises the IOP model (register writes) and the renderer.
@@ -15,6 +15,7 @@
 #define SPU2_LITE_H
 
 #include <stdint.h>
+#include "spu2_reverb.h"
 
 #define SPU2_RAM_SIZE     0x200000u
 #define SPU2_VOICES       48
@@ -23,7 +24,9 @@
 #define SPU2_BLOCK_FRAMES 256u         /* internal 48 kHz block */
 
 enum { SPU2_ENV_ATTACK, SPU2_ENV_DECAY, SPU2_ENV_SUSTAIN, SPU2_ENV_RELEASE, SPU2_ENV_STOPPED };
-enum { SPU2_INTERP_LINEAR = 0, SPU2_INTERP_NEAREST = 1 };
+enum { SPU2_INTERP_LINEAR = 0, SPU2_INTERP_NEAREST = 1, SPU2_INTERP_GAUSS = 2 };
+enum { SPU2_CORE_MVOLL = 0x09, SPU2_CORE_MVOLR = 0x0A, SPU2_CORE_EVOLL = 0x0B, SPU2_CORE_EVOLR = 0x0C, SPU2_CORE_VMIXEL = 0x19,
+       SPU2_CORE_VMIXER = 0x1B };        /* libsd's numbers of the core registers used here */
 
 typedef struct Spu2Vol {
     uint16_t reg;                      /* last register write */
@@ -50,6 +53,7 @@ typedef struct Spu2Voice {
     int32_t s_prev, s_cur;             /* the two most recent samples */
     int32_t h1, h2;                    /* ADPCM predictor history */
     int16_t dec[28];
+    int16_t line[32];                  /* Gaussian filter: the 4 samples consumed last before this block, then dec[] */
 } Spu2Voice;
 
 typedef struct Spu2 {
@@ -60,6 +64,9 @@ typedef struct Spu2 {
     uint8_t irq_enable, irq_latched;
     int interp;
     int32_t mvol;                      /* master volume level (both cores: MVOL 0x3FFF) */
+    Spu2Reverb *rev;                   /* 2 reverb units, owned by the platform; 0: neither effects nor core volumes */
+    uint32_t vmixe[2][2];              /* [core][L/R]: the voices that also go to the reverb */
+    int32_t core_mvol[2][2], evol[2][2];
     /* IOP hardware timer emulation: callback every timer_period ticks of the 48 kHz clock */
     void (*timer_cb)(void *user);
     void *timer_user;
@@ -102,6 +109,7 @@ void spu2_key_on(Spu2 *s, unsigned core, uint32_t mask24);
 void spu2_key_off(Spu2 *s, unsigned core, uint32_t mask24);
 void spu2_set_irq(Spu2 *s, uint32_t byte_addr, int enable);
 int spu2_irq_take(Spu2 *s);
+void spu2_set_core(Spu2 *s, unsigned core, unsigned id, uint32_t value);        /* SPU2_CORE_* */
 
 /* rendering */
 void spu2_render48(Spu2 *s, int16_t *out, uint32_t frames);   /* out may be 0 (advance only) */

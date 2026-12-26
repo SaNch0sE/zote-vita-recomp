@@ -262,6 +262,8 @@ static void select_quiet(const Spu2 *s, uint8_t *quiet)
 }
 /* ------------------------------------------------------------------ registers */
 
+static void gauss_init(void);
+
 void spu2_init(Spu2 *s, uint8_t *ram)
 {
     uint8_t *p = (uint8_t *)s;
@@ -269,7 +271,9 @@ void spu2_init(Spu2 *s, uint8_t *ram)
     s->ram = ram;
     s->mvol = spu2_vol_fixed(0x3FFF);
     s->interp = SPU2_INTERP_LINEAR;
+    gauss_init();
     s->rs_frac = 0x10000u;
+    for (unsigned c = 0; c < 2; c++) s->core_mvol[c][0] = s->core_mvol[c][1] = s->mvol;
     /* the silent looping block LSAX is parked on (flags loop end | repeat | loop start) */
     for (unsigned i = 0; i < 16; i++) ram[PARK + i] = 0;
     ram[PARK + 1] = FLAG_LOOP_END | FLAG_REPEAT | FLAG_LOOP_START;
@@ -331,8 +335,10 @@ void spu2_key_on(Spu2 *s, unsigned core, uint32_t mask)
         v->counter = 0;
         v->s_prev = v->s_cur = 0;
         v->h1 = v->h2 = 0;
+        for (unsigned k = 0; k < 4; k++) v->line[k] = 0;
         s->endx &= ~((uint64_t)1 << vi);
         enter_block(s, v, v->ssa);
+        for (unsigned k = 0; k < 28; k++) v->line[4 + k] = v->dec[k];
     }
 }
 
@@ -370,6 +376,18 @@ int spu2_irq_take(Spu2 *s)
     int r = s->irq_latched;
     s->irq_latched = 0;
     return r;
+}
+
+void spu2_set_core(Spu2 *s, unsigned core, unsigned id, uint32_t value)
+{
+    core &= 1u;
+    switch (id) {
+    case SPU2_CORE_MVOLL: case SPU2_CORE_MVOLR: s->core_mvol[core][id - SPU2_CORE_MVOLL] = spu2_vol_fixed((uint16_t)value); break;
+    case SPU2_CORE_EVOLL: case SPU2_CORE_EVOLR: s->evol[core][id - SPU2_CORE_EVOLL] = (int16_t)value; break;
+    case SPU2_CORE_VMIXEL: s->vmixe[core][0] = value; break;
+    case SPU2_CORE_VMIXER: s->vmixe[core][1] = value; break;
+    default: break;
+    }
 }
 
 uint32_t spu2_sounding(const Spu2 *s)
@@ -714,12 +732,158 @@ static void x_quiet_ticks(Spu2Voice *v, uint32_t n)
     v->env = env; v->env_counter = ecnt; v->phase = (uint8_t)phase;
 }
 
+/* ------------------------------------------------------------------ the hardware's interpolation
+ * Position and envelope of a voice do not depend on each other except where an end flag stops it, so a block is done in
+ * two steps: resample (through the 4-tap Gaussian filter), then envelope, volumes and sum. */
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+#include <arm_neon.h>
+#define SPU2_NEON 1
+#endif
+#include <math.h>
+
+static int16_t gauss[256][4];                                 /* weights of the 4 samples, the oldest first */
+
+/* close to the table in the chip, not a copy: a windowed sinc, each 4 weights together 0x7F80 (+-1). Where it was compared
+ * with the values psx-spx lists (both ends) it is up to 2 units off */
+static void gauss_init(void)
+{
+    double t[512];
+    for (int n = 0; n < 512; n++) {
+        double k = 0.5 + n, pi = 3.14159265358979323846;
+        t[511 - n] = sin(pi * k * 2.048 / 1024) * ((cos(pi * k * 2 / 1023) - 1) * 0.5 + (cos(pi * k * 4 / 1023) - 1) * 0.08 + 1) / k;
+    }
+    for (int i = 0; i < 256; i++) {
+        double w[4] = {t[255 - i], t[511 - i], t[256 + i], t[i]}, sum = w[0] + w[1] + w[2] + w[3];
+        for (int k = 0; k < 4; k++) gauss[i][k] = (int16_t)floor(w[k] * 0x7F80 / sum + 0.5);
+    }
+}
+
+/* n samples of a sounding voice; returns how many come before an end flag stops it. The position always moves by n. */
+static uint32_t gauss_resample(Spu2 *s, Spu2Voice *v, unsigned vi, int16_t *o, uint32_t n, uint32_t pitch)
+{
+    uint32_t counter = v->counter, idx = v->idx;
+    for (uint32_t i = 0; i < n; i++) {
+#ifdef SPU2_NEON
+        int32x4_t m = vmull_s16(vld1_s16(v->line + idx), vld1_s16(gauss[counter >> 4]));
+        int32x2_t a = vpadd_s32(vget_low_s32(m), vget_high_s32(m));
+        o[i] = (int16_t)(vget_lane_s32(vpadd_s32(a, a), 0) >> 15);
+#else
+        const int16_t *l = v->line + idx, *g = gauss[counter >> 4];
+        o[i] = (int16_t)((l[0] * g[0] + l[1] * g[1] + l[2] * g[2] + l[3] * g[3]) >> 15);
+#endif
+        counter += pitch;
+        idx += counter >> 12;
+        counter &= 0xFFFu;
+        while (idx >= 28) {
+            idx -= 28;
+            v->idx = 28;
+            end_of_block(s, v, vi);
+            if (v->phase >= SPU2_ENV_STOPPED) {
+                uint32_t total = counter + pitch * (n - 1 - i);
+                v->counter = total & 0xFFFu;
+                skip(s, v, vi, idx + (total >> 12));
+                return i + 1;
+            }
+            for (unsigned k = 0; k < 4; k++) v->line[k] = v->line[28 + k];
+            for (unsigned k = 0; k < 28; k++) v->line[4 + k] = v->dec[k];
+            idx += v->idx;
+        }
+    }
+    v->counter = counter;
+    v->idx = (uint8_t)idx;
+    return n;
+}
+
+static void gauss_mix(const int16_t *o, int32_t *al, int32_t *ar, uint32_t n, int32_t env, int32_t gl, int32_t gr)
+{
+    uint32_t i = 0;
+#ifdef SPU2_NEON
+    const int16x4_t e = vdup_n_s16((int16_t)env), l = vdup_n_s16((int16_t)gl), r = vdup_n_s16((int16_t)gr);
+    for (; i + 8 <= n; i += 8) {
+        int16x8_t x = vld1q_s16(o + i);
+        int16x4_t a = vshrn_n_s32(vmull_s16(vget_low_s16(x), e), 15), b = vshrn_n_s32(vmull_s16(vget_high_s16(x), e), 15);
+        vst1q_s32(al + i, vsraq_n_s32(vld1q_s32(al + i), vmull_s16(a, l), 15));
+        vst1q_s32(al + i + 4, vsraq_n_s32(vld1q_s32(al + i + 4), vmull_s16(b, l), 15));
+        vst1q_s32(ar + i, vsraq_n_s32(vld1q_s32(ar + i), vmull_s16(a, r), 15));
+        vst1q_s32(ar + i + 4, vsraq_n_s32(vld1q_s32(ar + i + 4), vmull_s16(b, r), 15));
+    }
+#endif
+    for (; i < n; i++) {
+        int32_t x = (o[i] * env) >> 15;
+        al[i] += (x * gl) >> 15;
+        ar[i] += (x * gr) >> 15;
+    }
+}
+
+static void gauss_voice(Spu2 *s, Spu2Voice *v, unsigned vi, int32_t *al, int32_t *ar, uint32_t n, uint32_t pitch)
+{
+    int16_t o[SPU2_BLOCK_FRAMES];
+    XVolP pl, pr;
+    XEnvP pe;
+    xvol_init(&pl, v->vl.reg);
+    xvol_init(&pr, v->vr.reg);
+    xenv_init(&pe, v);
+    int phase = v->phase;
+    int32_t vl = v->vl.value, vr = v->vr.value, env = v->env;
+    uint32_t cl = v->vl.counter, cr = v->vr.counter, ecnt = v->env_counter;
+    const uint32_t m = gauss_resample(s, v, vi, o, n, pitch);
+    const int ended = v->phase >= SPU2_ENV_STOPPED, still = !pl.sweep && !pr.sweep && !((v->adsr2 >> 14) & 1);
+    uint32_t i = 0;
+    while (i < m) {
+        if (still && phase == SPU2_ENV_SUSTAIN && env == 0x7FFF) {     /* nothing changes any more */
+            gauss_mix(o + i, al + i, ar + i, m - i, env, vl, vr);
+            v->env_counter = ecnt;
+            env_counter_advance(v, xenv_cinc(&pe, env), m - i);
+            ecnt = v->env_counter;
+            i = m;
+            break;
+        }
+        if (pl.sweep) xvol_tick(&pl, &vl, &cl);
+        if (pr.sweep) xvol_tick(&pr, &vr, &cr);
+        int nph = xenv_tick(&pe, phase, &env, &ecnt);
+        gauss_mix(o + i, al + i, ar + i, 1, env, vl, vr);
+        i++;
+        if (nph != phase) {
+            phase = nph;
+            if (phase >= SPU2_ENV_STOPPED) break;
+            v->phase = (uint8_t)phase;
+            xenv_init(&pe, v);
+        }
+        /* no counter fires within the next L ticks: levels and phase stay (as in x_slow_span) */
+        if (phase == SPU2_ENV_SUSTAIN ? env == 0
+                                      : ((!pe.decr && env >= pe.target) || (pe.decr && env <= pe.target))) continue;
+        uint32_t L = m - i, kl = 0, kr = 0, ke = xenv_cinc(&pe, env);
+        if (pl.sweep && (kl = xvol_cinc(&pl, vl)) != 0 && (0x7FFFu - cl) / kl < L) L = (0x7FFFu - cl) / kl;
+        if (pr.sweep && (kr = xvol_cinc(&pr, vr)) != 0 && (0x7FFFu - cr) / kr < L) L = (0x7FFFu - cr) / kr;
+        if ((0x7FFFu - ecnt) / ke < L) L = (0x7FFFu - ecnt) / ke;
+        if (!L) continue;
+        gauss_mix(o + i, al + i, ar + i, L, env, vl, vr);
+        if (pl.sweep) cl += L * kl;
+        if (pr.sweep) cr += L * kr;
+        ecnt += L * ke;
+        i += L;
+    }
+    if (pl.sweep) for (uint32_t k = i; k < n; k++) xvol_tick(&pl, &vl, &cl);    /* the volumes go on without the voice */
+    if (pr.sweep) for (uint32_t k = i; k < n; k++) xvol_tick(&pr, &vr, &cr);
+    v->vl.value = vl; v->vl.counter = cl;
+    v->vr.value = vr; v->vr.counter = cr;
+    v->env_counter = ecnt;
+    v->phase = (uint8_t)phase;
+    v->env = env;
+    if (ended || phase >= SPU2_ENV_STOPPED) voice_stop(v);
+}
+
 static void render_block(Spu2 *s, int16_t *out, uint32_t n)
 {
     int32_t acc[2][2][SPU2_BLOCK_FRAMES];                       /* [core][L/R][frame] */
+    int32_t wet[2][2][SPU2_BLOCK_FRAMES];                       /* the voices that also go to the reverb */
     for (unsigned c = 0; c < 2; c++)
         for (unsigned ch = 0; ch < 2; ch++)
             for (uint32_t i = 0; i < n; i++) acc[c][ch][i] = 0;
+    if (s->rev)
+        for (unsigned c = 0; c < 2; c++)
+            for (unsigned ch = 0; ch < 2; ch++)
+                for (uint32_t i = 0; i < n; i++) wet[c][ch][i] = 0;
     uint32_t sounding = 0;
     const int nearest = s->interp == SPU2_INTERP_NEAREST;
     uint8_t quiet[SPU2_VOICES];
@@ -737,6 +901,14 @@ static void render_block(Spu2 *s, int16_t *out, uint32_t n)
             continue;
         }
         if (v->phase < SPU2_ENV_STOPPED) s->ticks_mixed += n;
+        if (s->rev) {
+            if (s->vmixe[vi / 24][0] >> vi % 24 & 1) al = wet[vi / 24][0];
+            if (s->vmixe[vi / 24][1] >> vi % 24 & 1) ar = wet[vi / 24][1];
+        }
+        if (s->interp == SPU2_INTERP_GAUSS && v->phase < SPU2_ENV_STOPPED) {
+            gauss_voice(s, v, vi, al, ar, n, pitch);
+            continue;
+        }
         while (i < n && v->phase < SPU2_ENV_STOPPED) {
             uint32_t cinc = fast_env_cinc(v);
             if (cinc) {                                          /* constant envelope and volumes */
@@ -776,6 +948,26 @@ static void render_block(Spu2 *s, int16_t *out, uint32_t n)
     if (sounding > s->peak_voices) s->peak_voices = sounding;
     s->clock += n;
     if (!out) return;
+    if (s->rev) {                                               /* core 0 goes through core 1 */
+        for (unsigned c = 0; c < 2; c++) {
+            for (unsigned ch = 0; ch < 2; ch++)
+                for (uint32_t i = 0; i < n; i++) acc[c][ch][i] = clamp16(acc[c][ch][i] + wet[c][ch][i]);
+            spu2_rev_run(&s->rev[c], wet[c][0], wet[c][1], n);
+            for (unsigned ch = 0; ch < 2; ch++) {
+                const int32_t ev = s->evol[c][ch], mv = s->core_mvol[c][ch];
+                for (uint32_t i = 0; i < n; i++) {
+                    int32_t m = acc[c][ch][i] + ((wet[c][ch][i] * ev) >> 15);
+                    if (c) m += acc[0][ch][i];
+                    acc[c][ch][i] = (clamp16(m) * mv) >> 15;
+                }
+            }
+        }
+        for (uint32_t i = 0; i < n; i++) {
+            out[2 * i] = (int16_t)acc[1][0][i];
+            out[2 * i + 1] = (int16_t)acc[1][1][i];
+        }
+        return;
+    }
     for (uint32_t i = 0; i < n; i++) {
         for (unsigned ch = 0; ch < 2; ch++) {
             int32_t m = clamp16(acc[0][ch][i]) + clamp16(acc[1][ch][i]);
