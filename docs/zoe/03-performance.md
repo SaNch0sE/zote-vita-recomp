@@ -115,5 +115,9 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
 - By leaving kinds out in turn, frame by frame in one run (22 ms in all): smoke 9.5, blended models 5, alpha test 3.5 (2 of it the second
   pass), all solid things 6
 - Half of that smoke has alpha 0 at every corner. Draws that change nothing are left out: 21.4 and 22.4 to 14.9 and 18.2 ms
+- Measured again with walls, passes 3751-4000: 24.6 ms. One texture of smoke (64x64, two versions) is 13 of them, what lies under the black
+  bars 3; all other effects together less than 2
+- The bars of a scene are drawn near its end. The tiles the last frame's bars covered are left out until they come; and triangles with alpha
+  0 at all corners, one of them as large as the screen, are left out of their batches: 14.4, 17.5, 24.6 to 12.2, 15.0, 20.9 ms
 - Not done yet: 30 % of the smoke texture, its rim, is empty; an outline of eight corners would leave it out
 - No gain, removed again: textures in the GPU's own (swizzled) order

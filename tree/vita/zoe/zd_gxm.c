@@ -33,7 +33,7 @@ extern const GxvShaderSrc GXV_SHADER_SRC[];              /* gxv_shader_src.c */
 static uint8_t gs_memory[0x400000] __attribute__((aligned(16)));
 uint8_t *zd_gsm = gs_memory;
 
-static struct { unsigned frames, draws, merged, tex_new, pal_new, no_memory, no_program, skipped, unseen, late, outside; unsigned us_wait, us_busy, us_tex; } S;
+static struct { unsigned frames, draws, merged, tex_new, pal_new, no_memory, no_program, skipped, unseen, empty, late, outside; unsigned us_wait, us_busy, us_tex; } S;
 static int alive;
 
 /* ------------------------------------------------------------------ programs */
@@ -500,6 +500,30 @@ static const ZdVertF *placed(const ZdDraw *d, const ZdVertF *v)
     return out;
 }
 
+/* The scenes have black bars, drawn near the end over all that is there. What the last frame's bars covered is left out from the first
+ * draw after the clear until they come, in whole tiles. If they do not come any more, their place is empty for one frame. */
+static struct { int top, bottom, was_top, was_bottom, wanted, on; } bars = {.bottom = 544};     /* rows; the picture lies between them */
+static void bars_clip(int on)
+{
+    flush();
+    if (on) sceGxmSetRegionClip(gxvi_ctx(), SCE_GXM_REGION_CLIP_OUTSIDE, 0, (unsigned)bars.was_top & ~31u, 959, (((unsigned)bars.was_bottom + 31) & ~31u) - 1);
+    else sceGxmSetRegionClip(gxvi_ctx(), SCE_GXM_REGION_CLIP_NONE, 0, 0, 959, 543);
+    bars.on = on; bars.wanted = 0;
+}
+static void bars_look(const ZdVertF *v, uint32_t n)       /* in clip space, quads: does one cover the picture's width at its top or bottom? */
+{
+    int found = 0;
+    for (; n >= 4; n -= 4, v += 4) {
+        const ZdVertF *a = v, *b = v + 3;                /* two corners */
+        float w = a->uv[2], x0 = a->p[0], y0 = a->p[1], x1 = b->p[0], y1 = b->p[1];
+        if (a->c[3] < 128 || b->c[3] < 128 || v[1].c[3] < 128 || v[2].c[3] < 128 || w <= 0 || w != b->uv[2] || x0 > -.99f * w || x1 < .99f * w || y0 < y1) continue;
+        int from = (int)(272.5f - 272 * y0 / w), to = (int)(271.5f - 272 * y1 / w);     /* the rows whose middle is inside, about: tiles are 32 */
+        if (from <= 0 && to < 300) { if (to > bars.top) bars.top = to; found = 1; }
+        else if (to >= 543 && from > 244) { if (from < bars.bottom) bars.bottom = from; found = 1; }
+    }
+    if (found && bars.on) bars_clip(0);
+}
+
 static void one_pass(const ZdDraw *d, Vs *v, unsigned vkey, const Tx *t, const Pal *pal, const Pass *p, const void *verts, const uint16_t *idx)
 {
     zd_at = ZD_AT_STATE;
@@ -666,7 +690,20 @@ void zd_be_draw(const ZdDraw *din, const void *verts, const uint16_t *idx)
         }
         if (all || none) p.test[0] = p.test[1] = 0;
     }
-    if (vkey == VS_PLACED) { zd_at = ZD_AT_CORNERS; verts = placed(&d, verts); }
+    if (bars.wanted && d.kind != ZD_SCREEN) bars_clip(1);
+    if (vkey == VS_PLACED) {
+        zd_at = ZD_AT_CORNERS;
+        const ZdVertF *f = verts;
+        static uint16_t seen[768];
+        if (d.nidx > 6 && d.nidx <= 768 && !d.lines && f[0].c[3] + f[d.nverts - 1].c[3] < 256 && zd_unseen(&d, 0, 128)) {     /* triangles with alpha 0 at all corners */
+            uint32_t n = 0;
+            for (uint32_t i = 0; i + 2 < d.nidx; i += 3) if (f[idx[i]].c[3] | f[idx[i + 1]].c[3] | f[idx[i + 2]].c[3]) { seen[n] = idx[i]; seen[n + 1] = idx[i + 1]; seen[n + 2] = idx[i + 2]; n += 3; }
+            S.empty += (d.nidx - n) / 3;
+            idx = seen; d.nidx = n;
+        }
+        verts = placed(&d, verts);
+        if (d.kind == ZD_FLAT && !(d.prim & 0x10) && (d.prim & 7) == 6 && (p.blend == B_LERP || p.blend == B_NONE) && !(p.fk & 32) && p.mask) bars_look(verts, d.nverts);
+    }
     if (second) {                                        /* those that pass write colour and depth, the others only colour */
         Pass f = p;
         p.fk |= (unsigned)second << 2;
@@ -768,6 +805,9 @@ static void begin(void)
     uint32_t slot = gxv_epoch() % 3;
     at_v = slot * (ARENA + ARENA_I); end_v = at_v + ARENA; at_i = end_v; end_i = at_i + ARENA_I;
     C.valid = 0; D.open = 0; UK.gen = 0;
+    bars.was_top = bars.top; bars.was_bottom = bars.bottom; bars.top = 0; bars.bottom = 544;
+    if (bars.on) bars_clip(0);
+    bars.wanted = bars.was_top >= 32 || bars.was_bottom <= 512;
     if (S.frames % 60 == 0 || ntx > NTEX / 2 || tex_bytes() > TEX_LIMIT) tex_trim();
 }
 void zd_be_flip(void)
@@ -951,8 +991,9 @@ static void report(void)
     zm = zd_stats.models; zg = zd_stats.groups; zr = zd_stats.sprites;
     static unsigned h0;
     static unsigned uz;
-    LOG("DRAW   left out, nothing to see: %u per frame\n", (S.unseen - uz) / f);
-    uz = S.unseen;
+    static unsigned ez;
+    LOG("DRAW   left out, nothing to see: %u per frame, and %u triangles; bars: %d, %d\n", (S.unseen - uz) / f, (S.empty - ez) / f, bars.was_top, bars.was_bottom);
+    uz = S.unseen; ez = S.empty;
     LOG("DRAW   core 0 waits for core 1: %.2f ms per frame\n", (float)(us_held - h0) / 1000.f / (float)f);
     h0 = us_held;
     if (only_gpu) LOG("DRAW   the GPU alone: %.2f ms per frame (core 1 waits for it)\n", PER(us_gpu));
