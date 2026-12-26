@@ -1045,6 +1045,7 @@ static void replay(const Model *m)
 {
     uint32_t nk = 0;
     for (const Group *g = groups + m->first; g < groups + m->first + m->n; g++) {
+        for (uint32_t i = 0; i < sizeof *g; i += 32) __builtin_prefetch((const char *)(g + 1) + i);      /* the Vita fetches nothing ahead by itself */
         ZdDraw d = g->d;
         while (nk < g->nk) set_const(&consts[m->con + nk++]);
         const uint64_t v[4] = {d.tex0, d.clamp, d.alpha, d.test};

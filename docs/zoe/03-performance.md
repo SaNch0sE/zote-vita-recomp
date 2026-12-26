@@ -87,6 +87,9 @@ First level, passes 3000-3500, 444 MHz; `--draw 2` logs what the thread is doing
   block after each transfer, 7000-11000 blocks a frame, and 99.9 % were as before. Now each page has a sum over its blocks' versions that
   comes back when they do: textures 2.0-2.3 to 0.6-0.8 ms
 - A transfer whose memory is still as it left it is skipped, and the places of the blocks of the last 32 are kept: 0.2-0.3 ms
+- The library's small calls add up at 1000 draws a frame: vertex constants written directly, a texture's words kept for each palette and
+  mode, the next group fetched ahead (`pld`). First fight: core 1 20.1 to 18.6 ms, a pass 17.4 to 15.8 (median)
+- What is left before the fight (25 ms a pass, core 1 28.5): about 600 single sprites of smoke
 - Order: solid batches may go to any group; blended and second passes stay behind the batch they followed
 - Smoke and sparks: one batch per sprite, each with its own matrix, 720 of the 760 batches left at pass 3400. Their corners are put in
   place on the processor, so they need no constants and join: 1195 to 612 draws a frame
