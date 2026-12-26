@@ -10,7 +10,8 @@
  *     returned 1: harmless for a game that ignores v0 and syncs only right after a command);
  *   - result codes: 0 ok, -1 changed (formatted) card, -2 unformatted, -3 full, -4 no entry (also: mkdir of an
  *     existing name), -5 denied (bad fd, second writer), -6 directory not empty, -7 no free handle (3 handles),
- *     -10 no card;
+ *     -11 no card (the reset of the card's sign-in fails; every way an empty slot can fail is below -10, and games test for that:
+ *     Zone of the Enders takes -10 for "the card was changed" and closes its save window);
  *   - GetInfo: type 2 (PS2 card), free = free 1 KB clusters (8,000 on an empty formatted card: mcman_format2 makes
  *     8,001 allocatable clusters of the 8,192, the root directory takes one), result -1 at the first call after the
  *     card appeared, 0 afterwards;
@@ -32,7 +33,7 @@
  * An unformatted card: the folder holds "_ps2rc_unformatted" (tests; sceMcFormat removes everything and the marker).
  *
  * No card (host without --memcard, PSP ps2rc.cfg memcard=0): exactly the old stub behaviour - every command completes
- * with -10, GetInfo reports type/free/format 0, no virtual time charged (host baseline: main loop at vtime 40.090).
+ * with -11, GetInfo reports type/free/format 0, no virtual time charged (host baseline: main loop at vtime 40.090).
  * Card: each command charges MC_COST_CMD EE cycles (+ n/8 for data) at a safe point - deterministic, independent of
  * how long the memory stick takes.
  */
@@ -59,7 +60,7 @@ enum { MCF_GET_INFO = 1, MCF_OPEN, MCF_CLOSE, MCF_SEEK, MCF_READ, MCF_WRITE, MCF
 #define MC_DENIED     (-5)
 #define MC_NOTEMPTY   (-6)
 #define MC_UPLIMIT    (-7)
-#define MC_NOCARD     (-10)
+#define MC_NOCARD     (-11)
 #define MCA_READ      0x0001
 #define MCA_WRITE     0x0002
 #define MCA_EXEC      0x0004

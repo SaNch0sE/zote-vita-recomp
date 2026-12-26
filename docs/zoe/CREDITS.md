@@ -18,6 +18,7 @@ What PS2RC itself builds on is in [NOTICE.md](../../NOTICE.md).
 | [Celosia](https://github.com/HenryKun55/celosia) | HenryKun55 | GPL-3.0 | ideas: the layout of these docs and the status page; core 3 through CapUnlocker (planned); which code is slow on the Vita's processor (`docs/a9_sweep.md`). Facts: its measurements on a Vita |
 | [universal-ps2-recompiler](https://github.com/SandstoneDev/universal-ps2-recompiler) | SandstoneDev; PR #2 by bclarke123 | see the repository | facts: guide for porting a game, Vita hardware notes of PR #2 |
 | [PCSX2](https://github.com/PCSX2/pcsx2) | PCSX2 team | GPL-3.0 | facts: how the PS2 behaves, the settings it needs for this game |
+| [ps2sdk](https://github.com/ps2dev/ps2sdk) | ps2dev | AFL-2.0 | facts: the result codes of the memory card library, what an empty slot answers |
 | [pcsx2_patches](https://github.com/PCSX2/pcsx2_patches) | PCSX2 community | none stated | facts: where the camera's constructor sets the horizontal scale (widescreen) |
 | [azahar-vita-mh4u](https://github.com/SaNch0sE/azahar-vita-mh4u), a fork of [Azahar](https://github.com/azahar-emu/azahar) | SaNch0sE; Azahar team | GPL-2.0 | facts: notes on the Vita's GPU |
 | [sonic-adventure](https://github.com/SaNch0sE/sonic-adventure) | SaNch0sE | see the repository | ideas: asking for 444/222 MHz at the start, pacing, building with a profile (planned) |

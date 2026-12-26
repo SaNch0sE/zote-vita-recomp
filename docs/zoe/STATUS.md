@@ -44,7 +44,7 @@ The game runs on a real Vita (test build) up to the first fight and draws the ti
 | --- | --- | --- |
 | Sound | 🔶 in progress | music, effects, speech on the Vita, confirmed by ear; voices stuttered in the cockpit: fixed 2026-12-26, to be confirmed on the Vita; not there: noise, pitch modulation, raw PCM streams |
 | Controls | 🔶 in progress | buttons, sticks and touch zones in the test build, checked in the first fight with a tool; not yet tried by hand; no settings |
-| Saves | 🔶 in progress | memory card as files; LOAD GAME lists an empty card (PC, 2026-12-26); saving not reached yet |
+| Saves | 🔶 in progress | memory card as files; saving and loading work on the PC (2026-12-26, the menu opened by a test aid: the story allows it later); not tried on the Vita |
 | Movies | 🔶 in progress | on the PC: two played from start to end, skipping works; the Vita's decoder is built but not yet tried |
 | Converter for the player's own disc, installer | ⬜ to do |  |
 

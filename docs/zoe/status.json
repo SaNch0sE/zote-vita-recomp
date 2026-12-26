@@ -20,7 +20,7 @@
   {"group": "Speed", "name": "Profile-guided build", "state": "todo", "note": ""},
   {"group": "Rest", "name": "Sound", "state": "partial", "note": "music, effects, speech on the Vita, confirmed by ear; voices stuttered in the cockpit: fixed 2026-12-26, to be confirmed on the Vita; not there: noise, pitch modulation, raw PCM streams"},
   {"group": "Rest", "name": "Controls", "state": "partial", "note": "buttons, sticks and touch zones in the test build, checked in the first fight with a tool; not yet tried by hand; no settings"},
-  {"group": "Rest", "name": "Saves", "state": "partial", "note": "memory card as files; LOAD GAME lists an empty card (PC, 2026-12-26); saving not reached yet"},
+  {"group": "Rest", "name": "Saves", "state": "partial", "note": "memory card as files; saving and loading work on the PC (2026-12-26, the menu opened by a test aid: the story allows it later); not tried on the Vita"},
   {"group": "Rest", "name": "Movies", "state": "partial", "note": "on the PC: two played from start to end, skipping works; the Vita's decoder is built but not yet tried"},
   {"group": "Rest", "name": "Converter for the player's own disc, installer", "state": "todo", "note": ""}],
  "speed": [
