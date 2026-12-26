@@ -23,7 +23,7 @@ The game runs on a real Vita (test build) up to the first fight and draws the ti
 | --- | --- | --- |
 | Exact reference renderer (PC) | ✅ done | to compare with |
 | Display lists as draw calls | ✅ done | 0.00 to 0.26 % of pixels off in the places compared |
-| Title menu, 2D | ✅ done | on the Vita |
+| Menus, 2D | ✅ done | title on the Vita; pause menu, its pages, saving and loading on the PC only |
 | Models, lights, reflections | ✅ done | on the Vita, six places compared by eye |
 | Particles, beams, HUD | 🔶 in progress | a fight and the cockpit compared on the Vita, six places by eye |
 | Effects that read the picture (heat haze, blur) | ⬜ to do | skipped on the Vita |

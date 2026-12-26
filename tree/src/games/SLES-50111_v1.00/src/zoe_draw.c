@@ -388,13 +388,43 @@ uint32_t zd_palette(uint64_t t, uint32_t *out)
 }
 
 static uint32_t const_gen = 1;
-static void state(ZdDraw *d, uint32_t prim)
+/* The two pictures are at 0 and 0x40. The menu's preview is drawn into a third buffer, after its depth was cleared by drawing into the
+ * depth buffer, and then laid over the picture at the same place. Here it goes into the picture at once and the laying over is left
+ * out: no other buffer is needed. (What is behind the preview does not shine through, a quarter as bright, as it should.) */
+static uint32_t shown = ~0u;                             /* the picture being drawn */
+static uint32_t aside;                                   /* the third buffer as a texture (address, width, format of TEX0), if this picture used it;
+                                                          * later the same memory may hold the font */
+static int is_picture(uint64_t frame) { return !(frame & 0x1BF) && (frame >> 24 & 63) < 0x30; }
+static void at_depth_0(ZdDraw *d)
+{
+    static ZdConst k;
+    k = *d->k;
+    for (int i = 1; i < 6; i++) k.m[i][2] = 0;
+    d->k = &k; d->const_gen = ++const_gen; const_gen++;
+}
+static int elsewhere(ZdDraw *d)                          /* 0: not to be drawn */
+{
+    if (is_picture(d->frame)) return !(aside && (d->prim & 0x10) && (uint32_t)(d->tex0 & 0x3FFFFFF) == aside);
+    uint64_t to = (d->frame & 0x3F0000) | (shown & 0x1FF);
+    if ((d->frame >> 24 & 63) < 0x30) {
+        aside = (uint32_t)((d->frame & 0x1FF) << 5 | (d->frame >> 16 & 63) << 14 | (d->frame >> 24 & 63) << 20); d->frame = to | 0xFF000000ull << 32;
+        /* clearing it, whatever the depth: only where the depth was cleared, for the window's frame lies around that */
+        if (d->k && d->kind == ZD_FLAT && (d->test >> 16 & 7) == 3) { at_depth_0(d); d->test = (d->test & ~0x70000ull) | 0x50000; }
+        return 1;
+    }
+    if (!d->k || d->kind != ZD_FLAT) return 0;           /* the depth buffer: a depth of 0 (black) everywhere */
+    at_depth_0(d);
+    d->frame = to | 0xFFFFFFFFull << 32; d->zbuf &= ~(1ull << 32); d->test = 0x30000; d->prim &= ~0x50u;
+    return 1;
+}
+static int state(ZdDraw *d, uint32_t prim)               /* 0: not to be drawn */
 {
     int cx = prim >> 9 & 1;
     d->prim = prim;
     d->tex0 = gr[6 + cx]; d->clamp = gr[8 + cx]; d->tex1 = gr[0x14 + cx]; d->alpha = gr[0x42 + cx]; d->test = gr[0x47 + cx];
     d->frame = gr[0x4C + cx]; d->zbuf = gr[0x4E + cx]; d->scissor = gr[0x40 + cx]; d->xyoffset = gr[0x18 + cx];
     d->texa = gr[0x3B]; d->fogcol = gr[0x3D]; d->colclamp = gr[0x46]; d->pabe = gr[0x49]; d->fba = gr[0x4A + cx];
+    return aside || !is_picture(d->frame) ? elsewhere(d) : 1;
 }
 
 static void gs_vertex(uint32_t x, uint32_t y, uint32_t z, int kick)
@@ -414,10 +444,10 @@ static void gs_vertex(uint32_t x, uint32_t y, uint32_t z, int kick)
     if (pv.n < need[type]) { if (pv.n > 2) pv.n = 2; return; }
     if (kick) {
         ZdDraw d = {0};
-        state(&d, prim & ~0x100u);
+        int seen = state(&d, prim & ~0x100u);
         d.kind = d.base = ZD_SCREEN; d.is_float = 1; d.nverts = d.nidx = (uint32_t)need[type];
         d.hdr[0][0] = (float)pv.fog;
-        zd_be_draw(&d, pv.v, idx);
+        if (seen) zd_be_draw(&d, pv.v, idx);
         zd_stats.batches++; zd_stats.verts += d.nverts;
     }
     switch (type) {
@@ -427,7 +457,6 @@ static void gs_vertex(uint32_t x, uint32_t y, uint32_t z, int kick)
     default: pv.n = 0;
     }
 }
-static uint32_t shown = ~0u;                             /* the buffer being drawn */
 static void rec_reg(uint32_t r);
 static int recording;
 static void models_forget(void);
@@ -435,7 +464,7 @@ static int models_full;
 static void gsreg(uint32_t r, uint64_t v)
 {
     if (recording) rec_reg(r & 0xFF);
-    if (r == 0x4C && (v & 0x1FF) != shown) { shown = v & 0x1FF; if (zd_be_flip) zd_be_flip(); if (models_full) models_forget(); ahead_begin(); }       /* the other one: a new frame */
+    if (r == 0x4C && (v & 0x1FF) != shown && is_picture(v)) { shown = v & 0x1FF; aside = 0; if (zd_be_flip) zd_be_flip(); if (models_full) models_forget(); ahead_begin(); }       /* the other one: a new frame */
     float *uv = pv.cur.uv;
     switch (r & 0xFF) {
     case 0x00: gr[0] = v; pv.n = 0; return;
@@ -700,10 +729,10 @@ static void batch(uint32_t top, int bones, uint32_t b0, uint32_t b1, int morph)
         zd_at = ZD_AT_BATCH;
     }
     d.lines = type == 1 || type == 2;
-    state(&d, prim);
+    int seen = state(&d, prim);
     zd_stats.batches++; zd_stats.verts += n; zd_stats.tris += d.nidx / 3;
     if (recording) rec_draw(&d, cur.i, 0);
-    if (d.nidx) zd_be_draw(&d, &cur, idx);
+    if (d.nidx && seen) zd_be_draw(&d, &cur, idx);
     zd_at = ZD_AT_BATCH;
     union Verts *t = pcur;
     pcur = pprev; pprev = t;                             /* (9 KB: a copy of it for each batch was a quarter of all the time) */
@@ -726,10 +755,10 @@ static void again(uint32_t top, int kind)                /* the previous batch w
         memcpy(d.flat_c, K.m[0x1C], 16); memcpy(last.flat_c, K.m[0x1C], 16);
     }
     d.nidx = triangles(prim & 7, n, NULL);
-    state(&d, prim);
+    int seen = state(&d, prim);
     zd_stats.batches++; zd_stats.verts += n; zd_stats.tris += d.nidx / 3;
     if (recording) rec_draw(&d, prev.i, 1);
-    if (d.nidx) zd_be_draw(&d, &prev, idx);
+    if (d.nidx && seen) zd_be_draw(&d, &prev, idx);
 }
 
 static void start(uint32_t pc, int cont)
@@ -752,14 +781,13 @@ static void start(uint32_t pc, int cont)
         const_gen++;
         return;
     case 0x638: case 0x63f: case 0x646: case 0x650: case 0x65a: case 0x65d: {    /* frame, depth and offset of the frame */
-        uint32_t t = pc == 0x638 || pc == 0x646 || pc == 0x65a ? 0x2F : 0x32, off = 0x2D;
+        uint32_t t = pc == 0x638 || pc == 0x646 || pc == 0x65a ? 0x2F : 0x32;
         uint64_t v;
-        if (pc == 0x646 || pc == 0x650) t = pc == 0x646 ? 0x2F : 0x32;
+        if (pc == 0x646 || pc == 0x650) t++;             /* another buffer, sent just before; 65a and 65d: the picture again */
         Q *f = &vum[t];
         k_old = 1;
         if (pc == 0x638 || pc == 0x63f) { f->w[1] = vum[t + 1].w[1]; }                            /* the frame's write mask */
         memcpy(&v, f->w, 8); gsreg(f->w[2], v);
-        (void)off;
         return;
     }
     case 0x517: batch(top, 1, 0x16, 0, 0); break;
@@ -1072,10 +1100,10 @@ static void replay(const Model *m)
         while (nk < g->nk) set_const(&consts[m->con + nk++]);
         const uint64_t v[4] = {d.tex0, d.clamp, d.alpha, d.test};
         for (int r = d.prim >> 9 & 1; r < NKEPT; r += 2) if (g->own >> r & 1) gr[KEPT[r]] = v[r / 2];
-        state(&d, d.prim);
+        int seen = state(&d, d.prim);
         d.k = &K; d.const_gen = const_gen;
         if (d.flat) memcpy(d.flat_c, K.m[0x1C], 16);
-        zd_be_draw(&d, g->v, g->i);
+        if (seen) zd_be_draw(&d, g->v, g->i);
     }
     while (nk < m->ncon) set_const(&consts[m->con + nk++]);
     if (m->mask_set) vif.mask = m->mask;

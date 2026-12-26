@@ -27,6 +27,11 @@ Three layers, so that each can be checked against the one before:
 - Alpha is stored doubled, so that the GS's 128 is 1.0 and blending by the frame's alpha works as it is.
 - Alpha test "colour only" for those that fail: two draws, one for each side.
 
+- The menu's preview (weapons) is drawn into a third buffer (FRAME 0x1C0), its depth cleared by drawing into the depth buffer, then laid
+  over the picture. Here it goes straight into the picture, the overlay is left out. Differences: the background does not shine through
+  at a quarter, the preview is a third brighter. Only 0 and 0x40 count as a new picture: before, the menu would have shown half pictures
+- After the preview the same memory (0x3800) holds the font: the overlay is known by address, width and format together
+
 ## Widescreen
 - `--wide 1`: each camera's horizontal scale (+548, set in the constructor 0x451590) times 3/4, so more is in view at the sides
 - 2D (HUD, text, the cockpit's lines) stays pulled wide; the lock-on markers follow the 3D

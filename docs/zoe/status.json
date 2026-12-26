@@ -9,7 +9,7 @@
   {"group": "Program", "name": "Collisions with walls", "state": "done", "note": "since 2026-12-26: VU0 flags; first fight checked on the PC and the Vita"},
   {"group": "Picture", "name": "Exact reference renderer (PC)", "state": "done", "note": "to compare with"},
   {"group": "Picture", "name": "Display lists as draw calls", "state": "done", "note": "0.00 to 0.26 % of pixels off in the places compared"},
-  {"group": "Picture", "name": "Title menu, 2D", "state": "done", "note": "on the Vita"},
+  {"group": "Picture", "name": "Menus, 2D", "state": "done", "note": "title on the Vita; pause menu, its pages, saving and loading on the PC only"},
   {"group": "Picture", "name": "Models, lights, reflections", "state": "done", "note": "on the Vita, six places compared by eye"},
   {"group": "Picture", "name": "Particles, beams, HUD", "state": "partial", "note": "a fight and the cockpit compared on the Vita, six places by eye"},
   {"group": "Picture", "name": "Effects that read the picture (heat haze, blur)", "state": "todo", "note": "skipped on the Vita"},
