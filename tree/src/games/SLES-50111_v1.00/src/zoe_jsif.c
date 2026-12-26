@@ -173,7 +173,7 @@ HLE_FN(jsifSendCmdIntr) { send_cmd(c); }
 HLE_FN(jsifNotice)
 {
     if (ARG(3) == CID_DISC) disc_piece(c);
-    else { zoe_snd_step(NULL); sound_alarm(); }
+    else { HLE_FID_SCOPE(7); zoe_snd_step(NULL); sound_alarm(); }
     RET(0);
 }
 

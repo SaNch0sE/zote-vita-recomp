@@ -65,6 +65,10 @@ Passes 3001-3250, 3251-3500, 3501-3750, 3751-4000 and 4001-4250, median ms per p
   scratchpad accesses that need a call. Written natively (`zoe_packet.c`): 15.9 and 14.8 ms. All 59 memory hashes of three runs are equal
 - Not measured yet: Tempest, the fixed guest address
 
+- Passes 3751-4000, the heaviest so far, sound in real time: core 0 works for about 20.5 ms (22.7 less 10 % of waiting), core 1 for 20.3, the GPU for 19: all
+  three at the limit. VU0 program 17 %, no other function over 8 %. With `--snd 0` the sound driver's steps are on core 0 too and
+  count for the sleeping thread (`fn_00489b40`, SleepThread): 10.5 % there, 4.7 % in real time
+
 ## Drawing on core 1
 
 First level, passes 3000-3500, 444 MHz; `--draw 2` logs what the thread is doing, sampled from core 2.

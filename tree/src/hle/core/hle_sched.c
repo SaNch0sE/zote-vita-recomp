@@ -679,7 +679,7 @@ void hle_backedge_slow(R5900Ctx *c)
     if (!skip) return;
     uint64_t t = next_event_time();
     if (t > hle_vtime) {
-        { PZ_SCOPE(pace); hle_bootpace_pace(t); if (hle_pack_pace) hle_pack_pace(t); hle_plat_pace(t); }   /* never ahead of real time (PAL frame pacing) */
+        { PZ_SCOPE(pace); HLE_FID_SCOPE(8); hle_bootpace_pace(t); if (hle_pack_pace) hle_pack_pace(t); hle_plat_pace(t); }   /* never ahead of real time (PAL frame pacing) */
         hle_stat_idle_skipped_cycles += t - hle_vtime;
         hle_vtime = t;
     }
@@ -701,7 +701,7 @@ void hle_idle_advance(void)
 {
     uint64_t t = next_event_time();
     if (t > hle_vtime) {
-        { PZ_SCOPE(pace); hle_bootpace_pace(t); if (hle_pack_pace) hle_pack_pace(t); hle_plat_pace(t); }   /* PSP: real time catches up with the next event */
+        { PZ_SCOPE(pace); HLE_FID_SCOPE(8); hle_bootpace_pace(t); if (hle_pack_pace) hle_pack_pace(t); hle_plat_pace(t); }   /* PSP: real time catches up with the next event */
         hle_vtime = t;
     }
     idle_jumps++;
