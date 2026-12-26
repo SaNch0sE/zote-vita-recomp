@@ -134,6 +134,7 @@ typedef struct IopDiscOps {
 /* the sound processor under libsd: voice = core * 24 + voice number; byte addresses in SPU RAM */
 enum { IOP_SD_VOLL = 0, IOP_SD_VOLR = 1, IOP_SD_PITCH = 2, IOP_SD_ADSR1 = 3, IOP_SD_ADSR2 = 4 };
 enum { IOP_SD_SSA = 0, IOP_SD_LSAX = 1 };
+enum { IOP_SD_EFFECT = 0x100 };
 typedef struct IopSdOps {
     void *user;
     uint8_t *ram;                            /* SPU RAM image */
@@ -147,6 +148,9 @@ typedef struct IopSdOps {
     void (*set_irq)(void *user, uint32_t addr, int enable);
     void (*dma_begin)(void *user, uint32_t addr, uint32_t size);   /* optional: SPU RAM is about to be written */
     void (*dma_done)(void *user, uint32_t addr, uint32_t size);    /* optional: SPU RAM was written */
+    /* optional: a register of a core was written, id = libsd's number >> 8 (master and effect volumes, effect sends);
+     * IOP_SD_EFFECT: sceSdSetEffectAttr, value = the mode */
+    void (*set_core)(void *user, unsigned core, unsigned id, uint32_t value);
 } IopSdOps;
 
 typedef struct IopRtConfig {
@@ -195,12 +199,12 @@ void iop_rt_advance_us(IopRt *rt, uint64_t us);         /* virtual time: DelayTh
 
 /* access for embeddings and bindings */
 int iop_rt_disc_read(IopRt *rt, uint32_t lsn, uint32_t nsect, void *dst);   /* 0 = ok (IopDiscOps.read) */
+uint32_t iop_rt_alloc(IopRt *rt, uint32_t size, int mode, uint32_t addr);   /* AllocSysMemory; 0 = none left */
+uint32_t iop_rt_call_handler(IopRt *rt, uint32_t fn, uint32_t gp, uint32_t a0, uint32_t a1, uint32_t a2);   /* an interrupt */
 uint8_t *iop_rt_mem(IopRt *rt);
 uint32_t iop_rt_mem_size(IopRt *rt);
 const IopModule *iop_rt_module(IopRt *rt, const char *name);
 uint32_t iop_arg(IopCpu *c, int k);                     /* argument k of the current call (o32: a0-a3, then stack) */
-uint32_t iop_rt_alloc(IopRt *rt, uint32_t size, int mode, uint32_t addr);   /* AllocSysMemory; 0 = none left */
-uint32_t iop_rt_call_handler(IopRt *rt, uint32_t fn, uint32_t gp, uint32_t a0, uint32_t a1, uint32_t a2);   /* an interrupt */
 void iop_ret(IopCpu *c, uint32_t v);                    /* v0 */
 void *iop_ptr(IopCpu *c, uint32_t addr);                /* host pointer of an IOP address (0 for NULL) */
 void iop_rt_log(IopRt *rt, int level, const char *fmt, ...);

@@ -316,7 +316,12 @@ static void sd_set_param(IopCpu *c)
     IopRt *rt = c->rt;
     uint32_t e = A(0) & 0xFFFF, core = e & 1u, v = (e >> 1) & 31u, id = (e >> 8) & 0xFF;
     uint16_t val = (uint16_t)A(1);
-    if (e & 0x80) { rt->sd.cparam[core][id & 31u] = val; RET(0); return; }   /* core parameter (volumes, mix) */
+    if ((e & 0x80) || id >= 8) {                                 /* core parameter (volumes, mix) */
+        rt->sd.cparam[core][id & 31u] = val;
+        if (SD_SPU(rt)->set_core) SD_SPU(rt)->set_core(SD_SPU(rt)->user, core, id, val);
+        RET(0);
+        return;
+    }
     if (v < 24) rt->sd.vparam[core][v][id & 7u] = val;
     if (id <= 4 && v < 24 && SD_SPU(rt)->set_param) SD_SPU(rt)->set_param(SD_SPU(rt)->user, core * 24u + v, id, val);
     RET(0);
@@ -326,7 +331,7 @@ static void sd_get_param(IopCpu *c)
 {
     IopRt *rt = c->rt;
     uint32_t e = A(0) & 0xFFFF, core = e & 1u, v = (e >> 1) & 31u, id = (e >> 8) & 0xFF;
-    if (e & 0x80) { RET(rt->sd.cparam[core][id & 31u]); return; }
+    if ((e & 0x80) || id >= 8) { RET(rt->sd.cparam[core][id & 31u]); return; }
     if (v >= 24) { RET(0); return; }
     if (id == 5 && SD_SPU(rt)->get_envx) { RET(SD_SPU(rt)->get_envx(SD_SPU(rt)->user, core * 24u + v)); return; }
     RET(rt->sd.vparam[core][v][id & 7u]);
@@ -339,6 +344,7 @@ static void sd_set_switch(IopCpu *c)
     rt->sd.sw[core][id & 31u] = val;
     if (id == 0x15 && SD_SPU(rt)->key_on) SD_SPU(rt)->key_on(SD_SPU(rt)->user, core, val);
     else if (id == 0x16 && SD_SPU(rt)->key_off) SD_SPU(rt)->key_off(SD_SPU(rt)->user, core, val);
+    else if (SD_SPU(rt)->set_core) SD_SPU(rt)->set_core(SD_SPU(rt)->user, core, id, val);
     RET(0);
 }
 
@@ -464,6 +470,13 @@ static void sd_set_irq_callback(IopCpu *c)
     rt->sd.irq_cb_gp = c->r[28];
 }
 
+static void sd_set_effect_attr(IopCpu *c)                     /* (core, {core, mode, depth L, R, delay, feedback}) */
+{
+    IopRt *rt = c->rt;
+    if (SD_SPU(rt)->set_core) SD_SPU(rt)->set_core(SD_SPU(rt)->user, A(0) & 1u, IOP_SD_EFFECT, rd32(rt, A(1) + 4) & 0xFFu);
+    RET(0);
+}
+
 static void sd_note2pitch(IopCpu *c) { RET(0x1000); }
 
 void iop_rt_spu_irq(IopRt *rt, unsigned core_bits)
@@ -523,6 +536,9 @@ static const Ent table[] = {
     {"thevent", 8, hle_ClearEventFlag, "ClearEventFlag"}, {"thevent", 9, hle_iClearEventFlag, "iClearEventFlag"},
     {"thevent", 10, hle_WaitEventFlag, "WaitEventFlag"}, {"thevent", 11, hle_PollEventFlag, "PollEventFlag"},
     {"timrman", 4, hle_AllocHardTimer, "AllocHardTimer"}, {"timrman", 6, hle_FreeHardTimer, "FreeHardTimer"},
+    {"timrman", 7, hle_SetTimerMode, "SetTimerMode"}, {"timrman", 11, hle_SetTimerCompare, "SetTimerCompare"},
+    {"timrman", 16, hle_GetHardTimerIntrCode, "GetHardTimerIntrCode"},
+    {"intrman", 4, hle_RegisterIntrHandler, "RegisterIntrHandler"}, {"intrman", 6, hle_ok, "EnableIntr"},
     {"timrman", 20, hle_SetTimerHandler, "SetTimerHandler"}, {"timrman", 22, hle_SetupHardTimer, "SetupHardTimer"},
     {"timrman", 23, hle_StartHardTimer, "StartHardTimer"}, {"timrman", 24, hle_StopHardTimer, "StopHardTimer"},
     {"sifman", 5, hle_ok, "sceSifInit"}, {"sifman", 29, hle_one, "sceSifCheckInit"},
@@ -536,9 +552,6 @@ static const Ent table[] = {
     {"sysclib", 14, l_memset, "memset"}, {"sysclib", 15, l_memcmp, "bcmp"}, {"sysclib", 16, l_bcopy, "bcopy"},
     {"sysclib", 17, l_bzero, "bzero"}, {"sysclib", 19, l_sprintf, "sprintf"}, {"sysclib", 20, l_strcat, "strcat"},
     {"sysclib", 21, l_strchr, "strchr"}, {"sysclib", 22, l_strcmp, "strcmp"}, {"sysclib", 23, l_strcpy, "strcpy"},
-    {"timrman", 7, hle_SetTimerMode, "SetTimerMode"}, {"timrman", 11, hle_SetTimerCompare, "SetTimerCompare"},
-    {"timrman", 16, hle_GetHardTimerIntrCode, "GetHardTimerIntrCode"},
-    {"intrman", 4, hle_RegisterIntrHandler, "RegisterIntrHandler"}, {"intrman", 6, hle_ok, "EnableIntr"},
     {"sysclib", 27, l_strlen, "strlen"}, {"sysclib", 29, l_strncmp, "strncmp"},
     {"sysclib", 30, l_strncpy, "strncpy"}, {"sysclib", 32, l_strrchr, "strrchr"}, {"sysclib", 36, l_strtol, "strtol"},
     {"ioman", 4, io_open, "open"}, {"ioman", 5, io_close, "close"}, {"ioman", 6, io_read, "read"},
@@ -555,7 +568,7 @@ static const Ent table[] = {
     {"libsd", 12, sd_get_core_attr, "sceSdGetCoreAttr"}, {"libsd", 13, sd_note2pitch, "sceSdNote2Pitch"},
     {"libsd", 17, sd_voice_trans, "sceSdVoiceTrans"}, {"libsd", 18, sd_block_trans, "sceSdBlockTrans"},
     {"libsd", 19, sd_trans_status, "sceSdVoiceTransStatus"}, {"libsd", 20, sd_trans_status, "sceSdBlockTransStatus"},
-    {"libsd", 22, sd_set_irq_callback, "sceSdSetIRQCallback"}, {"libsd", 23, hle_ok, "sceSdSetEffectAttr"},
+    {"libsd", 22, sd_set_irq_callback, "sceSdSetIRQCallback"}, {"libsd", 23, sd_set_effect_attr, "sceSdSetEffectAttr"},
     {"libsd", 25, hle_ok, "sceSdClearEffectWorkArea"},
     {"libsd", 26, sd_set_trans_intr_handler, "sceSdSetTransIntrHandler"},
     {"libsd", 27, sd_set_spu2_intr_handler, "sceSdSetSpu2IntrHandler"},
