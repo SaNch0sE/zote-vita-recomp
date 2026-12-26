@@ -206,7 +206,10 @@ enum { B_NONE, B_LERP, B_ADD, B_ADD_DEST, B_SUB, B_SCALE, B_MASKED };
 static SceGxmFragmentProgram *fragment_program(unsigned fk, unsigned blend, unsigned mask, unsigned vkey)
 {
     uint32_t key = fk | blend << 6 | mask << 10 | vkey << 12 | 1u << 31;
-    for (unsigned i = 0; i < nfp; i++) if (fps[i].key == key) return fps[i].fp;
+    static uint16_t quick[256];                          /* where a key was found the last time */
+    uint16_t *hint = &quick[key * 0x9E3779B1u >> 24];
+    if (*hint < nfp && fps[*hint].key == key) return fps[*hint].fp;
+    for (unsigned i = 0; i < nfp; i++) if (fps[i].key == key) { *hint = (uint16_t)i; return fps[i].fp; }
     if (nfp == 512) return NULL;
     if (!fss[fk].tried) {
         fss[fk].tried = 1;
@@ -254,11 +257,14 @@ static Pal pals[NPAL];
 static uint32_t (*pal_mem)[256];
 static Pal *palette(uint64_t tex0)
 {
-    uint32_t key = (uint32_t)(tex0 >> 37 & 0x3FFFF) | (uint32_t)(tex0 >> 20 & 63) << 20 | 1u << 31, ver = zd_palette_version(tex0);
+    static struct { uint32_t key, uploads; Pal *p; } seen[64];
+    uint32_t key = (uint32_t)(tex0 >> 37 & 0x3FFFF) | (uint32_t)(tex0 >> 20 & 63) << 20 | 1u << 31, m = key * 0x9E3779B1u >> 26;
+    if (seen[m].key == key && seen[m].uploads == zd_uploads && seen[m].p->used == S.frames) return seen[m].p;    /* used in this frame: still there */
+    uint32_t ver = zd_palette_version(tex0);
     uint32_t set = ((key ^ ver) * 0x9E3779B1u >> 16) % (NPAL / 8) * 8;
     Pal *o = NULL;
     for (Pal *p = pals + set; p < pals + set + 8; p++) {
-        if (p->key == key && p->ver == ver) { p->used = S.frames; return p; }
+        if (p->key == key && p->ver == ver) { p->used = S.frames; seen[m].key = key; seen[m].uploads = zd_uploads; seen[m].p = p; return p; }
         if (!o || p->used < o->used) o = p;
     }
     if (o->key && S.frames - o->used < 4) return NULL;   /* the GPU may still need all eight */

@@ -174,7 +174,7 @@ static int image_blocks(const uint8_t *p, uint32_t n)
     uint32_t bytes = ((tx.w * tx.h * (uint32_t)bits + 7) / 8 + 15) & ~15u, ox = tx.x0 % b->w, oy = tx.y0 % b->h, k = 0;
     if (tx.x || tx.y || tx.nrest || n < bytes || tx.x0 + tx.w > 2048 || tx.y0 + tx.h > 2048) return 0;
     uint32_t ver = (of_frame && p >= hle_ram && p + bytes <= hle_ram + hle_ram_end ? sent_check(p, bytes) : hash(p, bytes)) ^ (uint32_t)psm * 0x10001u ^ tx.w << 8 ^ (ox << 6 | oy) * 0x85EBCA6Bu;
-    zd_uploads++;
+    uint32_t changed = 0;                                /* the same bytes again, nearly always: then what is known of textures stays true */
     for (uint32_t by = 0; by < oy + tx.h; by += b->h) for (uint32_t bx = 0; bx < ox + tx.w; bx += b->w, k++) {
         uint32_t at = block_at(psm, b, tx.bp, tx.bw, tx.x0 - ox + bx, tx.y0 - oy + by), v = (ver + k) * 0x9E3779B1u;
         uint32_t l = bx < ox ? ox - bx : 0, t = by < oy ? oy - by : 0;                                     /* the part of the block that is sent */
@@ -186,7 +186,7 @@ static int image_blocks(const uint8_t *p, uint32_t n)
             unsettle(at, psm);
         } else {
             if (zd_block_version[at] == v) continue;
-            zd_block_version[at] = v;
+            zd_block_version[at] = v; changed = 1;
             lines_of[at] = (uint8_t)(1 + psm);
         }
         zd_stats.blocks++;
@@ -200,10 +200,12 @@ static int image_blocks(const uint8_t *p, uint32_t n)
             }
         }
         if (part) {
-            zd_block_version[at] = hash(d, 256) ^ (uint32_t)psm;
+            uint32_t was = zd_block_version[at];
+            changed |= (zd_block_version[at] = hash(d, 256) ^ (uint32_t)psm) != was;
             nothing_new[slot].at = at; nothing_new[slot].piece = v; nothing_new[slot].version = zd_block_version[at];
         }
     }
+    zd_uploads += changed;
     tx.on = 0;
     return 1;
 }
