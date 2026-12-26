@@ -127,7 +127,46 @@ static int out_of_view(uint8_t *n, const uint8_t *world, const uint8_t *shape)  
     return 1;
 }
 
-enum { DEEP = 8192 };
+static void original(R5900Ctx *c, uint32_t a, uint8_t *n, const uint8_t *now)      /* for this part alone */
+{
+    uint32_t next = w(n, NEXT), child = w(n, CHILD);
+    pw(n, NEXT, 0); pw(n, CHILD, 0);
+    memcpy(&c->vu0.vf[28], now, 64);
+    c->r[4].d[0] = SX32(a);
+    GUEST_FN(zoeParts)(c);
+    pw(n, NEXT, next); pw(n, CHILD, child);
+}
+
+/* Going from part to part waits for the memory each time: where the next one is stands in this one. The city's tree is the same every frame,
+ * and all its parts have their matrix, so the order of the last walk is kept. It is only a guess: every link is looked at again, many at
+ * once, before it is used. */
+enum { DEEP = 8192, WORTH = 64 };
+static struct Seen { uint32_t part, next, child, shape; } seen[DEEP];
+static uint32_t nseen, seen_first;                       /* 0: nothing kept */
+static int plain;                                        /* so far every part of this walk had its matrix and was not hidden */
+static uint16_t full[DEEP];
+static int again(R5900Ctx *c, uint32_t first, const uint8_t *now)
+{
+    if (!nseen || seen_first != first) return 0;
+    uint32_t n = 0, bad = 0;
+    for (uint32_t i = 0; i < nseen; i++) {
+        const struct Seen *s = &seen[i];
+        if (i + 8 < nseen) { const uint8_t *p = at(s[8].part); __builtin_prefetch(p + CHILD); __builtin_prefetch(p + FLAGS); __builtin_prefetch(at(s[8].shape) + STRIPS); __builtin_prefetch(s + 12); }
+        const uint8_t *p = at(s->part);
+        bad |= (w(p, NEXT) ^ s->next) | (w(p, CHILD) ^ s->child) | (w(p, SHAPE) ^ s->shape) | ((h(p, FLAGS) & (HIDDEN | HAS_WORLD)) ^ HAS_WORLD);
+        full[n] = (uint16_t)i;
+        n += h(at(s->shape), STRIPS) != 0;
+    }
+    if (bad) return 0;
+    for (uint32_t i = 0; i < n; i++) {
+        if (i + 4 < n) { const struct Seen *s = &seen[full[i + 4]]; const uint8_t *p = at(s->part); __builtin_prefetch(p + WORLD); __builtin_prefetch(p + WORLD + 32); __builtin_prefetch(at(s->shape) + BOX); }
+        const struct Seen *s = &seen[full[i]];
+        uint8_t *p = at(s->part);
+        if (!out_of_view(p, p + WORLD, at(s->shape))) original(c, s->part, p, now);
+    }
+    return 1;
+}
+
 static uint32_t line[DEEP];                              /* the parts still to do, of all levels */
 static void walk(R5900Ctx *c, uint32_t first, const uint8_t *now, uint32_t to)     /* now: the matrix in use; line is free from `to` on */
 {
@@ -145,6 +184,8 @@ static void walk(R5900Ctx *c, uint32_t first, const uint8_t *now, uint32_t to)  
             __builtin_prefetch(q + BOX); __builtin_prefetch(q + STRIPS);
         }
         uint32_t flags = h(n, FLAGS), child = w(n, CHILD);
+        if ((flags & (HIDDEN | HAS_WORLD)) != HAS_WORLD || nseen == DEEP) plain = 0;
+        if (plain) seen[nseen++] = (struct Seen){a, w(n, NEXT), child, w(n, SHAPE)};
         if (flags & HIDDEN) continue;
         const uint8_t *shape = at(w(n, SHAPE));
         int empty = !h(shape, STRIPS), whole = 1;
@@ -153,14 +194,7 @@ static void walk(R5900Ctx *c, uint32_t first, const uint8_t *now, uint32_t to)  
             whole = all_finite(now, 4) && all_finite(n + OWN, 4);
             if (whole) { product(m, now, n + OWN); memcpy(n + WORLD, m, 64); }
         }
-        if (!whole || (!empty && !out_of_view(n, n + WORLD, shape))) {      /* the original, for this part alone */
-            uint32_t next = w(n, NEXT);
-            pw(n, NEXT, 0); pw(n, CHILD, 0);
-            memcpy(&c->vu0.vf[28], now, 64);
-            c->r[4].d[0] = SX32(a);
-            GUEST_FN(zoeParts)(c);
-            pw(n, NEXT, next); pw(n, CHILD, child);
-        }
+        if (!whole || (!empty && !out_of_view(n, n + WORLD, shape))) original(c, a, n, now);
         if (child) walk(c, child, n + WORLD, k);
     }
 }
@@ -173,6 +207,11 @@ HLE_FN(zoeParts)
     memcpy(V.view, &c->vu0.vf[20], 64);
     V.scale = f(k, 0); V.base = f(k, 4); V.far = w(hle_spr, 0x134) >> 1;
     V.fine = all_finite(V.view, 4) && all_finite(k, 1);
-    walk(c, (uint32_t)c->r[4].d[0], (const uint8_t *)now, 0);
+    uint32_t first = (uint32_t)c->r[4].d[0];
+    if (!again(c, first, (const uint8_t *)now)) {
+        nseen = 0; plain = 1; seen_first = first;
+        walk(c, first, (const uint8_t *)now, 0);
+        if (!plain || nseen < WORTH) nseen = 0;
+    }
     memcpy(&c->vu0.vf[28], now, 64);
 }

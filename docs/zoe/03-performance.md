@@ -99,6 +99,13 @@ Passes 3001-3250, 3251-3500, 3501-3750, 3751-4000 and 4001-4250, median ms per p
 - Core 2 looks at the models and sheets of the frame before ahead of the drawing (8.7 ms of work a frame), but both started at the first one and
   went on side by side: of 236, 36 were done twice and 70 by core 1. Marking what is taken changed nothing. Now the big sheets come first and the
   rest an eighth of the way in, and it goes on ahead when the drawing is close: checks on core 1 2.17 to 1.83 ms, the pass 0.1 ms
+- The native walk over the city's parts still took 21 % of core 0: the arithmetic is little, but the next part's place stands in this one, so the
+  memory is waited for 1961 times. The tree is the same every frame and all matrices are ready, so the order is kept, every link is
+  checked again with the next eight on their way, and only the parts with something to draw are tested. Core 0 1.3 ms less a frame (0.9 of
+  it now waits for core 1), the pass 19.6 to 19.2 ms. Memory equal at 133 checks on the PC and all 50 on the Vita
+- Profile-guided build of the translated code (GCC, `-fprofile-use`, recorded on the Vita from the title to the end of this fight): nothing, 19.62
+  and 19.63 ms, with 14 % more code. Not kept. Counters written with `__gcov_info_to_gcda` have an empty summary, and GCC then takes all code
+  for busy: it must be filled in before such a comparison means anything
 - Slow memory path, counted in passes 3751-4750: 3,260 scratchpad accesses and 890 hardware registers a pass; 750 of the
   latter are `fn_00469860` starting DMA. Too little to be worth the work now
 - How: `qemu-arm` runs both versions on the same input; its trace goes through `llvm-mca -mcpu=cortex-a9`. It knows neither
