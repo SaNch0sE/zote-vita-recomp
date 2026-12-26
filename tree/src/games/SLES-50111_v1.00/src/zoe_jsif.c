@@ -146,10 +146,11 @@ static void sound_alarm(void)
     hle_alarm_add(hle_vtime + EE_HZ / 200u, HLE_ADDR(jsifNotice), CID_SOUND, game_gp, ALARM_TIMER, 0);
 }
 
-static void sound_command(uint32_t fno, uint32_t data)
+static void sound_command(uint32_t fno, uint32_t data, uint32_t size)
 {
     static int running;
     VLOG("sound: command %08x\n", fno);
+    if (!fno && size < 4) return;                        /* "no music" of a level's script, every pass: no address in it */
     zoe_snd_send(fno, fno ? 0 : gw(data));               /* 0: where the status block is; the others have no data */
     if (running++) return;
     if (zoe_snd_start_platform()) return;
@@ -163,7 +164,7 @@ static void send_cmd(R5900Ctx *c)                        /* (cid, fno, data, siz
     game_gp = (uint32_t)c->r[28].d[0];
     if (ARG(6)) hle_die(c, "JSIF command %u/%x with a DMA of %u bytes to the IOP", cid, fno, ARG(6));
     if (cid == CID_DISC) disc_command(c, fno, data, size);
-    else if (cid == CID_SOUND) sound_command(fno, data);
+    else if (cid == CID_SOUND) sound_command(fno, data, size);
     else hle_die(c, "JSIF command %u/%x (%u bytes)", cid, fno, size);
 }
 HLE_FN(jsifSendCmd) { send_cmd(c); }
