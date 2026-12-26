@@ -614,7 +614,9 @@ static inline R5900Reg128 mmi_psrah(R5900Reg128 t, int sa) { for (int i = 0; i <
  *   results: exponent 255 -> +-0x7F7FFFFF, exponent 0 -> +-0 (vu0_clamp; dead under round-toward-zero + flush-to-zero);
  *   lanes outside the dest field are untouched; all lanes are computed before any is written (fd == fs/ft is fine);
  *   VF00 reads as (0, 0, 0, 1.0), writes to VF00 are dropped; VI00 reads 0.
- * Not modelled: MAC/status/clip flags (CFC2 returns what CTC2 stored), FDIV/EFU timing,
+ *   MAC and status flags (Z and S with their sticky bits): set only by the FMACs of functions that read them
+ *   (vu/macro.py FLAG_PCS);
+ * Not modelled: their O and U bits, the flags of OPMULA/OPMSUB and FDIV, VCLIP's clip flags, FDIV/EFU timing,
  * micro mode (VCALLMS: rt_vu0_callms hook). Generated code passes constant arguments: the always_inline helpers fold
  * to straight-line code. */
 #define VU0_ACC 32                /* fmac destination: ACC */
@@ -679,6 +681,21 @@ VU0_INLINE void vu0_fmac(R5900Ctx *c, int op, int d, unsigned dest, int s, int t
     if (dest & 4) w[1] = r1;
     if (dest & 2) w[2] = r2;
     if (dest & 1) w[3] = r3;
+}
+/* the flags of an FMAC with these results: MAC bits 0-3 zero, 4-7 sign (w z y x; 0 for lanes outside dest);
+   status bit 0 any zero, bit 1 any sign, bits 6 and 7 the same, sticky */
+VU0_INLINE void vu0_flags(R5900Ctx *c, unsigned dest, uint32_t x, uint32_t y, uint32_t z, uint32_t w)
+{
+    const uint32_t r[4] = {x, y, z, w};
+    uint32_t mac = 0, st;
+    for (int i = 0; i < 4; i++) {
+        if (!(dest & (8u >> i))) continue;
+        mac |= (r[i] >> 31) << (7 - i);
+        if (!(r[i] & 0x7F800000u)) mac |= 1u << (3 - i);
+    }
+    st = ((mac & 0xFu) ? 1u : 0u) | ((mac & 0xF0u) ? 2u : 0u);
+    c->vu0.vi[17] = mac;
+    c->vu0.vi[16] = (c->vu0.vi[16] & ~0xFu) | st | st << 6;
 }
 /* VMOVE (rot = 0) / VMR32 (rot = 1): VF[t].i = VF[s].(i + rot) & 3, raw bits; VABS (abs = 1): sign cleared */
 VU0_INLINE void vu0_move(R5900Ctx *c, unsigned dest, int t, int s, int rot, int abs)

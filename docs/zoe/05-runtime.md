@@ -39,6 +39,12 @@ Found by running the PC build and reading the modules on the disc. Addresses are
   matrix stack in VU0 data memory with VI14 as the stack pointer
 - It runs thousands of times per frame in a cutscene: a first candidate for hand optimisation
 
+## Collisions
+- The level's walls are a tree of boxes with polygons (root in 0x49EA2C); 0x4493F0 tests a body with a radius against it and keeps
+  up to 4 contacts at 0x70003EE0, 0x448E38 turns them into the vector that pushes it out
+- "Is the point inside the polygon" (0x446CA8, 0x446D78) reads the signs of four cross products from VU0's MAC register. The
+  runtime did not have that register until 2026-12-26: every wall let everything through
+
 ## Testing on the PC
 - `--timing 250` logs the real time per main-loop pass and hashes of the guest memory. The same input gives the same hashes
   every time, so they compare two builds; `--dump PASS:FILE` finds what differs

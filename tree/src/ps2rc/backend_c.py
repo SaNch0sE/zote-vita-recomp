@@ -1541,6 +1541,7 @@ def translate_function(img, start, addrs, jump_tables=None, func_starts=(), cach
     vwt_on = vfloc_on and "vwt" in levers                    # lever vwt (needs vfloc)
     _LOCAL["vwt"] = vwt_on
     _LOCAL["lazy"] = lazy_on                                 # lever lazy (_translate_body regions)
+    vu0.FLAG_PCS = vu0.flag_pcs([decode(img.word(a), a) for a in addrs]) if any(img.word(a) >> 26 == 0x12 for a in addrs) else frozenset()
     own_starts = "starts" not in _LOCAL                  # called directly (not from emit_program)
     if own_starts:
         _LOCAL["starts"] = set(func_starts)

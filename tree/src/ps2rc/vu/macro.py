@@ -46,6 +46,25 @@ def handles(insn):
     return m.startswith("v") or base_mnem(m) in _XFER
 
 
+# FMAC instructions of functions that read the MAC or the status register (CFC2 of VI17 / VI16): these also set the flags.
+# Set by the back-end for each function. The flags of an FMAC in another function than the reader are not seen.
+FLAG_PCS = frozenset()
+
+
+def flag_pcs(insns):
+    """The FMACs among one function's instructions that must set the flags."""
+    if not any(base_mnem(i.mnem) == "cfc2" and i.ops[1][1] in (16, 17) for i in insns):
+        return frozenset()
+    return frozenset(i.pc for i in insns if i.mnem.startswith("v") and fmac(base_mnem(i.mnem)))
+
+
+def _flagged(calc, assign, lanes):
+    """Statement: the lanes x<i>_ computed, assigned, and the flags set from them."""
+    return "{ uint32_t %s; %s vu0_flags(c, 0x%x, %s); }" % (
+        ", ".join(calc), " ".join(assign), sum(8 >> i for i in lanes),
+        ", ".join("x%d_" % i if i in lanes else "0u" for i in range(4)))
+
+
 def _lanes(comps):
     return [FIELDS.index(ch) for ch in comps]
 
@@ -96,8 +115,9 @@ def stmt(insn, st, R, W, mem_addr):
         fam, acc, kind = f
         comps = o[0][1] if o[0][0] == "acc" else o[0][2]
         d = ACC if o[0][0] == "acc" else o[0][1]
-        if d == 0:
-            return ";"                             # VF00 is read-only (flags are not modelled)
+        flags = insn.pc in FLAG_PCS
+        if d == 0 and not flags:
+            return ";"                             # VF00 is read-only
         s = o[1][1]
         if kind == "q":
             t, bc = "VU0_QREG", 0
@@ -119,6 +139,11 @@ def stmt(insn, st, R, W, mem_addr):
                 cl |= 2
             if fam in ("vmadd", "vmsub") and all(_clean(st, ACC, i) for i in lanes):
                 cl |= 4
+        if flags:
+            lanes, file = _lanes(comps), "c->vu0.acc" if d == ACC else "c->vu0.vf[%d]" % d
+            return _flagged(["x%d_ = vu0_fmac1(%s, c->vu0.acc.w[%d], vu0_lane(c, %d, %d), vu0_lane(c, %s, %d), %d, %d)" % (
+                i, _OP[fam], i, s, i, t, i if bc < 0 else bc, cl, fast) for i in lanes],
+                            ["%s.w[%d] = x%d_;" % (file, i, i) for i in lanes if d], lanes)
         return "vu0_fmac(c, %s, %s, 0x%x, %d, %s, %d, %d, %d);" % (
             _OP[fam], "VU0_ACC" if d == ACC else d, _dest(comps), s, t, bc, cl, fast)
     if base in ("vmove", "vmr32", "vabs"):
@@ -275,7 +300,8 @@ def stmt_loc(insn, st, R, W, mem_addr):
         fam, acc, kind = f
         comps = o[0][1] if o[0][0] == "acc" else o[0][2]
         d = ACC if o[0][0] == "acc" else o[0][1]
-        if d == 0:
+        flags = insn.pc in FLAG_PCS
+        if d == 0 and not flags:
             return ";"
         s = o[1][1]
         if kind == "q":
@@ -305,7 +331,10 @@ def stmt_loc(insn, st, R, W, mem_addr):
             calc.append("x%d_ = vu0_fmac1(%s, va_%d, %s, %s, %d, %d)" % (i, _OP[fam], i, _lv(s, i), tv, cl, fast)
                         if fam in ("vmadd", "vmsub") else
                         "x%d_ = vu0_fmac1(%s, 0u, %s, %s, %d, %d)" % (i, _OP[fam], _lv(s, i), tv, cl, fast))
-            assign.append("%s = x%d_;" % ("va_%d" % i if d == ACC else "v%d_%d" % (d, i), i))
+            if d:
+                assign.append("%s = x%d_;" % ("va_%d" % i if d == ACC else "v%d_%d" % (d, i), i))
+        if flags:
+            return _flagged(calc, assign, _lanes(comps))
         return "{ uint32_t %s; %s }" % (", ".join(calc), " ".join(assign))
     if base in ("vmove", "vmr32", "vabs"):
         t, s = o[0][1], o[1][1]
