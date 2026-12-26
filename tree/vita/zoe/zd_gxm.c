@@ -766,31 +766,30 @@ void bare_gfx_stop(void)
 }
 
 static unsigned us_held;                                 /* core 0 waiting for core 1 */
-static void drain(void)
+static void done_to(uint32_t n)                          /* until core 1 has done the first n lists */
 {
-    if (q_in == q_out) return;
+    if ((int32_t)(n - q_out) <= 0) return;
     HLE_FID_SCOPE(4);
     uint64_t t = sceKernelGetProcessTimeWide();
-    while (q_in != q_out && alive > 0) sceKernelDelayThread(50);
+    while ((int32_t)(n - q_out) > 0 && alive > 0) sceKernelDelayThread(50);
     us_held += (unsigned)(sceKernelGetProcessTimeWide() - t);
 }
+static void drain(void) { done_to(q_in); }
 static void enqueue(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)
 {
     static uint32_t half;                                /* the game builds one frame's lists in 1e00000.., the next in 1f00000.. */
     uint32_t at = (chcr >> 2 & 3 ? tadr : madr) >> 20 & 31;
     int frame = at == 0x1E || at == 0x1F;
     if (alive < 0) return;
-    if (frame && at != half) {                           /* a new frame: the other half is about to be written again */
-        half = at;
-        if (q_in != q_out) S.late++;
-        drain();
-    }
+    int first = frame && at != half;                     /* a new frame: the other half is about to be written again */
+    if (first) { half = at; if (q_in != q_out) S.late++; }
     while (q_in - q_out >= NQ) sceKernelDelayThread(100);
     uint32_t i = q_in % NQ;
     q[i].ch = ch; q[i].chcr = chcr; q[i].madr = madr; q[i].qwc = qwc; q[i].tadr = tadr; q[i].pass = (uint32_t)hle_mainloop_iters;
     barrier();
     q_in++;
     sceKernelSignalSema(q_sema, 1);
+    if (first) done_to(q_in - 1);                        /* the frame before; core 1 goes on with this one meanwhile */
     if (!frame) { S.outside++; drain(); }                /* a buffer the game fills again as soon as it is sent: textures being loaded */
 }
 
