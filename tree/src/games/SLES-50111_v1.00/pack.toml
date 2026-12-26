@@ -21,7 +21,9 @@ ram_end_psp = 0x02000000                   # all 32 MB: the Vita has room for it
 
 [runtime]
 main_loop = "zoeFrame"
-wait_loops = [0x00475690]                  # the original movie decoder looking for a start code (src/zoe_movie.c replaces it)
+wait_loops = [0x00475690,                  # the original movie decoder looking for a start code (src/zoe_movie.c replaces it)
+              0x00435C78,                  # the movie player's thread: its step function over and over, mostly with nothing to do
+              0x00437EB8, 0x00437EE8]      # ... in it: until the picture's DMA is through
 cfg = "ps2rc.cfg"
 psp_module = "PS2RC"
 
