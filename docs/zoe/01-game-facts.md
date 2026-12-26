@@ -36,7 +36,7 @@
 - `IOP_MAIN.IRX` (189 KB) = Konami sound driver; `JSIFMAN` = messaging; `CDBIOS` = disc
 - `IOP_MAIN` runs translated; the four `jsifman` functions it uses are our own code: 05-runtime.md, "Sound"
 - `.pss` files also carry voice and cutscene camera/motion data [ZR], so they cannot just be skipped. PS2RC drops
-  IPU (video decoder) data: a movie decoder is needed
+  IPU (video decoder) data; the movies: 05-runtime.md, "Movies"
 
 ## Scripts
     7z x ISO SLES_501.11 MODULES          # into a scratch folder, not here

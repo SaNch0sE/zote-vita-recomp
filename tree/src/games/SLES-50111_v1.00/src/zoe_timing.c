@@ -9,6 +9,7 @@
 #include "hle.h"
 #include "zoe.h"
 #include "zoe_sound.h"
+#include "zoe_movie.h"
 
 #define MAX_WINDOW 1000
 static unsigned window, n;
@@ -20,7 +21,7 @@ static const char *dump_to;
 int hle_pack_host_arg(int argc, char **argv, int *i)
 {
     if (zoe_ref_arg && zoe_ref_arg(argc, argv, i)) return 1;
-    if (zoe_snd_arg(argc, argv, i)) return 1;
+    if (zoe_snd_arg(argc, argv, i) || zoe_movie_arg(argc, argv, i)) return 1;
     if (!strcmp(argv[*i], "--timing") && *i + 1 < argc) {
         window = (unsigned)atoi(argv[++*i]);
         if (window > MAX_WINDOW) window = MAX_WINDOW;

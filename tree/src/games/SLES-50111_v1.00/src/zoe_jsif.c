@@ -18,6 +18,7 @@
 #include <string.h>
 #include "hle.h"
 #include "zoe_sound.h"
+#include "zoe_movie.h"
 
 enum { CID_JSIFMAN = 0, CID_SOUND = 1, CID_NOTICE = 3, CID_DISC = 4 };
 enum { D_STATE = 0, D_RUN = 4, D_SEEK = 12, D_LSN = 16, D_DST = 20, D_DONE = 24, D_LIMIT = 28, D_SIZE = 32, D_RESULT = 36,
@@ -182,4 +183,5 @@ void hle_pack_iop_report(void)
     LOG("JSIF: %u disc reads, %llu bytes, %u callbacks, %u stops\n", stat.reads, (unsigned long long)stat.bytes,
         stat.callbacks, stat.stops);
     zoe_snd_report();
+    zoe_movie_report();
 }

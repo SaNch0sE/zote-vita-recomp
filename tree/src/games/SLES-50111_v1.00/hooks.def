@@ -117,6 +117,12 @@ HOOK(00467d10, jsifSendCmd)
 HOOK(00467e40, jsifSendCmdIntr)
 HOOK(0048bb78, sceSifGetSreg)
 
+/* ---- Sony's movie library (src/zoe_movie.c); the rest of it stays the game's own */
+HOOK(00470868, sceMpegCreate)
+HOOK(00470aa8, sceMpegDelete)
+HOOK(00470ab0, sceMpegAddBs)
+HOOK(00470ae8, sceMpegGetPicture)
+
 /* ---- the game */
 HOOK(00200518, zoeDebugPrint)
 TRACE(00460be0, zoeFrame, 0)

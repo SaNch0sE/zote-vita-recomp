@@ -2,9 +2,9 @@
 
 *Updated 2026-12-26. Made from `status.json` by `scripts/status.py`.*
 
-The game runs on a real Vita (test build) up to the first fight and draws the title menu and that fight. With sound. At or near full speed (50 fps) in the places tried so far; controls since 2026-12-26, no movies; nothing to install.
+The game runs on a real Vita (test build) up to the first fight and draws the title menu and that fight. With sound. At or near full speed (50 fps) in the places tried so far; controls since 2026-12-26; movies on the PC, not yet tried on the Vita; nothing to install.
 
-**7 of 22 areas done, 7 in progress, 8 to do.** Areas are not equal in size, so this is no percentage of the work.
+**7 of 22 areas done, 8 in progress, 7 to do.** Areas are not equal in size, so this is no percentage of the work.
 
 ## Program
 
@@ -42,10 +42,10 @@ The game runs on a real Vita (test build) up to the first fight and draws the ti
 
 | Area | State | Notes |
 | --- | --- | --- |
-| Sound | 🔶 in progress | music, effects, speech on the Vita, confirmed by ear; not there: noise, pitch modulation, raw PCM streams |
+| Sound | 🔶 in progress | music, effects, speech on the Vita, confirmed by ear; voices stuttered in the cockpit: fixed 2026-12-26, to be confirmed on the Vita; not there: noise, pitch modulation, raw PCM streams |
 | Controls | 🔶 in progress | buttons, sticks and touch zones in the test build, checked in the first fight with a tool; not yet tried by hand; no settings |
 | Saves | 🔶 in progress | memory card as files, not tried by hand |
-| Movies | ⬜ to do | skipped |
+| Movies | 🔶 in progress | on the PC: two played from start to end, skipping works; the Vita's decoder is built but not yet tried |
 | Converter for the player's own disc, installer | ⬜ to do |  |
 
 ## Speed measured on the Vita

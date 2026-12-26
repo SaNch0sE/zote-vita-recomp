@@ -26,13 +26,13 @@ FP = ["-std=gnu11", "-frounding-math", "-ffp-contract=off", "-fno-fast-math", "-
 LIBS = ["-lz", "-lm", "-lpthread"] + ["-l%s_stub" % s for s in (
     "SceIofilemgr", "SceLibKernel", "SceKernelThreadMgr", "SceProcessmgr", "SceSysmem", "SceRtc", "SceFiber",
     "SceSysmodule", "SceDisplay", "SceCtrl", "SceAppMgr", "ScePower")]
-HOST_ONLY = {"hle_host.c", "gs_ref.c", "gs_ref.h", "zoe_ref.c", "zoe_draw_host.c", "rmb_check.c", "r5900_rt.h"}
+HOST_ONLY = {"hle_host.c", "gs_ref.c", "gs_ref.h", "zoe_ref.c", "zoe_draw_host.c", "zoe_movie_host.c", "rmb_check.c", "r5900_rt.h"}
 DRAW_ONLY = {"zoe_draw.c"}                               # needs a back end
 LOOPS = {"zoe_draw.c", "zd_gxm.c"}                      # small and busy: ARM code, not Thumb, and more unrolled
 LOOPS_OPT = ["-O3", "-marm"]
 DRAW_FILES = ("gxv.c", "gxv.h", "gxv_int.h", "gxv_shaders.h", "gxv_shaders_rt.c", "gxv_shader_src.c", "gxv_sha256.c",
               "svc_audio_out.c", "svc_audio_out.h")
-DRAW_LIBS = ["-l%s_stub" % s for s in ("SceGxm", "SceShaccCg", "SceCommonDialog", "SceAudio", "SceTouch")]
+DRAW_LIBS = ["-l%s_stub" % s for s in ("SceGxm", "SceShaccCg", "SceCommonDialog", "SceAudio", "SceTouch", "SceVideodec")]
 
 
 def sync(src, dst, without=()):

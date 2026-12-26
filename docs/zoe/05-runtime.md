@@ -24,7 +24,23 @@ Found by running the PC build and reading the modules on the disc. Addresses are
 - Two clocks. In step with the game's time (PC, and `--snd 0` on the Vita): runs repeat bit for bit, `--snd-wav FILE` keeps
   the sound. Real time (Vita, the default): threads on core 2, `tree/vita/zoe/zoe_snd_vita.c`; the game is then paced
 - The driver's loading times are now real, so scenes start a little later than before 2026-12-26: scripted input has to follow
-- A movie that is not skipped stops after some seconds (17 blocks of sound in one test): there is no video decoder yet, and the game waits for the picture
+- Voices and movies stream in blocks of 16 KB. Before each block the game compares the voice's clock (+20, 5 ms ticks) with its own count
+  of frames, and waits while the voice is more than 100 ms ahead. So a game slower than real time makes voices stutter: a block then
+  comes 51 to 61 frames after the last one, not 32 or 33. Seen on the Vita in the cockpit scene, and on the PC with 22 ms charged per frame
+- The cause was the pacing: of a frame more than 20 ms late, the rest was given up, and those losses added up. Now all of it
+  is made up, but for stops over 300 ms (`tree/vita/bare/pace.h`, `tests/test_pace.py`). The log names blocks that come too late
+
+## Movies
+- 24 of the 535 `.pss` have video: MPEG-2, 512x384, 25 pictures a second, 22 different ones. The rest is voices and cutscene data
+- The game's own player reads the file, takes it apart, asks Sony's sceMpeg for one picture at a time, uploads it as blocks of 16 x 16 and draws
+  it with subtitles and fades. Only two functions of sceMpeg are ours, `sceMpegGetPicture` and `sceMpegAddBs` (`src/zoe_movie.c`)
+- The pictures come from H.264 files that `tools/movies.py ZOE.DAT OUT` makes on the player's computer: 146 MB for all, SSIM 0.988 and 0.991
+  in the two compared. Named after the first 16 KB of video; five movies share their first 4 KB. `--movies DIR` says where they are; without
+  a file the picture is black and the rest goes on
+- Vita: `tree/vita/zoe/zoe_movie_vita.c`, the hardware decoder, 4 pictures ahead. PC: an ffmpeg program
+- The player's queue of time stamps has 1,024 places and is emptied by where the video chip reads (D4_MADR): without that every movie
+  stops after 40 s
+- A replaced function gets only the arguments that the original reads: the translation leaves out the others
 
 ## Stages
 - 0x20E678 changes the stage: name buffers 0x48FCE0 (current), 0x48FD00 (before), 0x48FD20 (next). File lists per stage at
