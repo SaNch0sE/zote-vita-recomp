@@ -1074,7 +1074,7 @@ typedef struct {
     uint8_t mask_set;
     Check c;
 } Model;
-enum { NMODEL = 4096, NGROUP = 12288, NREF = 65536, LREF = 1024, NCON = 4096, RC = 64, RV = 24000, RI = 60000, RB = 2048 };
+enum { NMODEL = 4096, NGROUP = 12288, NREF = 65536, LREF = 4096, NCON = 4096, RC = 64, RV = 24000, RI = 60000, RB = 2048 };
 static Model models[NMODEL];
 static Group groups[NGROUP];
 _Static_assert(sizeof(void *) > 4 || sizeof(Group) == 128, "a group is four cache lines");

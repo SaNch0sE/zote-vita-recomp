@@ -201,3 +201,5 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
 - The rim of the smoke texture, 30 % of it, has alpha 0: squares that show a whole texture are drawn as an outline of eight corners, found
   once for each texture and palette (80 % of the square): 14.3 and 20.1 to 13.6-14.0 and 19.0 ms. Up to 1 % of the pixels differ, by 1 or 2 of 255
 - No gain, removed again: textures in the GPU's own (swizzled) order
+- The pause menu outdoors stood at the limit though nothing moves in it: its map is one list with 1064 references, and lists with more than 1024 were not kept but
+  decoded each time, 532 batches. With room for 4096 it is one draw. Pass 21.2 to 16.6 ms, core 1 23.2 to 18.5 (16:9, core 2 as busy as with sound); pictures the same
