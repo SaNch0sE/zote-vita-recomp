@@ -34,6 +34,10 @@ Three layers, so that each can be checked against the one before:
   moves the corners of plain areas in
 - After the preview the same memory (0x3800) holds the font: the overlay is known by address, width and format together
 
+## Half a line up and down
+The game draws every second picture (buffer 0) half a line higher, by the fraction in XYOFFSET, for interlaced televisions. The Vita part
+drops the fraction, so nothing trembles there. The PC's pictures have it: compare only passes that are an even number apart
+
 ## Widescreen
 - `--wide 1`: each camera's horizontal scale (+548, set in the constructor 0x451590) times 3/4, so more is in view at the sides
 - 2D (HUD, text, the cockpit's lines) stays pulled wide; the lock-on markers follow the 3D

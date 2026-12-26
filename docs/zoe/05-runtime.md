@@ -40,6 +40,9 @@ Found by running the PC build and reading the modules on the disc. Addresses are
 - Vita: `tree/vita/zoe/zoe_movie_vita.c`, the hardware decoder, 4 pictures ahead. PC: an ffmpeg program
 - The game uploads each picture twice (every pass), 768 blocks of 1 KB, in two halves of 192 lines to the same place. On the Vita the blocks
   hold only a stamp; the drawing knows it and lets the GPU read the decoder's picture. Reading video memory with the CPU took 100 ms each
+- The game has two buffers for pictures and fills one again as soon as its upload is reported done, which is at once. Core 1 reads it later:
+  the lower half showed the next picture but one. Now the game's thread waits for core 1 before a picture goes in (about 1 ms each); the log
+  says so if halves differ
 - The decoder keeps one picture back: the first unit gives none
 - The player's thread (0x435C68) calls its step function over and over, 730,000 times a frame when each turn counts 8 cycles: it is in
   `wait_loops`, as are its two waits for the DMA. Before: 107 ms a pass on the Vita. Now 20.0 (50 passes a second), cores at 10 to 20 %

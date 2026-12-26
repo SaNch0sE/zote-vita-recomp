@@ -320,6 +320,9 @@ void zd_be_picture(uint32_t at, uint32_t n, uint32_t line)
 {
     static struct { void *p; int h; } known[32];
     void *p = at == ~0u ? NULL : zoe_movie_at(n);
+    static uint32_t upper, torn;
+    if (p && !line) upper = n;
+    else if (p && n != upper && !torn++) LOG("zd_gxm: a movie's halves are of two pictures, %u and %u\n", (unsigned)upper, (unsigned)n);
     picture.at = ~0u;
     if (!p) return;
     p = (uint8_t *)p + line * 512 * 4;
@@ -1140,6 +1143,7 @@ static void done_to(uint32_t n)                          /* until core 1 has don
     us_held += (unsigned)(sceKernelGetProcessTimeWide() - t);
 }
 static void drain(void) { done_to(q_in); }
+void zd_be_drain(void) { if (alive > 0) drain(); }
 static void enqueue(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)
 {
     static uint32_t half;                                /* the game builds one frame's lists in 1e00000.., the next in 1f00000.. */

@@ -12,6 +12,7 @@
 #include <psp2/videodec.h>
 #include "hle.h"
 #include "zoe_movie.h"
+#include "zoe_draw.h"
 
 #define READY 4u                                         /* pictures decoded ahead: 160 ms */
 #define PICTURES 8u                                      /* ... and what the GPU may still be drawing: a place is used again 8 pictures later */
@@ -133,6 +134,8 @@ int zoe_movie_dec_picture(uint8_t *to)
     if (failed || sceKernelWaitSema(full, 1, &patience) < 0 || failed) return -1;
     t.wait_us += sceKernelGetProcessTimeWide() - a;
     uint32_t n = (int32_t)(last - take) < 0 ? last : take;
+    zd_be_drain();                                       /* the game takes its uploads for done as soon as they are sent, and has only two
+                                                          * buffers: core 1 found the next picture but one in the lower half */
     for (uint32_t k = 0; k < 512 / 16 * ZOE_MOVIE_ROWS; k++, to += 1024) memcpy(to, (uint32_t[4]){ZOE_MOVIE_STAMP, n, k, ~n}, 16);
     take++;
     sceKernelSignalSema(empty, 1);
