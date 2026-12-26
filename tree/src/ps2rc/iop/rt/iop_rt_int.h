@@ -68,6 +68,7 @@ typedef struct IopTimer {
     int used, started;
     uint32_t source, size, prescale, mode, compare, handler, common;
     uint32_t gp;
+    int plain;                               /* the handler came from RegisterIntrHandler */
 } IopTimer;
 
 typedef struct IopAlarm {
@@ -145,11 +146,9 @@ extern IopRt *iop_rt_current;               /* the instance whose thread is star
 
 void iop_rt_logv(IopRt *rt, int level, const char *fmt, va_list ap);
 IopFn iop_rt_fn(IopRt *rt, uint32_t addr);
-uint32_t iop_rt_call_handler(IopRt *rt, uint32_t fn, uint32_t gp, uint32_t a0, uint32_t a1, uint32_t a2);
 void iop_rt_preempt_check(IopRt *rt);
 void iop_rt_wait(IopRt *rt, int kind);      /* current thread waits (state set here); returns when woken */
 void iop_rt_ready(IopRt *rt, int t, int result);
-uint32_t iop_rt_alloc(IopRt *rt, uint32_t size, int mode, uint32_t addr);
 int iop_rt_free(IopRt *rt, uint32_t addr);
 int iop_rt_format(IopCpu *c, uint32_t fmt, int argk, char *out, size_t cap);
 void iop_rt_libs_init(IopRt *rt);

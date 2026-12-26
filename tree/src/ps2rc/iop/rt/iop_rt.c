@@ -909,6 +909,48 @@ void hle_StopHardTimer(IopCpu *c)
     RET(KE_OK);
 }
 
+/* the older way to run a timer: its interrupt line, compare value and mode are set one by one, and the handler is an
+ * ordinary interrupt handler (it returns 1 to stay enabled) */
+static const uint8_t timer_line[IOP_MAX_TIMERS] = {16, 15, 14, 6};
+
+void hle_GetHardTimerIntrCode(IopCpu *c)
+{
+    IopTimer *t = timer(c->rt, A(0));
+    RET(t ? timer_line[t - c->rt->tim] : (uint32_t)KE_ERROR);
+}
+
+void hle_SetTimerCompare(IopCpu *c)
+{
+    IopTimer *t = timer(c->rt, A(0));
+    if (!t) { RET(KE_ERROR); return; }
+    t->compare = A(1);
+    RET(KE_OK);
+}
+
+void hle_SetTimerMode(IopCpu *c)
+{
+    IopTimer *t = timer(c->rt, A(0));
+    if (!t) { RET(KE_ERROR); return; }
+    t->mode = A(1);
+    t->started = (A(1) & 0x10u) != 0;                      /* interrupt at the compare value */
+    RET(KE_OK);
+}
+
+void hle_RegisterIntrHandler(IopCpu *c)                    /* (line, mode, handler, argument): timers only */
+{
+    IopRt *rt = c->rt;
+    RET(KE_OK);
+    for (int i = 0; i < IOP_MAX_TIMERS; i++)
+        if (rt->tim[i].used && timer_line[i] == A(0)) {
+            rt->tim[i].handler = A(2);
+            rt->tim[i].common = A(3);
+            rt->tim[i].gp = mod_gp(c);
+            rt->tim[i].plain = 1;
+            return;
+        }
+    iop_rt_log(rt, 0, "IOP: interrupt handler for line %u: ignored\n", A(0));
+}
+
 int iop_rt_timer_count(IopRt *rt)
 {
     int n = 0;
@@ -937,7 +979,7 @@ void iop_rt_timer_expire(IopRt *rt, int k)
     IopTimer *t = &rt->tim[k];
     uint32_t next = iop_rt_call_handler(rt, t->handler, t->gp, t->common, 0, 0);
     if (!next) t->started = 0;
-    else t->compare = next;
+    else if (!t->plain) t->compare = next;
 }
 
 /* ------------------------------------------------------------------ sifman / sifcmd (RPC servers) */

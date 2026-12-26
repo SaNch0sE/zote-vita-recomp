@@ -199,6 +199,8 @@ uint8_t *iop_rt_mem(IopRt *rt);
 uint32_t iop_rt_mem_size(IopRt *rt);
 const IopModule *iop_rt_module(IopRt *rt, const char *name);
 uint32_t iop_arg(IopCpu *c, int k);                     /* argument k of the current call (o32: a0-a3, then stack) */
+uint32_t iop_rt_alloc(IopRt *rt, uint32_t size, int mode, uint32_t addr);   /* AllocSysMemory; 0 = none left */
+uint32_t iop_rt_call_handler(IopRt *rt, uint32_t fn, uint32_t gp, uint32_t a0, uint32_t a1, uint32_t a2);   /* an interrupt */
 void iop_ret(IopCpu *c, uint32_t v);                    /* v0 */
 void *iop_ptr(IopCpu *c, uint32_t addr);                /* host pointer of an IOP address (0 for NULL) */
 void iop_rt_log(IopRt *rt, int level, const char *fmt, ...);

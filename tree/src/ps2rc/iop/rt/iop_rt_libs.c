@@ -30,6 +30,8 @@ void hle_AllocHardTimer(IopCpu *c); void hle_FreeHardTimer(IopCpu *c); void hle_
 void hle_SetupHardTimer(IopCpu *c); void hle_StartHardTimer(IopCpu *c); void hle_StopHardTimer(IopCpu *c);
 void hle_sceSifSetRpcQueue(IopCpu *c); void hle_sceSifRegisterRpc(IopCpu *c); void hle_sceSifRpcLoop(IopCpu *c);
 void hle_sceSifGetNextRequest(IopCpu *c); void hle_sceSifExecRequest(IopCpu *c);
+void hle_SetTimerMode(IopCpu *c); void hle_SetTimerCompare(IopCpu *c); void hle_GetHardTimerIntrCode(IopCpu *c);
+void hle_RegisterIntrHandler(IopCpu *c);
 void hle_RegisterLibraryEntries(IopCpu *c); void hle_ok(IopCpu *c); void hle_one(IopCpu *c);
 
 /* ------------------------------------------------------------------ guest strings and printf */
@@ -534,6 +536,9 @@ static const Ent table[] = {
     {"sysclib", 14, l_memset, "memset"}, {"sysclib", 15, l_memcmp, "bcmp"}, {"sysclib", 16, l_bcopy, "bcopy"},
     {"sysclib", 17, l_bzero, "bzero"}, {"sysclib", 19, l_sprintf, "sprintf"}, {"sysclib", 20, l_strcat, "strcat"},
     {"sysclib", 21, l_strchr, "strchr"}, {"sysclib", 22, l_strcmp, "strcmp"}, {"sysclib", 23, l_strcpy, "strcpy"},
+    {"timrman", 7, hle_SetTimerMode, "SetTimerMode"}, {"timrman", 11, hle_SetTimerCompare, "SetTimerCompare"},
+    {"timrman", 16, hle_GetHardTimerIntrCode, "GetHardTimerIntrCode"},
+    {"intrman", 4, hle_RegisterIntrHandler, "RegisterIntrHandler"}, {"intrman", 6, hle_ok, "EnableIntr"},
     {"sysclib", 27, l_strlen, "strlen"}, {"sysclib", 29, l_strncmp, "strncmp"},
     {"sysclib", 30, l_strncpy, "strncpy"}, {"sysclib", 32, l_strrchr, "strrchr"}, {"sysclib", 36, l_strtol, "strtol"},
     {"ioman", 4, io_open, "open"}, {"ioman", 5, io_close, "close"}, {"ioman", 6, io_read, "read"},
