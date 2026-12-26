@@ -97,6 +97,9 @@ First level, passes 3000-3500, 444 MHz; `--draw 2` logs what the thread is doing
 - The two files that draw are built with `-O3` as ARM code (the rest is `-O2` Thumb): core 1 0.5 to 0.8 ms less in all five parts
 - Tried and left out: the settings worked out from a model's registers (texture, palette, blending, tests) kept in a table. 69 % of the draws found
   theirs, 1,000,000 compared, none wrong; but core 1 was 0.2 to 0.35 ms slower: reading the table costs more than working them out
+- Core 1 works out what a draw needs, core 2 tells the GPU (`zd_gxm.c`, a ring of 1024 draws). The same build with `--split 0` (core 1 does both) and
+  without: core 1 14.2, 13.4, 22.7, 14.1, 17.7 to 13.6, 12.6, 21.1, 13.1, 16.4 ms (passes 3001-3500, 3751-4500); core 2 has 2.3-3.9 ms of it. States
+  and three pictures are the same. Core 1's other work gets slower by up to 1 ms, probably because both share the memory (not examined)
 - Order: solid batches may go to any group; blended and second passes stay behind the batch they followed
 - Smoke and sparks: one batch per sprite, each with its own matrix, 720 of the 760 batches left at pass 3400. Their corners are put in
   place on the processor, so they need no constants and join: 1195 to 612 draws a frame
@@ -107,7 +110,8 @@ First level, passes 3000-3500, 444 MHz; `--draw 2` logs what the thread is doing
 
 - 70 s up to the first level: 0.8 ms per 5 ms step on average, 2.8 at most. 126 s with the fight and the cockpit: 1.2 and 3.4 ms,
   37 voices. 30 ms are kept ready; the output never ran dry
-- It comes before the checks for core 1 there. What that costs the drawing is not measured: real-time runs do not repeat exactly
+- It comes before the drawing's work there. With sound in real time, passes 2751-4250: 1.1 ms per step, 3.4 at most, never dry; telling the GPU takes
+  3.3-5.8 ms a frame with the interruptions, core 1 waits 0.4-0.9 ms for it. A pass takes 20 ms (full speed), 21.9 in passes 3751-4000 (medians)
 - Speed tests use `--snd 0`: not paced, repeatable; the driver then runs on core 0, without mixing
 
 ## The GPU

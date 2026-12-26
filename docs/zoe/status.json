@@ -15,7 +15,7 @@
   {"group": "Picture", "name": "Effects that read the picture (heat haze, blur)", "state": "todo", "note": "skipped on the Vita"},
   {"group": "Picture", "name": "Widescreen", "state": "todo", "note": "stretched to 16:9 now"},
   {"group": "Speed", "name": "Game logic on core 0", "state": "partial", "note": "10 to 15.3 ms per update with drawing, waiting not counted"},
-  {"group": "Speed", "name": "Drawing on core 1", "state": "partial", "note": "14 to 19 ms per frame, 22 in the heaviest scene (passes 3751-4000); the GPU 9 to 14, 19 there; goal 20"},
+  {"group": "Speed", "name": "Drawing on cores 1 and 2", "state": "partial", "note": "core 1 12 to 17 ms per frame, about 20 in the heaviest scene (passes 3751-4000); core 2 2 to 4; the GPU 9 to 14, 19 there; goal 20"},
   {"group": "Speed", "name": "Core 3 (CapUnlocker)", "state": "todo", "note": "optional; sound, disc and log there"},
   {"group": "Speed", "name": "Profile-guided build", "state": "todo", "note": ""},
   {"group": "Rest", "name": "Sound", "state": "partial", "note": "music, effects, speech on the Vita, confirmed by ear; not there: noise, pitch modulation, raw PCM streams"},
@@ -48,4 +48,5 @@
   ["2026-12-26", "first fight with walls, passes 4251-4500", "core 1", "21.5 ms", "526fd78: walls are solid"],
   ["2026-12-26", "first fight with walls, passes 4251-4500", "core 1", "19 ms", "19d1bfa"],
   ["2026-12-26", "scene before the fight, passes 3751-4000", "core 1", "30 to 22 ms", "526fd78 to 19d1bfa"],
-  ["2026-12-26", "scene before the fight, passes 3751-4000", "GPU", "24.6 to 19 ms", "526fd78 to 19d1bfa"]]}
+  ["2026-12-26", "scene before the fight, passes 3751-4000", "GPU", "24.6 to 19 ms", "526fd78 to 19d1bfa"],
+  ["2026-12-26", "scenes and first fight, sound in real time", "whole update", "20 ms (full speed), 21.9 in passes 3751-4000", "core 2 tells the GPU"]]}

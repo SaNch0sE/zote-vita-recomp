@@ -5,7 +5,9 @@ Three layers, so that each can be checked against the one before:
 1. `hle/host/gs_ref.c` (PC): the game's lists through an interpreted VU1 and a software GS. Exact but slow: the reference.
 2. `zoe_draw.c` (portable): the same lists as draw calls. It knows the game's VU1 programs by their start address and does
    not run them. `zd_vertex` says in C what the vertex program has to do.
-3. `tree/vita/zoe/zd_gxm.c` (Vita): those draw calls on sceGxm, on core 1. The game's thread only queues where a list starts.
+3. `tree/vita/zoe/zd_gxm.c` (Vita): those draw calls on sceGxm. The game's thread only queues where a list starts; core 1 reads the
+   lists and works out each draw, core 2 passes the draws on to sceGxm. The context belongs to core 2 while a frame is open and draws are
+   under way, to core 1 after `carried_out()`: it opens and closes the frames and makes the textures.
 
 ## What the game does
 - A frame is a chain of short lists, each started when the one before ends, in one of two buffers that alternate.

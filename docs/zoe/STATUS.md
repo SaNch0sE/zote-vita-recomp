@@ -34,7 +34,7 @@ The game runs on a real Vita (test build) up to the first fight and draws the ti
 | Area | State | Notes |
 | --- | --- | --- |
 | Game logic on core 0 | 🔶 in progress | 10 to 15.3 ms per update with drawing, waiting not counted |
-| Drawing on core 1 | 🔶 in progress | 14 to 19 ms per frame, 22 in the heaviest scene (passes 3751-4000); the GPU 9 to 14, 19 there; goal 20 |
+| Drawing on cores 1 and 2 | 🔶 in progress | core 1 12 to 17 ms per frame, about 20 in the heaviest scene (passes 3751-4000); core 2 2 to 4; the GPU 9 to 14, 19 there; goal 20 |
 | Core 3 (CapUnlocker) | ⬜ to do | optional; sound, disc and log there |
 | Profile-guided build | ⬜ to do |  |
 
@@ -79,3 +79,4 @@ The game runs on a real Vita (test build) up to the first fight and draws the ti
 | 2026-12-26 | first fight with walls, passes 4251-4500 | core 1 | 19 ms | 19d1bfa |
 | 2026-12-26 | scene before the fight, passes 3751-4000 | core 1 | 30 to 22 ms | 526fd78 to 19d1bfa |
 | 2026-12-26 | scene before the fight, passes 3751-4000 | GPU | 24.6 to 19 ms | 526fd78 to 19d1bfa |
+| 2026-12-26 | scenes and first fight, sound in real time | whole update | 20 ms (full speed), 21.9 in passes 3751-4000 | core 2 tells the GPU |
