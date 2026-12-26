@@ -374,6 +374,7 @@ void rc_dispatch_table(R5900Ctx *c, uint32_t a);
 #define RC_DCACHE 2048
 static struct { uint32_t a; int32_t ov; rc_fn f; } rc_dcache[RC_DCACHE];
 uint64_t hle_stat_dispatch_miss;
+int rc_overlay_uncached;                                 /* a pack's lookup wants to see every call into the window */
 void rc_dispatch(R5900Ctx *c, uint32_t a)
 {
     int32_t ov = a - rc_overlay_lo < rc_overlay_hi - rc_overlay_lo ? rc_overlay_current : -1;
@@ -388,6 +389,7 @@ void rc_dispatch(R5900Ctx *c, uint32_t a)
         f = rc_main_lookup(a);
     }
     if (!f) { rc_dispatch_table(c, a); return; }
+    if (ov >= 0 && rc_overlay_uncached) { f(c); return; }
     rc_dcache[k].a = a;
     rc_dcache[k].ov = ov;
     rc_dcache[k].f = f;

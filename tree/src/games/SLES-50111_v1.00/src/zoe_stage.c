@@ -7,6 +7,7 @@
 #include "hle.h"
 #include "zoe.h"
 
+extern int rc_overlay_uncached;                          /* hle_main.c */
 static uint32_t stage_pc;
 static uint32_t stage_calls, stage_runs;
 
@@ -60,6 +61,8 @@ static rc_fn stage_lookup(uint32_t a)
 void hle_pack_boot_init(void)
 {
     rc_overlay_lookup[1] = stage_lookup;
+    rc_overlay_uncached = 1;                             /* one function for all addresses: with the cache, a stage loaded where it was
+                                                          * before ran the program of the stage in between */
     rc_overlay_current = 1;
     rc_overlay_lo = HLE_BSS_END;
     rc_overlay_hi = hle_ram_end;

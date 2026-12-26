@@ -60,6 +60,12 @@ Found by running the PC build and reading the modules on the disc. Addresses are
   the story state. Stages that expect earlier textures stop at 0x45A2F8 ("Cannot Find Texture")
 - Stage programs are straight-line registration code loaded from the disc; a small strict interpreter runs them
   (`src/zoe_stage.c`)
+- They must not go through the cache of `rc_dispatch`: one function serves every address, and the cache hands out the function without
+  the lookup that notes the address. A stage loaded where it had been before then ran the program of the stage in between. After the
+  training the first hangar had the training's list of object types: no item box, so no Metatron Ore, no arrow and no way out
+- What happens in a stage is in its script, `stage/<x>/<x>.scx`: a stack machine (0x43C9C8). Commands are hashes, looked up in the list that
+  the stage program made (0x49E8B0, number at 0x49E8AA); one that is not in the list is skipped without a word (0x43C250)
+- First hangar: item box at (-500, 150, -1000), then the exit, a sphere of 1,000 around (510, 1500, 1540), the hole in the ceiling
 
 ## VU0
 - One program of 0x658 bytes at VU0 0x800, chain at 0x4B1880, 21 entry points: 4x4 matrix products, clip tests, and a
