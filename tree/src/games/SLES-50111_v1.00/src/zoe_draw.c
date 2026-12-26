@@ -390,10 +390,35 @@ static int tile(uint64_t clamp, int v, uint32_t size, uint32_t *at, uint32_t *le
     *at = fix; *len = mask + 1;
     return 1;
 }
+/* The steps of an animated texture are small pictures at one address after the other, each called 512x512: a quarter of a megabyte to read
+ * for each, of which the model shows a corner. So of a large texture only the part is taken that the coordinates reach. */
+static void uv_reach(const ZdVertI *v, uint32_t n, int16_t *to)
+{
+    int lo = 0, a = 0, b = 0;
+    for (; n; n--, v++) { lo |= v->uv[0] | v->uv[1]; if (v->uv[0] > a) a = v->uv[0]; if (v->uv[1] > b) b = v->uv[1]; }
+    if (lo < 0 || a > 4096 || b > 4096) a = b = 0;
+    to[0] = (int16_t)a; to[1] = (int16_t)b;
+}
+static void only_part(const ZdDraw *d, const ZdVertI *v, ZdRect *r)
+{
+    int16_t to[2] = {d->uv_to[0], d->uv_to[1]};
+    uint32_t w, h;
+    if (r->w * r->h < 1u << 16 || d->kind > ZD_TINT_POINT || (d->clamp & 3) == 3 || (d->clamp >> 2 & 3) == 3) return;
+    if (!d->fixed) uv_reach(v, d->nverts, to);
+    if (!to[0] && !to[1]) return;
+    w = 2u << (31 - __builtin_clz(((uint32_t)to[0] * r->w >> 12) + 1 | 32));       /* powers of two from 64: models that share a sheet share its parts; */
+    h = 2u << (31 - __builtin_clz(((uint32_t)to[1] * r->h >> 12) + 1 | 32));       /* one texel more than reached, for the filtering */
+    if (w > r->w) w = r->w;
+    if (h > r->h) h = r->h;
+    if (w * h * 16 > r->w * r->h) return;     /* not less: many models share a sheet, and each of its parts is one more texture */
+    r->w = w; r->h = h; r->part = 1;
+}
 ZdRect zd_tex_rect(const ZdDraw *d, const void *verts)
 {
     uint32_t h = 1u << (d->tex0 >> 30 & 15);
-    ZdRect r = {0, 0, 1u << (d->tex0 >> 26 & 15), h};
+    ZdRect r = {0, 0, 1u << (d->tex0 >> 26 & 15), h, 0};
+    if (!d->is_float) only_part(d, verts, &r);
+    if (r.part) return r;
     tile(d->clamp, 0, r.w, &r.x, &r.w);
     if (tile(d->clamp, 1, h, &r.y, &r.h) || !d->is_float) return r;
     const ZdVertF *f = verts;
@@ -1034,6 +1059,7 @@ typedef struct {                                         /* what a draw needs th
     const ZdVertI *v;
     const uint16_t *i;
     uint32_t prim, nverts, nidx;
+    int16_t uv_to[2];
     uint8_t nk, own, kind, base, bones, bone[2], fixed4, cull, to_clip, lines, flat;     /* nk: constants set before it; own: registers the list has set */
 } __attribute__((aligned(32))) Group;
 typedef struct { uint32_t a, at, n; } Const;             /* n quadwords from the game's memory at a to constant `at`, read anew each time */
@@ -1190,6 +1216,7 @@ static void rec_end(Model *m)
             for (uint32_t i = 0; i < rec.d[c].nidx; i++) *o++ = (uint16_t)(rec.i[rec.i0[c] + i] + nv);
             nv += rec.d[c].nverts;
         }
+        uv_reach(v, nv, g->uv_to);
         for (int j = 0; j < 3; j++) { g->box[j] = (float)(lo[j] + hi[j]) / 2; g->box[3 + j] = (float)(hi[j] - lo[j]) / 2; }
         m->n++;
     }
@@ -1219,7 +1246,7 @@ static void replay(const Model *m)
     for (const Group *g = groups + m->first; g < groups + m->first + m->n; g++) {
         for (uint32_t i = 0; i < sizeof *g; i += 32) __builtin_prefetch((const char *)(g + 2) + i);      /* the Vita fetches nothing ahead by itself */
         memcpy(d.hdr, g->hdr, sizeof g->hdr);
-        d.kind = g->kind; d.base = g->base; d.bones = g->bones; memcpy(d.bone, g->bone, 2); d.fixed4 = g->fixed4; d.cull = g->cull; d.to_clip = g->to_clip; d.lines = g->lines; d.flat = g->flat;
+        d.kind = g->kind; d.base = g->base; d.bones = g->bones; memcpy(d.bone, g->bone, 2); d.fixed4 = g->fixed4; d.cull = g->cull; d.to_clip = g->to_clip; d.lines = g->lines; d.flat = g->flat; memcpy(d.uv_to, g->uv_to, sizeof d.uv_to);
         d.nverts = g->nverts; d.nidx = g->nidx;
         while (nk < g->nk) set_const(&consts[m->con + nk++]);
         for (int r = g->prim >> 9 & 1; r < NKEPT; r += 2) if (g->own >> r & 1) gr[KEPT[r]] = g->r[r / 2];

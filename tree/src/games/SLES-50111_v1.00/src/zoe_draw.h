@@ -32,6 +32,8 @@ typedef struct {
     const ZdConst *k;
     const float *box;                                    /* fixed ones without bones: middle and half size of all positions, as stored; or NULL */
     uint8_t bone[2];                                     /* first constant of the bone matrices */
+    int16_t uv_to[2];                                    /* fixed ones: the largest texture coordinates (4096 = 1), if none is below 0; else 0. Not rounded:
+                                                         * models that share a sheet would get parts of different sizes, and draws with different textures are not merged */
     uint64_t tex0, clamp, tex1, alpha, test, frame, zbuf, scissor, xyoffset, texa, fogcol, colclamp, pabe, fba;
 } ZdDraw;
 typedef struct { float clip[4], s, t, q, c[4], fog; } ZdOut;    /* clip: screen = xyz/w (GS pixels, before XYOFFSET) */
@@ -52,7 +54,7 @@ void zd_alphas(const ZdDraw *d, const void *verts, int *lo, int *hi);
 int zd_unseen(const ZdDraw *d, int hi, int amax);
 
 /* textures, by TEX0 */
-typedef struct { uint32_t x, y, w, h; } ZdRect;
+typedef struct { uint32_t x, y, w, h, part; } ZdRect;    /* part: w and h are less than the texture's, no coordinate lies outside */
 ZdRect zd_tex_rect(const ZdDraw *d, const void *verts);  /* the part used: a repeating tile of a sheet, or in 2D the lines down to the last one
                                                          * the vertices reach (below may be something else) */
 typedef struct { uint32_t at, n; } ZdBlocks;             /* where in GS memory something lies: from block `at` to the n-th after it, past the end to the start */

@@ -337,7 +337,7 @@ static Tx *texture(uint64_t tex0, ZdRect r, int tiled)       /* tiled: r.h is al
     static struct { uint64_t key; uint32_t uploads, ver, state; ZdBlocks at; } seen[1024];      /* what a TEX0 meant when it was last looked at */
     if ((tex0 & 0x3FFF) == picture.at && !(tex0 >> 20 & 63) && r.w == 512) return &picture.t;
     /* 34 bits of TEX0, then the part of it: mixed, for the width of the key; the contents' number has the size too */
-    uint64_t key = ((tex0 & 0x3FFFFFFFFull) | (uint64_t)(r.x ^ r.y << 10 ^ r.h * 0x2F0B4C47u ^ r.w * 0x9E3779B1u) << 34) | 1ull << 63;
+    uint64_t key = ((tex0 & 0x3FFFFFFFFull) | (uint64_t)(r.x ^ r.y << 10 ^ r.h * 0x2F0B4C47u ^ r.w * 0x9E3779B1u ^ r.part << 28) << 34) | 1ull << 63;
     uint32_t m = (uint32_t)(key * 0x9E3779B97F4A7C15ull >> 54), ver;
     if (seen[m].key == key && (seen[m].uploads == zd_uploads || seen[m].state == zd_state_of(seen[m].at))) ver = seen[m].ver;
     else { ver = zd_tex_version(tex0, r, &seen[m].at); seen[m].key = key; seen[m].ver = ver; seen[m].state = zd_state_of(seen[m].at); }
@@ -894,15 +894,15 @@ void zd_be_draw(const ZdDraw *din, const void *verts, const uint16_t *idx)
     const Tx *t = NULL;
     const Pal *pal = NULL;
     int amin = 0, amax = 128;
-    ZdRect r = {0, 0, 0, 0};
+    ZdRect r = {0, 0, 0, 0, 0};
     Pass p;
     memset(&p, 0, sizeof p);
     if (d.prim & 0x10) { 
         r = zd_tex_rect(&d, verts);
         uint32_t th = 1u << (d.tex0 >> 30 & 15);
-        uvs[0] = (float)(1u << (d.tex0 >> 26 & 15)) / (float)r.w; uvs[1] = (d.clamp >> 2 & 3) == 3 ? (float)th / (float)r.h : 1;
+        uvs[0] = (float)(1u << (d.tex0 >> 26 & 15)) / (float)r.w; uvs[1] = (d.clamp >> 2 & 3) == 3 || r.part ? (float)th / (float)r.h : 1;
         zd_at = ZD_AT_TEXTURE;
-        t = texture(d.tex0, r, (d.clamp >> 2 & 3) == 3);
+        t = texture(d.tex0, r, (d.clamp >> 2 & 3) == 3 || r.part);
         if (!t) { S.skipped++; return; }
         zd_at = ZD_AT_PALETTE;
         if ((d.tex0 >> 20 & 63) >= 0x13) { pal = palette(d.tex0); if (!pal) { S.skipped++; return; } amin = pal->amin; amax = pal->amax; }

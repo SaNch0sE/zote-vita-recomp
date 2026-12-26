@@ -153,6 +153,12 @@ First level, passes 3000-3500, 444 MHz; `--draw 2` logs what the thread is doing
 - A megabyte of models a frame was read outside to see whether they are the same. One that has been the same for 64 frames and was drawn in the last
   one too did not change once in 8800 drawn frames (a run of 11800 passes); those are looked at in every fourth frame (120-207 of 218-294 checks). Median of a pass 19.3 to 18.1 ms,
   core 1's own checks 2.2 to 0.9 ms (`--snd 2`, 16:9). 21 pictures are the same on the PC
+- The steps of an animated texture are small pictures, each called 512x512, and a new one took 4 to 6 ms to read, two a frame at the start of the fight.
+  Of a texture of 65536 texels or more only the part is read that the coordinates reach, if that is a 16th or less (powers of two from 64). Two runs of the
+  build before differ by 0.02 ms in the median; against them (`--snd 2`, 16:9): 95 % under 0.35-0.39 ms less, 30.8 to 27.4 at the start of the fight; the
+  median 0.06-0.08 ms more, for the part is worked out for each draw. Textures in use: 15-16 MB to 2-3.5. Four Vita pictures: at most 15 pixels differ, one
+  by more than 8 of 255; 21 on the PC are the same
+- The same with the coordinates rounded to 1/128: 12 draws a frame more, because models that share a sheet get parts of different sizes and are not merged
 - Tried and left out: the settings worked out from a model's registers (texture, palette, blending, tests) kept in a table. 69 % of the draws found
   theirs, 1,000,000 compared, none wrong; but core 1 was 0.2 to 0.35 ms slower: reading the table costs more than working them out
 - Core 1 works out what a draw needs, core 2 tells the GPU (`zd_gxm.c`, a ring of 1024 draws). The same build with `--split 0` (core 1 does both) and
@@ -171,7 +177,7 @@ First level, passes 3000-3500, 444 MHz; `--draw 2` logs what the thread is doing
 - It comes before the drawing's work there. With sound in real time, passes 2751-4250: 1.1 ms per step, 3.4 at most, never dry; telling the GPU takes
   3.3-5.8 ms a frame with the interruptions, core 1 waits 0.4-0.9 ms for it. A pass takes 20 ms (full speed), 21.9 in passes 3751-4000 (medians)
 - The reverb's filters in NEON, and a voice's samples stored without the way through a core register (the A9 waits about 20 cycles for that):
-  outside, 1.56 to 1.37 ms per 5 ms step. The filters give the same samples as before: 180,000 on ARM code (Unicorn), 2,400,000 on the PC
+  outside, 1.56 to 1.37 ms per 5 ms step (two runs in real time, so not the same play). The filters give the same samples as before: 180,000 on ARM code (Unicorn), 2,400,000 on the PC
 - Speed tests use `--snd 0`: not paced, repeatable; the driver then runs on core 0, without mixing
 - Outside, up to 39 voices, it is 1.56 ms per 5 ms step: 31 % of core 2. Runs with sound in real time do not play the same twice, so builds are
   compared with `--snd 2`: as `--snd 0`, with a thread that keeps core 2 busy for as long as the sound would. That alone makes a pass outside
