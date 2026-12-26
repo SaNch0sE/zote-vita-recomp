@@ -53,11 +53,32 @@ static void note(const char *file, const char *s, int flags)
 }
 static void early_note(const char *s) { note("early.txt", s, SCE_O_APPEND); }   /* before the log is open */
 
-/* ------------------------------------------------------------------ time: never paced */
+/* ------------------------------------------------------------------ time: paced only with real sound */
+int vita_paced;
 double hle_host_seconds(void) { return (double)(sceKernelGetProcessTimeWide() - t0_us) / 1e6; }
 uint64_t hle_plat_pace_now_us(void) { return sceKernelGetProcessTimeWide() - t0_us; }
 void hle_plat_pace_adjust(int64_t us) { (void)us; }
-void hle_plat_pace(uint64_t vtime) { (void)vtime; }
+void hle_plat_pace(uint64_t vtime)                       /* the game has nothing to do until vtime */
+{
+    static int64_t base;
+    static int running;
+    if (!vita_paced) return;
+    int64_t now = (int64_t)hle_plat_pace_now_us(), at = (int64_t)(vtime * 1000u / (EE_HZ / 1000u));
+    if (!running++) base = now - at;
+    int64_t late = now - (at + base);
+    if (late < 0) sceKernelDelayThread((SceUInt)(late < -100000 ? 100000 : -late));
+    else if (late > 20000) base += late - 20000;         /* one late frame is caught up with, more is not */
+}
+
+/* the file table below: the sound's reader thread uses it too */
+static SceUID disc_mutex(void)
+{
+    static SceUID m;
+    if (!m) m = sceKernelCreateMutex("disc", SCE_KERNEL_MUTEX_ATTR_RECURSIVE, 0, NULL);     /* first use: at boot, one thread */
+    return m;
+}
+void hle_plat_disc_lock(void) { sceKernelLockMutex(disc_mutex(), 1, NULL); }
+void hle_plat_disc_unlock(void) { sceKernelUnlockMutex(disc_mutex(), 1); }
 
 /* ------------------------------------------------------------------ logging */
 void hle_plat_log_write(const char *s, size_t n) { if (logf_) fwrite(s, 1, n, logf_); }

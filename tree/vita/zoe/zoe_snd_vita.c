@@ -1,0 +1,69 @@
+/* zoe_snd_vita.c - the sound in real time on the Vita (the driver itself: src/zoe_sound.c).
+ *
+ * zoe_sound (core 2, above the other work there) runs 5 ms steps of the driver whenever less than AHEAD is waiting to be
+ * played; zoe_snd_disc reads what the driver wants from the disc, so that a slow card never stops the music. The game's
+ * thread only queues commands. With sound the game is paced (vita_paced, hle_vita_bare.c): it may be late, never early. */
+#include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
+#include "hle.h"
+#include "svc_audio_out.h"
+#include "zoe_sound.h"
+
+#define AHEAD 1440u                                      /* frames: 30 ms */
+
+extern int vita_paced;
+static volatile unsigned played, slow, dry;
+static volatile uint64_t busy_us;
+static volatile unsigned max_us;
+
+static int sound_thread(SceSize n, void *p)
+{
+    static int16_t out[ZOE_SND_FRAMES * 2];
+    (void)n; (void)p;
+    for (;;) {
+        uint32_t level = svc_audio_out_level();
+        if (level >= AHEAD) { sceKernelDelayThread(1000); continue; }
+        if (!level && played) dry++;
+        uint64_t t = sceKernelGetProcessTimeWide();
+        zoe_snd_step(out);
+        unsigned us = (unsigned)(sceKernelGetProcessTimeWide() - t);
+        svc_audio_out_push(out, ZOE_SND_FRAMES);
+        if (played++) {                                  /* the first one starts the driver */
+            busy_us += us;
+            if (us > max_us) max_us = us;
+            if (us > 5000) slow++;
+        }
+    }
+    return 0;
+}
+
+static int disc_thread(SceSize n, void *p)
+{
+    (void)n; (void)p;
+    for (;;) if (!zoe_snd_load()) sceKernelDelayThread(4000);
+    return 0;
+}
+
+static int run(const char *name, SceKernelThreadEntry fn, int priority, unsigned stack, int core)
+{
+    SceUID t = sceKernelCreateThread(name, fn, priority, stack, 0, core, NULL);
+    return t < 0 ? t : sceKernelStartThread(t, 0, NULL);
+}
+
+int zoe_snd_platform_start(void)
+{
+    if (svc_audio_out_init(0x10000100 - 32) < 0) { LOG("sound: no audio port; the game goes on without it\n"); return 0; }
+    zoe_snd_real_time = 1;
+    vita_paced = 1;
+    int a = run("zoe_sound", sound_thread, 0x10000100 - 16, 0x20000, SCE_KERNEL_CPU_MASK_USER_2);
+    int b = run("zoe_snd_disc", disc_thread, 0x10000100 + 16, 0x4000, SCE_KERNEL_CPU_MASK_USER_2);
+    if (a < 0 || b < 0) { LOG("FATAL: sound threads: %08x %08x\n", (unsigned)a, (unsigned)b); hle_exit(4); }
+    return 1;
+}
+
+void zoe_snd_platform_report(void)
+{
+    if (played > 1)
+        LOG("sound: core 2: %u us per 5 ms step on average, at most %u, %u over 5 ms; the output ran dry %u times\n",
+            (unsigned)(busy_us / (played - 1)), max_us, slow, dry);
+}

@@ -28,8 +28,9 @@ LIBS = ["-lz", "-lm", "-lpthread"] + ["-l%s_stub" % s for s in (
     "SceSysmodule", "SceDisplay", "SceCtrl", "SceAppMgr", "ScePower")]
 HOST_ONLY = {"hle_host.c", "gs_ref.c", "gs_ref.h", "zoe_ref.c", "zoe_draw_host.c", "rmb_check.c", "r5900_rt.h"}
 DRAW_ONLY = {"zoe_draw.c"}                               # needs a back end
-DRAW_FILES = ("gxv.c", "gxv.h", "gxv_int.h", "gxv_shaders.h", "gxv_shaders_rt.c", "gxv_shader_src.c", "gxv_sha256.c")
-DRAW_LIBS = ["-l%s_stub" % s for s in ("SceGxm", "SceShaccCg", "SceCommonDialog")]
+DRAW_FILES = ("gxv.c", "gxv.h", "gxv_int.h", "gxv_shaders.h", "gxv_shaders_rt.c", "gxv_shader_src.c", "gxv_sha256.c",
+              "svc_audio_out.c", "svc_audio_out.h")
+DRAW_LIBS = ["-l%s_stub" % s for s in ("SceGxm", "SceShaccCg", "SceCommonDialog", "SceAudio")]
 
 
 def sync(src, dst, without=()):

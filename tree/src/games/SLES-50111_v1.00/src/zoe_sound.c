@@ -34,6 +34,8 @@ static uint8_t spu_ram[SPU2_RAM_SIZE];
 static uint32_t on_command, on_command_arg, on_command_gp, packet, done_word, steps;
 static struct { uint32_t fno, data; } q[NQ];
 static uint32_t q_in, q_out;                             /* one writer, one reader */
+static uint32_t status;                                  /* EE address of the status block */
+static int want_real = 1;
 static struct { volatile int state; uint32_t lsn, bytes; void *to; } job;   /* 0 none, 1 wanted, 2 done, 3 failed */
 static struct { uint32_t sent, lost, loads, bytes, voices; } stat;
 static FILE *wav;
@@ -63,6 +65,10 @@ static void jsif_to_ee(IopCpu *c)
         uint32_t w;
         memcpy(&w, from + i, 4);
         sw_(to + i, i == 4 ? flags : w);
+    }
+    if (zoe_snd_real_time) {                             /* one that came in between the look and the write */
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        if (LOAD(q_in) != q_out) sw_(to + 4, flags | PENDING);
     }
     iop_ret(c, 1);
 }
@@ -212,6 +218,11 @@ void zoe_snd_send(uint32_t fno, uint32_t data)
     q[q_in % NQ].fno = fno;
     q[q_in % NQ].data = data;
     STORE(q_in, q_in + 1);
+    if (!fno) status = PHYS(data);
+    else if (zoe_snd_real_time && status) {              /* the driver may have written the block since the game did */
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        __atomic_fetch_or((uint32_t *)gptr(status + 4, 4), PENDING, __ATOMIC_SEQ_CST);
+    }
     stat.sent++;
 }
 
@@ -227,8 +238,14 @@ static void wav_head(void)
     fwrite(h, 1, sizeof h, wav);
 }
 
+int zoe_snd_start_platform(void)
+{
+    return want_real && zoe_snd_platform_start && zoe_snd_platform_start();
+}
+
 int zoe_snd_arg(int argc, char **argv, int *i)
 {
+    if (*i + 1 < argc && !strcmp(argv[*i], "--snd")) { want_real = atoi(argv[++*i]); return 1; }
     if (*i + 1 < argc && !strcmp(argv[*i], "--snd-wav")) {                /* also what is mixed, into a file */
         wav = fopen(argv[++*i], "wb");
         if (wav) wav_head();
@@ -241,5 +258,6 @@ void zoe_snd_report(void)
 {
     if (rt) LOG("sound: %u commands (%u lost), %u steps, %u disc reads (%u KB), %u notes, at most %u voices\n", stat.sent, stat.lost,
                 steps, stat.loads, stat.bytes >> 10, stat.voices, spu.peak_voices);
+    if (zoe_snd_platform_report) zoe_snd_platform_report();
     if (wav) { wav_head(); fclose(wav); wav = NULL; }
 }

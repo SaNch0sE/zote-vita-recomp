@@ -151,7 +151,7 @@ static void sound_command(uint32_t fno, uint32_t data)
     VLOG("sound: command %08x\n", fno);
     zoe_snd_send(fno, fno ? 0 : gw(data));               /* 0: where the status block is; the others have no data */
     if (running++) return;
-    if (zoe_snd_platform_start && zoe_snd_platform_start()) return;
+    if (zoe_snd_start_platform()) return;
     sound_alarm();
 }
 

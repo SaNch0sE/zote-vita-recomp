@@ -95,6 +95,7 @@ int svc_audio_out_init(int priority)
 }
 
 void svc_audio_out_push(const int16_t *st, uint32_t n) { if (g_port >= 0) svc_aud_ring_push(&g_ring, st, n); }
+uint32_t svc_audio_out_level(void) { return svc_aud_ring_level(&g_ring); }
 void svc_audio_out_set_mute(int on) { svc_aud_ring_mute(&g_ring, on); }
 void svc_audio_out_flush(void) { svc_aud_ring_flush(&g_ring); }
 
