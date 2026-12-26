@@ -6,6 +6,16 @@
 
 int zoe_vu0(R5900Ctx *c, uint32_t addr);
 
+/* Translated code calls the program's routines directly (lever vcd: translate.py --vcd zoe_vu0:ADDRESSES) after the first
+ * call has come this way. --vu0-hook leaves all calls here: --sample then counts them as the VU0 program. */
+int rc_vu0d_ok, zoe_vu0_hook_only;
+
+void rc_vu0d_call(R5900Ctx *c, uint32_t pc, uint32_t addr)
+{
+    rt_vu0_callms(c, pc, addr);
+    if (!zoe_vu0_hook_only) rc_vu0d_ok = 1;
+}
+
 void hle_pack_vcallms(R5900Ctx *c, uint32_t pc, uint32_t addr)
 {
     HLE_FID_SCOPE(3);

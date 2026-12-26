@@ -116,10 +116,10 @@ int main(void)
 """
 
 
-@pytest.mark.parametrize("mode", ["memory", "locals"])
-def test_max_mini_and_data_memory(tmp_path, mode):
+@pytest.mark.parametrize("mode, levers", [("memory", {}), ("locals", {}), ("memory", {"quad": True, "ext": True})])
+def test_max_mini_and_data_memory(tmp_path, mode, levers):
     code = b"".join(struct.pack("<2I", lo, up) for up, lo, _ in PROGRAM)
-    src, _ = micro_gen.translate(code, [0], "prog", mode)
+    src, _ = micro_gen.translate(code, [0], "prog", mode, **levers)
     (tmp_path / "t.c").write_text("#include <stdlib.h>\n" + src + MAIN)
     subprocess.run(["gcc", "-O2", "-ffp-contract=off", "-fno-strict-aliasing", "-w", "-I", os.path.join(ROOT, "runtime"),
                     "-o", str(tmp_path / "t"), str(tmp_path / "t.c"), "-lm"], check=True)
@@ -134,6 +134,37 @@ def test_max_mini_and_data_memory(tmp_path, mode):
         got = struct.unpack_from("<1168I", out, 4672 * k)
         bad = [(i, hex(g), hex(w)) for i, (g, w) in enumerate(zip(got, s.words())) if g != w]
         assert not bad, (k, bad[:6])
+
+
+def product(last, m0=8, v0=4):
+    """A 4x4 product as games write it; the last row goes to VF[last]."""
+    words = []
+    for k in range(4):
+        for i, w in enumerate((15 << 21 | v0 + k << 16 | m0 << 11 | 0x1BC, 15 << 21 | v0 + k << 16 | m0 + 1 << 11 | 0xBD,
+                               15 << 21 | v0 + k << 16 | m0 + 2 << 11 | 0xBE,
+                               15 << 21 | v0 + k << 16 | m0 + 3 << 11 | (last if k == 3 else 16 + k) << 6 | 0x0B)):
+            words.append((w | (E if k == 3 and i == 2 else 0), LO_NOP))
+    return b"".join(struct.pack("<2I", lo, up) for up, lo in words)
+
+
+@pytest.mark.parametrize("last", [19, 11])
+def test_matrix_product(tmp_path, last):
+    """Lever mat gives the bits of the plain translation, for ordinary numbers and for those the guard sends elsewhere."""
+    out = []
+    rng = random.Random(7)
+    states = [State(rng) for _ in range(300)]
+    for s in states[:200]:
+        for q in s.vf[1:]:
+            q[:] = [rng.getrandbits(23) | rng.randrange(100, 150) << 23 | rng.getrandbits(1) << 31 for _ in range(4)]
+    data = b"".join(struct.pack("<1168I", *s.words()) for s in states)
+    for n, levers in enumerate(({}, {"guard": "memory", "quad": True, "nomac": True, "mat": True})):
+        src, _ = micro_gen.translate(product(last), [0], "prog", **levers)
+        assert ("mg_mat4(t," in src) == bool(n)
+        (tmp_path / "t.c").write_text("#include <stdlib.h>\n" + src + MAIN)
+        subprocess.run(["gcc", "-O2", "-frounding-math", "-ffp-contract=off", "-fno-strict-aliasing", "-w", "-I",
+                        os.path.join(ROOT, "runtime"), "-o", str(tmp_path / "t"), str(tmp_path / "t.c"), "-lm"], check=True)
+        out.append(subprocess.run([str(tmp_path / "t")], input=data, stdout=subprocess.PIPE, check=True).stdout)
+    assert len(out[0]) == len(data) and out[0] == out[1] != data
 
 
 def test_vu1_registers_are_refused_at_run_time(tmp_path):

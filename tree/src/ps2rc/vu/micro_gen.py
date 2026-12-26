@@ -409,7 +409,8 @@ def _v(r, i):
 
 
 class Emit:
-    def __init__(self, prog, sym, code, mode="memory", ext=False, hoist=False, words=False, guard=None):
+    def __init__(self, prog, sym, code, mode="memory", ext=False, hoist=False, words=False, guard=None,
+                 quad=False, nomac=False, mat=False, native=None):
         if mode not in ("memory", "locals"):
             raise ValueError("mode is 'memory' or 'locals'")
         self.ext = ext                                 # 2026-12 lever vcd: entry functions with external linkage
@@ -433,6 +434,17 @@ class Emit:
         #  toward zero no result of finite operands is infinite. An entry whose clamps all apply to registers of its
         #  caller gets a second body without them, taken when those registers hold no exponent 255 (one check).
         self.guard = guard
+        # lever quad (mode memory only): a register moved whole (MOVE, LQI / LQD, SQI / SQD of xyzw) goes as one NEON
+        #  copy, not lane by lane; the bits are the same.
+        self.quad = bool(quad) and mode == "memory"
+        #  The integer registers an entry steps are locals too, stored at its exits.
+        # native {entry: C name} (with guard): the pack's own function is the entry's fast body.
+        self.native = {int(str(k), 0) // 8: v for k, v in (native or {}).items()}
+        # lever mat (with guard and nomac): an entry that is one product of two 4x4 matrices calls mg_mat4 in its fast body.
+        self.mat = bool(mat) and nomac
+        # lever nomac: the MAC flags an entry leaves behind are not computed. Only for a game whose EE code never reads
+        #  VI17 (CFC2) before an own FMAC sets it, and whose micro program does not read flags of an earlier call.
+        self.nomac = bool(nomac)
         self.p = prog
         self.sym = sym
         self.code = code
@@ -515,7 +527,8 @@ class Emit:
             if n.m.up.src2 == "q" and n.m.up.base != "NOP":
                 q_need.add(n.q_src)
             if n.exit_st is not None:
-                mac_bits[n.exit_st.run_mac] = 0xFF
+                if not self.nomac:
+                    mac_bits[n.exit_st.run_mac] = 0xFF
                 q_need.add(n.exit_st.q_run)
         # OPMULA/OPMSUB keep the w bits of the previous MAC: that producer is needed for its w bits only
         changed = True
@@ -540,7 +553,7 @@ class Emit:
         out = io.StringIO()
         w = out.write
         fn = "%s_e%03x" % (self.sym, entry)
-        w("%svoid %s(R5900Ctx *c)\n{\n" % ("" if self.ext else "static ", fn))
+        w("%svoid %s(R5900Ctx *c)\n{\n" % ("MG_ENTRY " if self.ext else "static ", fn))
         vfl = sorted(k for k in uses if k[0] == "vf")
         accl = sorted(k for k in uses if k[0] == "acc")
         vil = sorted(k for k in uses if k[0] == "vi")
@@ -566,7 +579,10 @@ class Emit:
                 if self.words:
                     undef.append("acc" + XYZW[k[2]] + "_w")
                     w("#define %s (c->vu0.acc.w[%d])\n" % (undef[-1], k[2]))
-            for k in vil:
+            if self.quad:                              # steps of one VI: a local, stored at the exits
+                for k in vil:
+                    w("    u32 vi%d = c->vu0.vi[%d];\n" % (k[1], k[1]))
+            for k in vil if not self.quad else ():
                 undef.append("vi%d" % k[1])
                 w("#define %s (c->vu0.vi[%d])\n" % (undef[-1], k[1]))
             undef.append("ireg")
@@ -648,15 +664,65 @@ class Emit:
             return src                                 # a clamp of something else, or a register written from an integer
         # the registers read anywhere (raw copies carry a value of the caller to another register)
         read = {int(r) for r in re.findall(r"\bvf(\d+)[xyzw]\b(?! = )", body)}
-        fast = Emit(self.p, self.sym, self.code, self.guard).entry_fn(entry)[1]
+        fast = Emit(self.p, self.sym, self.code, self.guard, quad=self.quad, nomac=self.nomac).entry_fn(entry)[1]
         head = "static void %s(R5900Ctx *c)" % name
+        prod = self.product(entry) if self.mat else None
+        if prod:                                       # the same clamp-free arithmetic, scheduled by hand
+            fast = head + "\n{\n" + prod + "}\n\n"
+        if entry in self.native:
+            fast = "void %s(R5900Ctx *c);\n%s\n{\n    %s(c);\n}\n\n" % (self.native[entry], head, self.native[entry])
+        fast, src = (x.replace("MG_ENTRY void %s(" % name, "static void %s(" % name) for x in (fast, src))
         assert head in src and head in fast
         fast = fast.replace(head, "MG_INLINE void %s__fin(R5900Ctx *c)" % name).replace("CLF(", "(")
         slow = src.replace(head, "static __attribute__((noinline, cold)) void %s__any(R5900Ctx *c)" % name)
         test = "".join("    MG_FIN(m, c->vu0.vf[%d].w);\n" % r for r in sorted(read))
         return (slow + fast + "%s\n{\n    MG_FIN_T m = MG_FIN_0;\n%s"
                 "    if (__builtin_expect(MG_FIN_OK(m), 1)) %s__fin(c);\n    else %s__any(c);\n}\n\n"
-                % (head, test, name, name))
+                % (head.replace("static", "MG_ENTRY") if self.ext else head, test, name, name))
+
+    def product(self, entry):
+        """lever mat: the fast body of a straight entry of 16 xyzw FMACs, out[k] = m0 * v[k].x + m1 * v[k].y + m2 * v[k].z +
+        m3 * v[k].w with m0-m3 and v[0]-v[3] each in a row, else None. Only MOVEs beside them; ACC keeps its last sum."""
+        ex = Expander(self.p)
+        n, seq = ex.nodes[ex.expand(entry)], []
+        while True:
+            seq.append(n.m)
+            if len(n.succ) != 1:
+                return None
+            if n.succ[0][1] is None:
+                break
+            n = ex.nodes[n.succ[0][1]]
+        if len(seq) != 16:
+            return None
+        ups = [m.up for m in seq]
+        m0, v0 = ups[0].fs, ups[0].ft
+        out = []
+        for k, u in enumerate(ups):
+            want = ("MUL", True) if k % 4 == 0 else ("MADD", k % 4 != 3)
+            if (u.base, bool(u.acc_dst)) != want or u.dest != 15 or u.src2 != "vf" or u.bc != k % 4 or seq[k].ibit \
+                    or u.fs != m0 + k % 4 or u.ft != v0 + k // 4 or not m0 or not v0:
+                return None
+            if k % 4 == 3:
+                out.append(u.fd)
+        # every operand must be the value at the entry: who is written, when, and is it read later?
+        t = {}                                         # register -> its value: "t[k]" once a product is in it
+        for k, m in enumerate(seq):
+            if m.up.fs in t or m.up.ft in t:
+                return None
+            lo, new = m.lo, {}
+            if lo is not None and lo.name == "MOVE" and lo.ft:
+                if lo.dest != 15 or lo.fs not in t:
+                    return None
+                new[lo.ft] = t[lo.fs]
+            elif lo is not None and lo.name not in ("MOVE", "NOP"):
+                return None
+            if k % 4 == 3 and m.up.fd:
+                new[m.up.fd] = "t[%d]" % (k // 4)
+            t.update(new)
+        s = "    R5900Reg128 t[4];\n    mg_mat4(t, &c->vu0.vf[%d], &c->vu0.vf[%d], &c->vu0.acc);\n" % (m0, v0)
+        for reg, val in sorted(t.items()):
+            s += "    mg_stq(&c->vu0.vf[%d], mg_ldq(&%s));\n" % (reg, val)
+        return s + "    c->vu0.vi[26] = 0x%xu;\n" % n.tpc
 
     # one instruction instance
     def node(self, n, clean, w):
@@ -727,7 +793,10 @@ class Emit:
         if lo is not None:
             nm = lo.name
             vi = lambda r: "vi%d" % r if r else "0u"
-            if nm in ("MOVE", "MR32") and lo.ft:
+            if nm == "MOVE" and lo.ft and lo.fs and self.quad and lo.dest == 15:
+                w("        const mg_quad lq = mg_ldq(&c->vu0.vf[%d]);\n" % lo.fs)
+                post.append("mg_stq(&c->vu0.vf[%d], lq);" % lo.ft)
+            elif nm in ("MOVE", "MR32") and lo.ft:
                 for i in _lanes(lo.dest):
                     j = i if nm == "MOVE" else (i + 1) & 3
                     src = _v(lo.fs, j) if lo.fs else ("1.0f" if j == 3 else "0.0f")
@@ -786,7 +855,13 @@ class Emit:
                 if nm[2] == "D":
                     w(step)
                 w("        R5900Reg128 *const qp = mg_mem(c, 0x%xu, %s);\n" % (8 * m.index, vi(a)))
-                for i in _lanes(lo.dest):
+                whole = self.quad and lo.dest == 15
+                if whole and nm in STORES and lo.fs:
+                    w("        mg_stq(qp, mg_ldq(&c->vu0.vf[%d]));\n" % lo.fs)
+                elif whole and nm in LOADS and lo.ft:
+                    w("        const mg_quad lq = mg_ldq(qp);\n")
+                    post.append("mg_stq(&c->vu0.vf[%d], lq);" % lo.ft)
+                for i in _lanes(lo.dest) if not (whole and (lo.fs if nm in STORES else lo.ft)) else ():
                     if nm in STORES:
                         w("        qp->w[%d] = %s;\n" % (i, self.bits(lo.fs, i) if lo.fs else
                                                         ("0x3F800000u" if i == 3 else "0u")))
@@ -824,7 +899,7 @@ class Emit:
     def exit(self, n, written, w):
         st = n.exit_st
         for kind, r, i in sorted(written):
-            if self.mode != "locals" and kind in ("vf", "acc", "vi", "I"):
+            if self.mode != "locals" and kind in ("vf", "acc", "I") + (() if self.quad else ("vi",)):
                 continue                               # already in the register file
             if kind == "vf" and r:
                 w("    STF(c->vu0.vf[%d].w[%d], %s);\n" % (r, i, _v(r, i)))
@@ -836,7 +911,7 @@ class Emit:
                 w("    c->vu0.vi[21] = ireg;\n")
             elif kind == "clip":
                 w("    c->vu0.vi[18] = clip;\n")
-        if st.run_mac >= 0:
+        if st.run_mac >= 0 and not self.nomac:
             w("    c->vu0.vi[17] = mac_%03x;\n" % st.run_mac)
         if st.q_run >= 0:
             w("    c->vu0.vi[22] = B(q_%03x);\n" % st.q_run)
@@ -855,6 +930,14 @@ class Emit:
           % (self.sym, len(self.code), h))
         w("#include <string.h>\n#include \"r5900_rt.h\"\n\n")
         w(PRELUDE)
+        if self.ext:
+            w("/* lever vcd: called from the translated EE code, each on its own */\n"
+              "#define MG_ENTRY __attribute__((noinline))\n")
+            w("".join("void %s_e%03x(R5900Ctx *c);\n" % (self.sym, e) for e in entries) + "\n")
+        if self.quad:
+            w(PRELUDE_QUAD)
+        if self.mat:
+            w(PRELUDE_MAT)
         if self.guard:
             w(PRELUDE_GUARD)
         if any(m.lo is not None and (m.lo.name in LOADS or m.lo.name in STORES) for m in self.p):
@@ -917,6 +1000,62 @@ MG_INLINE u32 macl(u32 r, int lane)
 
 """
 
+PRELUDE_QUAD = r"""/* lever quad: a whole register at once */
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+typedef uint32x4_t mg_quad;
+MG_INLINE mg_quad mg_ldq(const R5900Reg128 *p) { return vld1q_u32(p->w); }
+MG_INLINE void mg_stq(R5900Reg128 *p, mg_quad v) { vst1q_u32(p->w, v); }
+#else
+typedef R5900Reg128 mg_quad;
+MG_INLINE mg_quad mg_ldq(const R5900Reg128 *p) { return *p; }
+MG_INLINE void mg_stq(R5900Reg128 *p, mg_quad v) { *p = v; }
+#endif
+
+"""
+PRELUDE_MAT = r"""/* lever mat: out[k] = m[0] * v[k].x + m[1] * v[k].y + m[2] * v[k].z + m[3] * v[k].w, each product and sum rounded as the
+ * VU0 does; acc = the last vector's sum without its last term. Two vectors at a time: a VMLA's sum is needed again 8
+ * instructions later, about when it is ready on a Cortex-A9. VFP, because NEON cannot round toward zero. */
+#if defined(__arm__) && defined(__ARM_NEON)
+#define MG_COL2(op, m0, m1, m2, m3, a, b) \
+    op " s20, " m0 ", " a "\n" op " s21, " m1 ", " a "\n" op " s22, " m2 ", " a "\n" op " s23, " m3 ", " a "\n" \
+    op " s28, " m0 ", " b "\n" op " s29, " m1 ", " b "\n" op " s30, " m2 ", " b "\n" op " s31, " m3 ", " b "\n"
+static __attribute__((noinline)) void mg_mat4(R5900Reg128 *out, const R5900Reg128 *m, const R5900Reg128 *v, R5900Reg128 *acc)
+{
+    __asm__ volatile(
+        "vldmia %[m], {s0-s15}\n"
+        "vldmia %[v]!, {s16-s19}\n" "vldmia %[v]!, {s24-s27}\n"
+        MG_COL2("vmul.f32", "s0", "s1", "s2", "s3", "s16", "s24")
+        MG_COL2("vmla.f32", "s4", "s5", "s6", "s7", "s17", "s25")
+        MG_COL2("vmla.f32", "s8", "s9", "s10", "s11", "s18", "s26")
+        MG_COL2("vmla.f32", "s12", "s13", "s14", "s15", "s19", "s27")
+        "vldmia %[v]!, {s16-s19}\n" "vldmia %[v]!, {s24-s27}\n"
+        "vstmia %[o]!, {s20-s23}\n" "vstmia %[o]!, {s28-s31}\n"
+        MG_COL2("vmul.f32", "s0", "s1", "s2", "s3", "s16", "s24")
+        MG_COL2("vmla.f32", "s4", "s5", "s6", "s7", "s17", "s25")
+        MG_COL2("vmla.f32", "s8", "s9", "s10", "s11", "s18", "s26")
+        "vstmia %[a], {s28-s31}\n"
+        MG_COL2("vmla.f32", "s12", "s13", "s14", "s15", "s19", "s27")
+        "vstmia %[o]!, {s20-s23}\n" "vstmia %[o]!, {s28-s31}\n"
+        : [o] "+r"(out), [v] "+r"(v) : [m] "r"(m), [a] "r"(acc)
+        : "memory", "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d9", "d10", "d11", "d12", "d13", "d14", "d15");
+}
+#undef MG_COL2
+#else
+static void mg_mat4(R5900Reg128 *out, const R5900Reg128 *m, const R5900Reg128 *v, R5900Reg128 *acc)
+{
+    for (int k = 0; k < 4; k++)
+        for (int i = 0; i < 4; i++) {
+            float a = U(m[0].w[i]) * U(v[k].w[0]);
+            a = a + U(m[1].w[i]) * U(v[k].w[1]);
+            a = a + U(m[2].w[i]) * U(v[k].w[2]);
+            if (k == 3) acc->w[i] = B(a);
+            out[k].w[i] = B(a + U(m[3].w[i]) * U(v[k].w[3]));
+        }
+}
+#endif
+
+"""
 PRELUDE_GUARD = r"""/* lever guard: does any of these registers hold an exponent of 255? (x << 1 >= 0xFF000000) */
 #ifdef __ARM_NEON
 #include <arm_neon.h>
@@ -946,13 +1085,14 @@ PRELUDE_MEM = r"""MG_INLINE R5900Reg128 *mg_mem(R5900Ctx *c, u32 pc, u32 a)     
 """
 
 
-def translate(code, entries, sym, mode="memory", ext=False, hoist=False, words=False, guard=None):
+def translate(code, entries, sym, mode="memory", ext=False, hoist=False, words=False, guard=None, quad=False,
+              nomac=False, mat=False, native=None):
     """microcode bytes, entry instruction indices, C name -> (C source, [(entry, instances)]).
     mode "memory": the VU0 register file stays in R5900Ctx (each lane read / written there, like the EE runtime's
     macro mode - cheap on the Allegrex's D-cache); "locals": every lane in a C local (loaded at the start, stored at
     the exits) - fewer memory operations, more live values."""
     prog = decode_program(code)
-    return Emit(prog, sym, code, mode, ext, hoist, words, guard).file(entries)
+    return Emit(prog, sym, code, mode, ext, hoist, words, guard, quad, nomac, mat, native).file(entries)
 
 
 # ---------------------------------------------------------------------------------------------- VIF0 chain
@@ -1021,10 +1161,12 @@ def extract_mpg(read, chain, limit=4096):
 
 # ---------------------------------------------------------------------------------------------- converter entry point
 def generate(input_path, out_path, log=print, chain=None, entries=None, sym="vu0p", mode="memory", code_fnv64=None,
-             guard=None):
+             guard=None, ext=False, quad=False, nomac=False, mat=False,
+             native=None):
     """ps2rc.convert "python" generator: input = the game's EE ELF (with `chain`, the VIF0 DMA chain address) or a raw
     microcode file (no chain); entries = VCALLMS byte addresses; writes the C file to out_path. code_fnv64 (hex
-    string): refuse microcode with another FNV-1a 64 (another game version). guard: the lever of that name (Emit)."""
+    string): refuse microcode with another FNV-1a 64 (another game version). guard, quad, nomac, mat, native: the levers of those names (Emit);
+    ext: entry functions of their own, for the lever vcd."""
     if chain is not None:
         from ..image import load_elf
         code = extract_mpg(load_elf(input_path).read, int(chain, 0) if isinstance(chain, str) else chain)
@@ -1044,7 +1186,8 @@ def generate(input_path, out_path, log=print, chain=None, entries=None, sym="vu0
         ents.append(v // 8)
     if not ents:
         raise Unsupported("no entries given")
-    src, stats = translate(code, ents, sym, mode, guard=guard)
+    src, stats = translate(code, ents, sym, mode, ext, guard=guard, quad=quad, nomac=nomac, mat=mat,
+                           native=native)
     with open(out_path, "w", newline=chr(10)) as f:
         f.write(src)
     log("micro_gen: %d bytes of microcode, %s -> %s" % (len(code), ", ".join("entry 0x%x: %d instances" % (8 * e, n)

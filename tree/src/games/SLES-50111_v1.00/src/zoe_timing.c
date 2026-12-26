@@ -12,6 +12,7 @@
 #include "zoe_movie.h"
 
 #define MAX_WINDOW 1000
+extern int zoe_vu0_hook_only;                           /* zoe_vu0.c */
 static unsigned window, n;
 static float ms[MAX_WINDOW];
 static double last = -1;
@@ -21,6 +22,7 @@ static const char *dump_to;
 int hle_pack_host_arg(int argc, char **argv, int *i)
 {
     if (zoe_ref_arg && zoe_ref_arg(argc, argv, i)) return 1;
+    if (!strcmp(argv[*i], "--vu0-hook")) { zoe_vu0_hook_only = 1; return 1; }
     if (zoe_snd_arg(argc, argv, i) || zoe_movie_arg(argc, argv, i)) return 1;
     if (!strcmp(argv[*i], "--timing") && *i + 1 < argc) {
         window = (unsigned)atoi(argv[++*i]);

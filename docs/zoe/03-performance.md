@@ -69,6 +69,17 @@ Passes 3001-3250, 3251-3500, 3501-3750, 3751-4000 and 4001-4250, median ms per p
   three at the limit. VU0 program 17 %, no other function over 8 %. With `--snd 0` the sound driver's steps are on core 0 too and
   count for the sleeping thread (`fn_00489b40`, SleepThread): 10.5 % there, 4.7 % in real time
 
+- VU0 program, 2026-12-26, worked out on the PC, **not yet measured on the Vita**: estimated 2.8 to 1.9 ms a pass (passes 3001-3250; the
+  model says 2.8 for the old code, the profile about 3). Results are the same bits: 126,000 runs of the old and new ARM code
+  in an emulator, and 25 memory hashes of the whole game. 5,500 calls a pass:
+  - all 21 routines were one function: each call saved 25 registers and searched for its address. Now each is called directly
+  - matrix push and pop (2,700 a pass) copied number by number; now a row at a time
+  - matrix products (1,800 a pass): written for this processor, 330 to 160 cycles
+  - box in view (660 a pass): shared sums made once, all corners' tests together (`zoe_vu0_box.c`)
+  - flags for the next reader were worked out at each end; the game has no such reader
+- How: `qemu-arm` runs both versions on the same input; its trace goes through `llvm-mca -mcpu=cortex-a9`. It knows neither
+  cache misses nor the wait when a number moves from the float to the integer side: good for comparing, not for promises
+
 ## Drawing on core 1
 
 First level, passes 3000-3500, 444 MHz; `--draw 2` logs what the thread is doing, sampled from core 2.

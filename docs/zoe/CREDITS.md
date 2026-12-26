@@ -32,5 +32,7 @@ What PS2RC itself builds on is in [NOTICE.md](../../NOTICE.md).
 ## Tools
 | Tool | Licence | For |
 |---|---|---|
+| [QEMU](https://www.qemu.org) | GPL-2.0 | running ARM code on the PC to compare results |
+| [LLVM](https://llvm.org) (`llvm-mca`) | Apache-2.0 with LLVM exceptions | estimating cycles on the Vita's processor |
 | [VitaSDK](https://vitasdk.org) | several, see NOTICE.md | building for the Vita |
 | [FFmpeg](https://ffmpeg.org) with [x264](https://www.videolan.org/developers/x264.html) | GPL | converting the movies on the player's computer; a separate program, not included |

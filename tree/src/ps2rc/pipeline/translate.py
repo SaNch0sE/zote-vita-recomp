@@ -753,7 +753,7 @@ def main(argv):
     rules = "--no-psp-rules" not in argv and bool(p.get("translate.psp_rules", True))
     rlive = "--rlive" in argv or bool(p.get("translate.rlive", False))
     mbsel = opt("--mbsel")                                # lever mbsel: all | a file of C names (default off)
-    vcd = opt("--vcd")                                    # lever vcd: SYM:ADDR,... (default off)
+    vcd = opt("--vcd") or p.get("translate.vcd")          # lever vcd: SYM:ADDR,... (default off)
     linl = opt("--linl")                                  # lever linl: a file of C names (default off)
     fidst = "--fidst" in argv                             # lever fidst: g_cur_fn instrumentation (default off)
     pld = opt("--pld")                                    # lever pld: all | a file of C names (default off)
