@@ -69,6 +69,7 @@ void zd_settle(void);
 void zd_be_check(void) __attribute__((weak));           /* a frame starts: another thread may call zd_check_ahead() */
 void zd_be_yield(void) __attribute__((weak));
 void zd_check_ahead(void);
+void zd_check_help(int (*waiting)(void));                /* the game's thread, while it waits for the drawing */
 void zd_check_none(void);                                /* ... or says that none will */
 void *zd_be_alloc(uint32_t size);                        /* memory the back end can draw from; NULL: full */
 void zd_be_alloc_reset(void);                            /* all of it is free again; called between two frames */

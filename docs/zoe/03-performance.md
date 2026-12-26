@@ -141,6 +141,9 @@ First level, passes 3000-3500, 444 MHz; `--draw 2` logs what the thread is doing
 - All of this together with the GPU's part below, core 1 busy (ms per frame) in passes 3001-3250, 3251-3500, 3751-4000, 4251-4500: 18.1, 18.8,
   30.2, 21.5 to 15.2, 14.2, 22.3, 19.0; a pass (median) 18.7, 20.1, 25.9, 19.1 to 17.2, 17.3, 22.7, 16.3
 - The two files that draw are built with `-O3` as ARM code (the rest is `-O2` Thumb): core 1 0.5 to 0.8 ms less in all five parts
+- With sound core 2 has little time for the checks ahead: core 1 did up to 244 of 285 a frame itself. The game's thread now does some while it waits
+  for core 1: this frame's from the end, then those the next frame will ask for. First fight outside, 16:9, `--snd 2`, passes 10501-12500: average
+  21.5 to 20.2 ms a pass, 95 % under 26.8 to 24.9, core 1's own checks 2.8 to 1.7 ms (`--ahead 2` and without)
 - Tried and left out: the settings worked out from a model's registers (texture, palette, blending, tests) kept in a table. 69 % of the draws found
   theirs, 1,000,000 compared, none wrong; but core 1 was 0.2 to 0.35 ms slower: reading the table costs more than working them out
 - Core 1 works out what a draw needs, core 2 tells the GPU (`zd_gxm.c`, a ring of 1024 draws). The same build with `--split 0` (core 1 does both) and

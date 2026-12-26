@@ -1090,7 +1090,7 @@ static volatile uint32_t q_in, q_out;
 static SceUID q_sema, q_thread;
 static volatile int quit, asleep;
 static SceUID ck_sema, ck_thread;
-static int ck_on = 1;
+static int ck_on = 1;                                     /* --ahead 2: without the game's thread */
 void zd_be_yield(void) { sceKernelDelayThread(50); }
 void zd_be_check(void) { if (ck_thread > 0) sceKernelSignalSema(ck_sema, 1); else zd_check_none(); }
 static int check_thread(SceSize n, void *a)             /* core 2: models and textures looked at ahead of the drawing */
@@ -1184,12 +1184,15 @@ void bare_gfx_stop(void)
 }
 
 static unsigned us_held;                                 /* core 0 waiting for core 1 */
+static uint32_t held_to;
+static int held(void) { return (int32_t)(held_to - q_out) > 0 && alive > 0; }
 static void done_to(uint32_t n)                          /* until core 1 has done the first n lists */
 {
     if ((int32_t)(n - q_out) <= 0) return;
     HLE_FID_SCOPE(4);
     uint64_t t = sceKernelGetProcessTimeWide();
-    while ((int32_t)(n - q_out) > 0 && alive > 0) sceKernelDelayThread(50);
+    held_to = n;
+    while (held()) { if (ck_on == 1) zd_check_help(held); if (held()) sceKernelDelayThread(50); }
     us_held += (unsigned)(sceKernelGetProcessTimeWide() - t);
 }
 static void drain(void) { done_to(q_in); }

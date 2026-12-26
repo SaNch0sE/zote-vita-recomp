@@ -82,18 +82,21 @@ static uint32_t hash(const void *p, uint32_t n)          /* n: a multiple of 16 
 
 /* ---- "The same as before?" is asked of every model and texture in every frame, by a hash of all its bytes. Once per frame is enough, and
  * another thread can do it: when a frame starts it goes through what the frame before used, in that order, and is soon ahead
- * of the drawing. What it has not reached is hashed here; the answer is the same. */
+ * of the drawing. The game's thread helps while it waits for the drawing: with this frame's from the end, then with those the next frame
+ * will ask for. What nobody has reached is hashed here; the answer is the same. */
 typedef struct { uint32_t done, ahead, h, h_ahead; } Check;     /* frames in which it was hashed: here, by the other thread */
 typedef struct { const uint8_t *p; uint32_t n; Check c; } Sent;
 static struct { uint32_t (*of)(const void *); const void *what; Check *c; } jobs[2][8192];
-static uint32_t njobs[2];
+static uint32_t njobs[2], njobs_out[2];                 /* out: as far as other threads may read them while they are written */
+static int recording;
 static volatile uint32_t frame_no = 1;
-static volatile int ahead_busy, ahead_stop;
+static volatile int ahead_busy, ahead_stop, helping;
 static uint32_t sent_hash(const void *s) { return hash(((const Sent *)s)->p, ((const Sent *)s)->n); }
 static uint32_t check(Check *c, uint32_t (*of)(const void *), const void *what)
 {
     uint32_t f = frame_no;
     if (c->done == f) return c->h;
+    if (!recording) __atomic_store_n(&njobs_out[f & 1], njobs[f & 1], __ATOMIC_RELEASE);        /* not this one: a model that has changed is made anew after this */
     if (c->ahead == f) { __sync_synchronize(); c->h = c->h_ahead; zd_stats.ahead++; }
     else { uint8_t was = zd_at; zd_at = ZD_AT_HASH; c->done = f; c->h = of(what); zd_stats.self++; zd_at = was; }
     c->done = f;
@@ -122,12 +125,31 @@ void zd_check_ahead(void)
     __sync_synchronize();
     ahead_busy = 0;
 }
-static void ahead_end(void) { ahead_stop = 1; while (ahead_busy) { if (zd_be_yield) zd_be_yield(); } ahead_stop = 0; }
+void zd_check_help(int (*waiting)(void))                 /* the game's thread, with nothing else to do as long as waiting() */
+{
+    __atomic_add_fetch(&helping, 1, __ATOMIC_SEQ_CST);
+    if (!__atomic_load_n(&ahead_stop, __ATOMIC_SEQ_CST)) {
+        uint32_t f = frame_no, k = f & 1, n;
+        for (uint32_t i = njobs[k ^ 1]; i-- > __atomic_load_n(&njobs_out[k], __ATOMIC_RELAXED) && !ahead_stop && waiting();) check_one(k ^ 1, i, f);
+        for (int big = 1; big >= 0; big--) {
+            n = __atomic_load_n(&njobs_out[k], __ATOMIC_ACQUIRE);
+            for (uint32_t i = 0; i < n && !ahead_stop && waiting(); i++)
+                if (!big || (jobs[k][i].of == sent_hash && ((const Sent *)jobs[k][i].what)->n >= 16384)) check_one(k, i, f + 1);
+        }
+    }
+    __atomic_sub_fetch(&helping, 1, __ATOMIC_SEQ_CST);
+}
+static void ahead_end(void)                              /* nobody reads the lists of what to check until ahead_begin() */
+{
+    __atomic_store_n(&ahead_stop, 1, __ATOMIC_SEQ_CST);
+    while (ahead_busy || __atomic_load_n(&helping, __ATOMIC_SEQ_CST)) { if (zd_be_yield) zd_be_yield(); }
+}
 static void ahead_begin(void)                            /* a new frame */
 {
     ahead_end();
     frame_no++;
-    njobs[frame_no & 1] = 0;
+    njobs[frame_no & 1] = njobs_out[frame_no & 1] = 0;
+    __atomic_store_n(&ahead_stop, 0, __ATOMIC_SEQ_CST);
     if (zd_be_check) { ahead_busy = 1; __sync_synchronize(); zd_be_check(); }
 }
 void zd_check_none(void) { ahead_busy = 0; }
@@ -517,7 +539,6 @@ static void gs_vertex(uint32_t x, uint32_t y, uint32_t z, int kick)
     }
 }
 static void rec_reg(uint32_t r);
-static int recording;
 static void models_forget(void);
 static int models_full;
 static void gsreg(uint32_t r, uint64_t v)
@@ -1257,7 +1278,7 @@ static Model *model(uint32_t a, int *draw)               /* the called list at a
 static void models_forget(void)
 {
     ahead_end();
-    njobs[0] = njobs[1] = 0;
+    njobs[0] = njobs[1] = njobs_out[0] = njobs_out[1] = 0;
     memset(models, 0, sizeof models);
     nmodels = ngroups = nrefs = nconsts = 0; models_full = 0;
     zd_be_alloc_reset();
