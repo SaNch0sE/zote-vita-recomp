@@ -258,6 +258,7 @@ static void wav_head(void)
 
 int zoe_snd_start_platform(void)
 {
+    if (want_real == 2) { if (zoe_snd_platform_load) zoe_snd_platform_load(); return 0; }     /* to compare builds: the game's time, and the other core as busy as with sound */
     return want_real && zoe_snd_platform_start && zoe_snd_platform_start();
 }
 

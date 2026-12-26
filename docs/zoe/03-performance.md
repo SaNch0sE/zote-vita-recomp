@@ -159,6 +159,9 @@ First level, passes 3000-3500, 444 MHz; `--draw 2` logs what the thread is doing
 - It comes before the drawing's work there. With sound in real time, passes 2751-4250: 1.1 ms per step, 3.4 at most, never dry; telling the GPU takes
   3.3-5.8 ms a frame with the interruptions, core 1 waits 0.4-0.9 ms for it. A pass takes 20 ms (full speed), 21.9 in passes 3751-4000 (medians)
 - Speed tests use `--snd 0`: not paced, repeatable; the driver then runs on core 0, without mixing
+- Outside, up to 39 voices, it is 1.56 ms per 5 ms step: 31 % of core 2. Runs with sound in real time do not play the same twice, so builds are
+  compared with `--snd 2`: as `--snd 0`, with a thread that keeps core 2 busy for as long as the sound would. That alone makes a pass outside
+  1.4 ms longer (16:9, passes 10501-12500)
 
 ## The GPU
 

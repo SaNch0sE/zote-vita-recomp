@@ -61,6 +61,20 @@ int zoe_snd_platform_start(void)
     return 1;
 }
 
+static int load_thread(SceSize n, void *p)               /* --snd 2: works as long as the sound does (1560 us in 5 ms, outdoors), and makes none */
+{
+    static volatile uint32_t mem[32 << 10];
+    uint32_t i = 0;
+    (void)n; (void)p;
+    for (;;) {
+        uint64_t t = sceKernelGetProcessTimeWide();
+        while (sceKernelGetProcessTimeWide() - t < 1560) for (int k = 0; k < 256; k++, i += 9) mem[i & ((32 << 10) - 1)] += i;
+        sceKernelDelayThread(5000 - 1560);
+    }
+    return 0;
+}
+void zoe_snd_platform_load(void) { run("zoe_load", load_thread, 0x10000100 - 16, 0x4000, SCE_KERNEL_CPU_MASK_USER_2); }
+
 void zoe_snd_platform_report(void)
 {
     if (played > 1)
