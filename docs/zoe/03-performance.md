@@ -144,6 +144,9 @@ First level, passes 3000-3500, 444 MHz; `--draw 2` logs what the thread is doing
 - With sound core 2 has little time for the checks ahead: core 1 did up to 244 of 285 a frame itself. The game's thread now does some while it waits
   for core 1: this frame's from the end, then those the next frame will ask for. First fight outside, 16:9, `--snd 2`, passes 10501-12500: average
   21.5 to 20.2 ms a pass, 95 % under 26.8 to 24.9, core 1's own checks 2.8 to 1.7 ms (`--ahead 2` and without)
+- Outside, most single sprites come each in a transfer of its own (0x180 bytes apart), so no run was seen; and word 7 of each, which no program reads,
+  counts up, which ended other runs early. Now one that is like the one before it goes straight to the back end: 150-210 a frame, the same test 20.2 to
+  19.9 ms, all 21 pictures the same on the PC
 - Tried and left out: the settings worked out from a model's registers (texture, palette, blending, tests) kept in a table. 69 % of the draws found
   theirs, 1,000,000 compared, none wrong; but core 1 was 0.2 to 0.35 ms slower: reading the table costs more than working them out
 - Core 1 works out what a draw needs, core 2 tells the GPU (`zd_gxm.c`, a ring of 1024 draws). The same build with `--split 0` (core 1 does both) and

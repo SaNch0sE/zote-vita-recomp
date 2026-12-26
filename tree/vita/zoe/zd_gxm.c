@@ -974,7 +974,7 @@ void zd_be_draw(const ZdDraw *din, const void *verts, const uint16_t *idx)
 
 /* A run of sprites: the first with a new alpha or another part of the texture is drawn as any other, and settles what those after it with the
  * same need; they are only put behind it. The same sums as placed()'s. */
-void zd_be_sprites(const ZdDraw *d, const ZdSprite *s, uint32_t n)
+void zd_be_sprites(const ZdDraw *d, const ZdSprite *s, uint32_t n, int on)
 {
     static const uint16_t QI[6] = {0, 1, 2, 2, 1, 3};
     if (pass_now < draw_from) return;
@@ -982,15 +982,17 @@ void zd_be_sprites(const ZdDraw *d, const ZdSprite *s, uint32_t n)
     float ox = (float)((d->xyoffset & 0xFFFF) >> 4), oy = (float)((d->xyoffset >> 32 & 0xFFFF) >> 4), sc[3] = {2 / GW, -2 / GH, 1 / 16777216.f}, of[3] = {-2 * ox / GW - 1, 2 * oy / GH + 1, 0};
     if (d->to_clip) for (int j = 0; j < 3; j++) { of[j] += sc[j] * k[0x3C][j]; sc[j] *= k[0x3B][j]; }
     const float32x4_t xs = {sc[0], sc[1], 1, 1}, xo = {of[0], of[1], 0, 0}, zs = {1, 1, sc[2], 1}, zo = {0, 0, of[2], 0};
-    const float *like = NULL;                            /* the sprite that was drawn in full */
-    uint32_t like_c = 0;
-    unsigned came = 2;
+    static float like[5];                                /* texture corners of the sprite that was drawn in full */
+    static uint32_t like_c;
+    static unsigned came;
+    static int liked;
+    if (!on) liked = 0;
     for (; n; n--, s++) {
         const float *a = s->v, *b = a + 12;
         uint32_t col;
         uint16x4_t c4 = vmovn_u32(vreinterpretq_u32_s32(vcvtq_s32_f32(vld1q_f32(b + 4))));
         vst1_lane_u32(&col, vreinterpret_u32_u8(vmovn_u16(vcombine_u16(c4, c4))), 0);
-        int same = like && !((col ^ like_c) >> 24) && a[0] == like[0] && a[1] == like[1] && b[0] == like[12] && b[1] == like[13] && b[2] == like[14];
+        int same = liked && !((col ^ like_c) >> 24) && a[0] == like[0] && a[1] == like[1] && b[0] == like[2] && b[1] == like[3] && b[2] == like[4];
         if (same && came == 0) { S.unseen++; continue; }
         if (!same || came != 1 || !to2.open || D.verts + 8 > 65000 || at_v + 8 * sizeof(ZdVertF) + 64 > end_v || at_i + 36 > end_i) {
             ZdVertF q[4];
@@ -1003,7 +1005,7 @@ void zd_be_sprites(const ZdDraw *d, const ZdSprite *s, uint32_t n)
             own_m = (const float (*)[4])(const void *)s->m;
             zd_be_draw(d, q, QI);
             own_m = NULL;
-            like = gone ? NULL : a; like_c = col; came = appended;
+            liked = !gone; like[0] = a[0]; like[1] = a[1]; like[2] = b[0]; like[3] = b[1]; like[4] = b[2]; like_c = col; came = appended;
             continue;
         }
         zd_at = ZD_AT_CORNERS;

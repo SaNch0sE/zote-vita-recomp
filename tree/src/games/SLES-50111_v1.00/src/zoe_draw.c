@@ -635,7 +635,7 @@ static union Verts { ZdVertI i[256]; ZdVertF f[256]; } bufs[2], *pcur = &bufs[0]
 #define prev (*pprev)
 static uint16_t idx[768];
 static ZdDraw last;                                      /* the batch before: reflections draw it again */
-static uint32_t last_n;
+static uint32_t last_n, last_seen;
 
 static void rec_draw(const ZdDraw *d, const ZdVertI *v, int same);
 static void rec_reads(uint32_t at, uint32_t n);
@@ -816,7 +816,7 @@ static void batch(uint32_t top, int bones, uint32_t b0, uint32_t b1, int morph)
     zd_at = ZD_AT_BATCH;
     union Verts *t = pcur;
     pcur = pprev; pprev = t;                             /* (9 KB: a copy of it for each batch was a quarter of all the time) */
-    last = d; last_n = n;
+    last = d; last_n = n; last_seen = (uint32_t)seen;
     zd_at = ZD_AT_LISTS;
 }
 
@@ -1293,7 +1293,7 @@ static void send(int ch, uint32_t a, uint32_t n)
     zd_at = ZD_AT_TAGS;
 }
 /* Smoke is sent as single sprites, up to 240 one behind the other: 0x150 bytes each, the same ten commands, and their corners somewhere
- * else. Where all but the matrix and the corners are the same as in the one before, they go to the back end together. The first and
+ * else. Where all but the matrix and the corners are the same as in the one before (and word 7, a number no program reads), they go to the back end together. The first and
  * the last two are read as everything else is: they leave the VU's memory and the registers as all of them would. */
 enum { SPRITE = 0x150 };
 static uint32_t sprite_at;                               /* the one read last */
@@ -1318,7 +1318,7 @@ static uint32_t sprites(uint32_t a)                      /* a run's sprites from
     for (p = qmem(a - SPRITE); n < 256 + 2; n++, p = w, w += SPRITE / 4) {
         if (!qmem(a + n * SPRITE + SPRITE - 16)) break;
         for (int i = 0; i < SPRITE; i += 32) __builtin_prefetch((const char *)w + 2 * SPRITE + i);
-        if (memcmp(w, p, 32) || memcmp(w + 28, p + 28, 49 * 4) || memcmp(w + 78, p + 78, 12) || w[82] != p[82] || w[83] != p[83]) break;
+        if (memcmp(w, p, 28) || memcmp(w + 28, p + 28, 49 * 4) || memcmp(w + 78, p + 78, 12) || w[82] != p[82] || w[83] != p[83]) break;
         const uint32_t *v = qmem(w[77]);
         if (!v || !qmem(w[77] + 80)) break;
         for (int i = 0; i < 128; i += 32) __builtin_prefetch((const char *)v + i);
@@ -1333,11 +1333,40 @@ static uint32_t sprites(uint32_t a)                      /* a run's sprites from
     }
     ZdDraw d = last;
     d.k = &K; d.nverts = 4; d.nidx = 6; d.lines = 0;
-    if (k) zd_be_sprites(&d, s, k);
+    if (k) zd_be_sprites(&d, s, k, 0);
     if (n & 1) { vif.dbf ^= 1; vif.tops = vif.base + (vif.dbf ? vif.ofst : 0); }       /* three programs each */
     zd_stats.batches += n; zd_stats.verts += 2 * n; zd_stats.tris += 2 * k; zd_stats.sprites += n;
     sprite_at = 0;
     return n;
+}
+/* Others come one by one, each in a transfer of its own, up to 270 in a frame. One that is as the one before it, with nothing in between, goes
+ * straight to the back end; the VU's memory gets what the ways round it would have left there. */
+static struct { uint32_t at; int on; } lone;             /* the sprite before, if nothing came after it; on: the back end had it from here */
+static int lone_sprite(uint32_t a, const uint32_t *w)    /* 1: done, but for what follows its 0x150 bytes */
+{
+    const uint32_t *p = qmem(lone.at), *v = qmem(w[77]);
+    uint32_t adc;
+    float da;
+    if (!lone.at || !zd_be_sprites || zd_no_models || part.need || vif.mode || skip || last.kind != ZD_FLAT_CLIP || kind_of(main_prog) != ZD_FLAT_CLIP || !v || !qmem(w[77] + 80) || !qmem(a + SPRITE - 16) || !is_sprite(w)) return 0;
+    memcpy(&da, &w[42], 4);
+    if (da != 0 || memcmp(w, p, 28) || memcmp(w + 28, p + 28, 49 * 4) || memcmp(w + 78, p + 78, 12) || w[82] != p[82] || w[83] != p[83]) return 0;
+    for (int i = 0; i < SPRITE; i += 32) __builtin_prefetch((const char *)w + 0x180 + i);
+    zd_at = ZD_AT_BATCH;
+    memcpy(vum[0].w, w + 4, 96); memcpy(K.m[0], w + 4, 96);
+    memcpy(vum[0x34].w, w + 4, 16); memcpy(K.m[0x34], w + 4, 16);
+    const_gen++;
+    vif.dbf ^= 1;                                        /* three programs, the last with the sprite */
+    uint32_t top = vif.base + (vif.dbf ? 0 : vif.ofst);
+    vif.tops = vif.base + (vif.dbf ? vif.ofst : 0);
+    memcpy(vum[top + 2].w, w + 40, 48); memcpy(vum[top + 0xF0].w, w + 56, 80); memcpy(vum[top + 0xF5].w, v, 96);
+    memcpy(&adc, v + 23, 4);
+    last.nverts = 4; last.nidx = 6; last.lines = 0; last.k = &K; last.const_gen = const_gen;
+    ZdSprite s = {(const float *)(const void *)(w + 8), (const float *)(const void *)v};
+    if (!(adc & 0x8000) && last_seen) { zd_be_sprites(&last, &s, 1, lone.on); lone.on = 1; }
+    lone.at = a;
+    zd_stats.batches++; zd_stats.verts += 2; zd_stats.tris += 2; zd_stats.sprites++;
+    zd_at = ZD_AT_TAGS;
+    return 1;
 }
 void zd_kick(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)
 {
@@ -1347,15 +1376,18 @@ void zd_kick(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)
     if (ch == 1 && !(chcr & 1)) return;
     uint32_t half = (chcr >> 2 & 3 ? tadr : madr) >> 20 & 31;
     of_frame = half == 0x1E || half == 0x1F;
+    if (ch != 1 || qwc) lone.at = 0;
     send(ch, madr, qwc);
-    if ((chcr >> 2 & 3) != 1) return;
+    if ((chcr >> 2 & 3) != 1) { lone.at = 0; return; }
     for (int guard = 0; guard < 200000; guard++) {
         const uint32_t *w = qmem(tadr);
         if (!w) return;
         if (w[0] == 0x10000012 && w[3] == 0x6C060000 && ch == 1 && !m && (chcr & 0x40)) {
             uint32_t k = sprites(tadr);
-            if (k) { tadr += k * SPRITE; continue; }
-        }
+            if (k) { tadr += k * SPRITE; lone.at = 0; continue; }
+            if (lone_sprite(tadr, w)) { tadr += SPRITE; continue; }
+            lone.at = tadr; lone.on = 0;
+        } else if (tadr - lone.at > SPRITE || (tadr - lone.at == SPRITE && (w[0] != 0x70000000 || w[2] || w[3]))) lone.at = 0;     /* neither its own tags nor the end */
         uint32_t n = w[0] & 0xFFFF, a = w[1], data = tadr + 16;
         int end = 0;
         switch (w[0] >> 28 & 7) {

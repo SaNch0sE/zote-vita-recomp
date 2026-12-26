@@ -88,8 +88,9 @@ void *zd_be_alloc(uint32_t size)
     return kept + kept_n - size;
 }
 void zd_be_alloc_reset(void) { kept_n = 0; }
-void zd_be_sprites(const ZdDraw *d, const ZdSprite *s, uint32_t n)      /* one after the other */
+void zd_be_sprites(const ZdDraw *d, const ZdSprite *s, uint32_t n, int on)      /* one after the other */
 {
+    (void)on;
     static const uint16_t idx[6] = {0, 1, 2, 2, 1, 3};
     ZdConst k = *d->k;
     ZdDraw e = *d;
