@@ -17,6 +17,7 @@
 volatile uint8_t zd_at;
 #define GS_MEM zd_gsm
 #include "gs_mem.h"
+#include "zoe_blocks.h"
 
 uint32_t zd_block_version[16384], zd_uploads;
 /* The game sends a sheet, lays others over parts of it, and sends it again in the next frame: a texture's blocks change all the time and
@@ -463,13 +464,11 @@ void zd_tex_read(uint64_t t, ZdRect r, uint8_t *out, uint32_t stride)
             for (uint32_t y = 0; y < h; y += b->h) for (uint32_t x = 0; x < w; x += b->w) {
                 uint32_t at = block_at(psm, b, bp, bw, r.x + x, r.y + y);
                 const uint8_t *s = zd_gsm + 256 * at;
-                const uint16_t *to = b->to;
                 uint8_t *d = out + y * stride + (psm == P8 ? x : x / 2);
+                if (x + b->w < w) for (int k = 0, n = block_at(psm, b, bp, bw, r.x + x + b->w, r.y + y); k < 256; k += 32) __builtin_prefetch(zd_gsm + 256 * n + k);
                 if (lines_of[at] == 1 + psm) { bring(at); for (int j = 0; j < 16; j++, d += stride, s += 16) memcpy(d, s, 16); continue; }
                 settle(at);
-                if (psm == P8) for (int j = 0; j < 16; j++, d += stride, to += 16) for (int i = 0; i < 16; i++) d[i] = s[to[i]];
-                else for (int j = 0; j < 16; j++, d += stride, to += 32) for (int i = 0; i < 16; i++)
-                    d[i] = (uint8_t)((s[to[2 * i] >> 1] >> 4 * (to[2 * i] & 1) & 15) | (s[to[2 * i + 1] >> 1] >> 4 * (to[2 * i + 1] & 1) & 15) << 4);
+                block_lines(b->to, psm == P8 ? 8 : 4, s, d, stride);
             }
             return;
         }

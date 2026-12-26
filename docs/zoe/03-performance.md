@@ -221,5 +221,7 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
   the outlines for 16 steps of it, for parts of a sheet too (explosions), with a hole for rings. GPU alone, 16:9, before / outlines / with `FAINT` too: passes
   11001-11250 22.0 / 22.0 / 22.9, 11251-11500 20.3 / 20.1 / 20.8, 12001-12250 (explosion) 14.9 / 14.6 / 15.0 ms. A pass takes as long as before (median +0.1,
   95 % +0.0 ms); one frame at the start of the explosion takes 31 instead of 28 ms
+- New textures come in bursts, 512x512 ones took 4-8 ms each to put in lines, a table lookup per pixel. With NEON eight at a time (`zoe_blocks.h`), the next block
+  fetched ahead: 23 textures in pass 12431 18.4 to 11.3 ms, that frame 49.1 to 42.2. Same bytes as before on emulated ARM code (Unicorn), same pictures
 - The pause menu outdoors stood at the limit though nothing moves in it: its map is one list with 1064 references, and lists with more than 1024 were not kept but
   decoded each time, 532 batches. With room for 4096 it is one draw. Pass 21.2 to 16.6 ms, core 1 23.2 to 18.5 (16:9, core 2 as busy as with sound); pictures the same
