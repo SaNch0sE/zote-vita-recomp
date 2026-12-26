@@ -574,13 +574,25 @@ static const uint32_t *qmem(uint32_t a)
     a &= 0x1FFFFFF0;
     return a < hle_ram_end ? (const uint32_t *)(const void *)(hle_ram + a) : NULL;
 }
+/* The state in front of a batch's vertices: tags with registers after each, up to the tag marked as the last (bit 15). The first
+ * has the texture and blending, a second one the depth and alpha test. Returns the length in quadwords. */
+static uint32_t state_packet(uint32_t top, int write)
+{
+    uint32_t a = top + 0xF0, most = vum[(top + 2) & 1023].w[1], k = 0;
+    if (most > 32) most = 32;
+    while (k < most) {
+        const Q *t = &vum[(a + k) & 1023];
+        uint32_t n = t->w[0] & 0x7FFF;
+        if (n > most - k - 1) n = most - k - 1;
+        for (uint32_t i = 1; write && i <= n; i++) { const Q *q = &vum[(a + k + i) & 1023]; uint64_t v; memcpy(&v, q->w, 8); gsreg(q->w[2], v); }
+        k += 1 + n;
+        if (t->w[0] & 0x8000) break;
+    }
+    return k;
+}
 static const Q *packets(uint32_t top)                    /* the batch's state packet; returns its GIF tag */
 {
-    if (vum[(top + 2) & 1023].w[1]) {
-        const Q *t = &vum[(top + 0xF0) & 1023];
-        uint32_t n = t->w[0] & 0x7FFF;
-        for (uint32_t i = 1; i <= n && i < 16; i++) { uint64_t v; memcpy(&v, t[i].w, 8); gsreg(t[i].w[2], v); }
-    }
+    state_packet(top, 1);
     return &vum[(top + 4) & 1023];
 }
 
@@ -617,7 +629,7 @@ static void batch(uint32_t top, int bones, uint32_t b0, uint32_t b1, int morph)
     int kind = kind_of(main_prog);
     uint32_t n = vum[top + 2].w[0] & 0x7FFF, at = top + 0xF0 + vum[top + 2].w[1];
     if (kind < 0) { if (!zd_stats.unknown++) LOG("zoe_draw: unknown VU1 program %03x\n", main_prog); return; }
-    if (recording) { rec_reads(top, 3); rec_reads(top + 4, 1); rec_reads(at, 3 * n); if (vum[top + 2].w[1]) rec_reads(top + 0xF0, 1 + (vum[(top + 0xF0) & 1023].w[0] & 15)); if (morph) rec_bad(); }
+    if (recording) { rec_reads(top, 3); rec_reads(top + 4, 1); rec_reads(at, 3 * n); if (vum[top + 2].w[1]) rec_reads(top + 0xF0, state_packet(top, 0)); if (morph) rec_bad(); }
     const Q *tag = packets(top);
     if (!n || n > 85 || at + 3 * n > 1024) return;
     uint32_t prim = tag->w[1] >> 15 & 0x7FF;
@@ -703,7 +715,7 @@ static void again(uint32_t top, int kind)                /* the previous batch w
 {
     zd_at = ZD_AT_AGAIN;
     uint32_t n = vum[top + 2].w[0] & 0x7FFF;
-    if (recording) { rec_reads(top + 2, 1); rec_reads(top + 4, 1); if (vum[top + 2].w[1]) rec_reads(top + 0xF0, 1 + (vum[(top + 0xF0) & 1023].w[0] & 15)); }
+    if (recording) { rec_reads(top + 2, 1); rec_reads(top + 4, 1); if (vum[top + 2].w[1]) rec_reads(top + 0xF0, state_packet(top, 0)); }
     const Q *tag = packets(top);
     if (!last_n || n > last_n || last.is_float) return;
     uint32_t prim = tag->w[1] >> 15 & 0x7FF;

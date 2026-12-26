@@ -15,6 +15,8 @@ Three layers, so that each can be checked against the one before:
 - Models are strips of a few vertices with a texture each. Shiny ones are sent again for a reflection and a highlight.
 - Textures are 4 or 8 bits with palettes, sent again every frame (about 370 KB), mostly unchanged.
 - The new frame starts at the write to FRAME, before the clear.
+- The state in front of a batch's vertices can be two packets in a row: texture and blending, then depth and alpha test. The menus
+  need the second one: their windows hide each other by depth.
 
 ## Choices
 - GS memory in 256-byte blocks, each with a number made from its contents. The same number: the same texture.
