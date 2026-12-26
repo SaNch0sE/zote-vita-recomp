@@ -815,7 +815,7 @@ static void bars_near(const ZdDraw *like)
 
 /* Is all of it beyond one edge of the picture, or behind the eye? A tenth of the models' groups and more than half of the effects are. An edge
  * is a plane through the eye: a corner is beyond it if x > w, -x > w, y > w or -y > w. Of a model only the box round it is looked at. */
-static uint32_t pass_now;
+static uint32_t pass_now, draw_from;                               /* --draw-from: a test gets to its place sooner */
 static int cull = 1, gone;                               /* gone: the last draw was left out for that */
 static int away(const ZdDraw *d, const void *verts)
 {
@@ -857,6 +857,7 @@ static int away(const ZdDraw *d, const void *verts)
 void zd_be_draw(const ZdDraw *din, const void *verts, const uint16_t *idx)
 {
     gone = 0;
+    if (pass_now < draw_from) return;
     if (cull && din->k && din->kind != ZD_SCREEN && (din->is_float ? din->nverts <= 64 : din->fixed && din->box) && away(din, verts)) { gone = 1; S.away++; return; }
     ZdDraw d = *din;
     ZdVertF quad[4];
@@ -975,6 +976,7 @@ void zd_be_draw(const ZdDraw *din, const void *verts, const uint16_t *idx)
 void zd_be_sprites(const ZdDraw *d, const ZdSprite *s, uint32_t n)
 {
     static const uint16_t QI[6] = {0, 1, 2, 2, 1, 3};
+    if (pass_now < draw_from) return;
     const float (*k)[4] = (const float (*)[4])d->k->m;
     float ox = (float)((d->xyoffset & 0xFFFF) >> 4), oy = (float)((d->xyoffset >> 32 & 0xFFFF) >> 4), sc[3] = {2 / GW, -2 / GH, 1 / 16777216.f}, of[3] = {-2 * ox / GW - 1, 2 * oy / GH + 1, 0};
     if (d->to_clip) for (int j = 0; j < 3; j++) { of[j] += sc[j] * k[0x3C][j]; sc[j] *= k[0x3B][j]; }
@@ -1288,6 +1290,7 @@ int zoe_ref_arg(int argc, char **argv, int *i)
 {
     if (*i + 1 >= argc) return 0;
     if (!strcmp(argv[*i], "--draw")) { int m = atoi(argv[++*i]); with_sampler = m == 2; only_gpu = m == 3; if (m) hle_gfx_dma = start; return 1; }
+    if (!strcmp(argv[*i], "--draw-from")) { draw_from = (uint32_t)atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--cull")) { cull = atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--split")) { split = atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--ahead")) { ck_on = atoi(argv[++*i]); return 1; }
