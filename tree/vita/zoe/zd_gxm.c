@@ -272,8 +272,8 @@ static Pal pals[NPAL];
 static uint32_t (*pal_mem)[256];
 static Pal *palette(uint64_t tex0)
 {
-    static struct { uint32_t key, uploads; Pal *p; } seen[64];
-    uint32_t key = (uint32_t)(tex0 >> 37 & 0x3FFFF) | (uint32_t)(tex0 >> 20 & 63) << 20 | 1u << 31, m = key * 0x9E3779B1u >> 26;
+    static struct { uint32_t key, uploads; Pal *p; } seen[512];                                    /* a scene outside has more than 64 */
+    uint32_t key = (uint32_t)(tex0 >> 37 & 0x3FFFF) | (uint32_t)(tex0 >> 20 & 63) << 20 | 1u << 31, m = key * 0x9E3779B1u >> 23;
     if (seen[m].key == key && seen[m].uploads == zd_uploads && seen[m].p->used == S.frames) return seen[m].p;    /* used in this frame: still there */
     uint32_t ver = zd_palette_version(tex0);
     uint32_t set = ((key ^ ver) * 0x9E3779B1u >> 16) % (NPAL / 8) * 8;
