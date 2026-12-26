@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <arm_neon.h>
 #include <psp2/gxm.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/sysmem.h>
@@ -18,6 +19,7 @@
 #include "gxv.h"
 #include "gxv_int.h"
 #include "gxv_shaders.h"
+#include <arm_neon.h>
 #include "zoe_draw.h"
 #include "zoe.h"
 
@@ -36,7 +38,13 @@ static int alive;
 
 /* ------------------------------------------------------------------ programs */
 static const char VS[] =
-"#if FLAT\n"
+"#if PLACED\n"                                           /* placed() has done the rest: w is where the texture's q was */
+"void main(float3 aPos, float3 aUV, float4 aCol,\n"
+"  out float4 oPos : POSITION, out half4 oCol : TEXCOORD2, out float2 oUV : TEXCOORD0, out float oFog : TEXCOORD1)\n"
+"{\n"
+"  oPos = float4(aPos, aUV.z); oCol = aCol * (255.0 / 128.0); oUV = aUV.xy; oFog = 0.0;\n"
+"}\n"
+"#elif FLAT\n"
 "void main(float3 aPos, float3 aUV, float4 aCol, uniform float4 uM[4], uniform float4 uScale, uniform float4 uOffset, uniform float4 uDepth, uniform float4 uTile,\n"
 "  out float4 oPos : POSITION, out half4 oCol : TEXCOORD2, out float2 oUV : TEXCOORD0, out float oFog : TEXCOORD1)\n"
 "{\n"
@@ -159,6 +167,7 @@ static const char *const U_NAME[U_N] = {"uM", "uScale", "uOffset", "uDepth", "uB
 typedef struct { int tried; const SceGxmProgram *gxp; SceGxmShaderPatcherId id; SceGxmVertexProgram *vp; const SceGxmProgramParameter *u[U_N]; } Vs;
 static Vs vss[64];                                       /* bones | colour << 2 | uv << 4; 63: flat */
 #define VS_FLAT 63
+#define VS_PLACED 62                                     /* flat, in clip space already */
 
 static Vs *vertex_program(unsigned key)
 {
@@ -166,8 +175,8 @@ static Vs *vertex_program(unsigned key)
     if (v->tried) return v->vp ? v : NULL;
     v->tried = 1;
     char defs[128];
-    int flat = key == VS_FLAT;
-    snprintf(defs, sizeof defs, "#define FLAT %d\n#define BONES %u\n#define COLOUR %u\n#define UV %u\n", flat, flat ? 0 : key & 3, flat ? 0 : key >> 2 & 3, flat ? 0 : key >> 4 & 3);
+    int flat = key == VS_FLAT || key == VS_PLACED;
+    snprintf(defs, sizeof defs, "#define PLACED %d\n#define FLAT %d\n#define BONES %u\n#define COLOUR %u\n#define UV %u\n", key == VS_PLACED, flat, flat ? 0 : key & 3, flat ? 0 : key >> 2 & 3, flat ? 0 : key >> 4 & 3);
     v->gxp = program("v", defs, 1, VS);
     if (!v->gxp || sceGxmShaderPatcherRegisterProgram(gxvi_patcher(), v->gxp, &v->id) < 0) return NULL;
     for (int i = 0; i < U_N; i++) v->u[i] = sceGxmProgramFindParameterByName(v->gxp, U_NAME[i]);
@@ -425,6 +434,31 @@ typedef struct { unsigned fk, blend, mask; int zfunc, zwrite; float test[4]; } P
 static uint32_t odd_blend;
 static float uvs[4] = {1, 1};                            /* sheet -> tile */
 
+/* Smoke and sparks: hundreds of batches of one sprite, each with its own matrix and all else the same. With the corners put in
+ * their place here they need no constants, and are one draw. The same sums as the vertex program's. */
+static const ZdVertF *placed(const ZdDraw *d, const ZdVertF *v)
+{
+    static const float ONE[4][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
+    static ZdVertF out[256];
+    const float (*k)[4] = (const float (*)[4])d->k->m, (*m)[4] = d->kind == ZD_SCREEN ? ONE : k + 1;
+    float ox = (float)((d->xyoffset & 0xFFFF) >> 4), oy = (float)((d->xyoffset >> 32 & 0xFFFF) >> 4), da = 0, db = 0;
+    float sc[3] = {2 / GW, -2 / GH, 1 / 16777216.f}, of[3] = {-2 * ox / GW - 1, 2 * oy / GH + 1, 0};
+    if (d->to_clip) for (int j = 0; j < 3; j++) { of[j] += sc[j] * k[0x3C][j]; sc[j] *= k[0x3B][j]; }
+    if (d->kind != ZD_SCREEN) { da = d->hdr[2][2]; db = da * k[5][2]; }
+    float32x4_t c[4], s = {sc[0], sc[1], 1, 1}, o = {of[0], of[1], 0, 0};
+    for (int i = 0; i < 4; i++) { float32x4_t x = vld1q_f32(m[i]); c[i] = vmlaq_n_f32(vmulq_f32(x, s), o, m[i][3]); }
+    for (uint32_t i = 0; i < d->nverts; i++) {
+        float r[4], q = 1 / v[i].uv[2];
+        vst1q_f32(r, vmlaq_n_f32(vmlaq_n_f32(vmlaq_n_f32(c[3], c[0], v[i].p[0]), c[1], v[i].p[1]), c[2], v[i].p[2]));
+        if (d->kind == ZD_FLAT) r[2] = (r[2] + db) / (r[3] + da) * r[3];
+        else if (da != 0) r[2] -= db / (r[3] + da);
+        out[i].p[0] = r[0]; out[i].p[1] = r[1]; out[i].p[2] = r[2] * sc[2] + of[2] * r[3];
+        out[i].uv[0] = v[i].uv[0] * q * uvs[0]; out[i].uv[1] = v[i].uv[1] * q * uvs[1]; out[i].uv[2] = r[3];
+        memcpy(out[i].c, v[i].c, 4);
+    }
+    return out;
+}
+
 static void one_pass(const ZdDraw *d, Vs *v, unsigned vkey, const Tx *t, const Pal *pal, const Pass *p, const void *verts, const uint16_t *idx)
 {
     zd_at = ZD_AT_STATE;
@@ -435,8 +469,8 @@ static void one_pass(const ZdDraw *d, Vs *v, unsigned vkey, const Tx *t, const P
     int tex = p->fk & 1 ? t->h : 0, tmode = (int)(d->clamp & 15) | (int)(d->tex1 >> 5 & 1) << 4, cull = d->cull ? 1 : 0;
     float fog[4] = {(float)(d->fogcol & 255) / 255, (float)(d->fogcol >> 8 & 255) / 255, (float)(d->fogcol >> 16 & 255) / 255, 0};
     /* what is needed changes: the draw so far goes out first */
-    int same_u = UK.gen == d->const_gen && UK.vkey == vkey && UK.kind == d->kind && UK.base == d->base && UK.to_clip == d->to_clip && UK.flat == d->flat && UK.fixed4 == d->fixed4 &&
-        UK.bone[0] == d->bone[0] && UK.bone[1] == d->bone[1] && UK.ofs == (uint32_t)(d->xyoffset ^ d->xyoffset >> 20) && !memcmp(UK.hdr, d->hdr, d->is_float ? 48 : 32) && UK.uvs[0] == uvs[0] && UK.uvs[1] == uvs[1] && d->kind != ZD_SCREEN;
+    int same_u = vkey == VS_PLACED || (UK.gen == d->const_gen && UK.vkey == vkey && UK.kind == d->kind && UK.base == d->base && UK.to_clip == d->to_clip && UK.flat == d->flat && UK.fixed4 == d->fixed4 &&
+        UK.bone[0] == d->bone[0] && UK.bone[1] == d->bone[1] && UK.ofs == (uint32_t)(d->xyoffset ^ d->xyoffset >> 20) && !memcmp(UK.hdr, d->hdr, d->is_float ? 48 : 32) && UK.uvs[0] == uvs[0] && UK.uvs[1] == uvs[1] && d->kind != ZD_SCREEN);
     int same = C.valid && C.fp == fp && C.vp == v->vp && C.tex == tex && C.pal == pal && C.tmode == tmode && C.zfunc == p->zfunc && C.zwrite == p->zwrite && C.cull == cull && C.lines == d->lines &&
         !memcmp(C.fog, fog, 16) && !memcmp(C.test, p->test, 16) && same_u;
     if (d->fixed || !same || !D.open || D.verts + d->nverts > 65000 || D.flat != d->is_float) flush();
@@ -467,7 +501,7 @@ static void one_pass(const ZdDraw *d, Vs *v, unsigned vkey, const Tx *t, const P
     if (!C.valid || C.zwrite != p->zwrite) sceGxmSetFrontDepthWriteEnable(ctx, p->zwrite ? SCE_GXM_DEPTH_WRITE_ENABLED : SCE_GXM_DEPTH_WRITE_DISABLED);
     if (!C.valid || C.cull != cull) sceGxmSetCullMode(ctx, cull ? SCE_GXM_CULL_CW : SCE_GXM_CULL_NONE);
     if (!C.valid || C.lines != d->lines) sceGxmSetFrontPolygonMode(ctx, d->lines ? SCE_GXM_POLYGON_MODE_LINE : SCE_GXM_POLYGON_MODE_TRIANGLE_FILL);
-    if (!same_u || !C.valid || C.vp != v->vp) {
+    if (vkey != VS_PLACED && (!same_u || !C.valid || C.vp != v->vp)) {
         zd_at = ZD_AT_UNIFORMS;
         uniforms(d, v, uvs);
         zd_at = ZD_AT_STATE;
@@ -523,7 +557,7 @@ void zd_be_draw(const ZdDraw *din, const void *verts, const uint16_t *idx)
     }
     if ((d.prim & 0x10) && (d.tex0 & 0x3FFF) < 0x1000) { S.skipped++; return; }     /* the frame buffers as a texture: later */
     unsigned colour = d.flat ? 3 : d.base == ZD_LIT ? 0 : d.base == ZD_TINT ? 1 : 2;
-    unsigned vkey = d.is_float ? VS_FLAT : d.bones | colour << 2 | (d.kind == ZD_ENV_POS ? 1u : d.kind == ZD_ENV_NORMAL ? 2u : 0) << 4;
+    unsigned vkey = d.is_float ? (d.kind == ZD_SCREEN && (d.prim & 0x20) ? VS_FLAT : VS_PLACED) : d.bones | colour << 2 | (d.kind == ZD_ENV_POS ? 1u : d.kind == ZD_ENV_NORMAL ? 2u : 0) << 4;
     Vs *v = vertex_program(vkey);
     if (!v) { S.no_program++; return; }
     const Tx *t = NULL;
@@ -585,6 +619,7 @@ void zd_be_draw(const ZdDraw *din, const void *verts, const uint16_t *idx)
         }
         if (all || none) p.test[0] = p.test[1] = 0;
     }
+    if (vkey == VS_PLACED) verts = placed(&d, verts);
     if (second) {                                        /* those that pass write colour and depth, the others only colour */
         Pass f = p;
         p.fk |= (unsigned)second << 2;
