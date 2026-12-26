@@ -624,7 +624,7 @@ void zd_be_draw(const ZdDraw *din, const void *verts, const uint16_t *idx)
         }
         if (all || none) p.test[0] = p.test[1] = 0;
     }
-    if (vkey == VS_PLACED) verts = placed(&d, verts);
+    if (vkey == VS_PLACED) { zd_at = ZD_AT_CORNERS; verts = placed(&d, verts); }
     if (second) {                                        /* those that pass write colour and depth, the others only colour */
         Pass f = p;
         p.fk |= (unsigned)second << 2;
@@ -860,7 +860,7 @@ static void report(void)
     zb = zd_stats.batches; zv = zd_stats.verts;
     if (with_sampler) {
         if (S.draws - d0 > 1000 * f) zd_bench = us_now;
-        static const char *const N[ZD_AT_N] = {"lists", "uploads", "batches", "draws", "textures", "palettes", "state", "uniforms", "copy", "gpu", "frame", "wait", "convert", "indices", "tags", "unpack", "start", "gif", "again"};
+        static const char *const N[ZD_AT_N] = {"lists", "uploads", "batches", "draws", "textures", "palettes", "state", "uniforms", "copy", "gpu", "frame", "wait", "convert", "indices", "tags", "unpack", "start", "gif", "again", "corners"};
         static unsigned was[ZD_AT_N];
         char b[320];
         unsigned sum = 0, at = 0;
