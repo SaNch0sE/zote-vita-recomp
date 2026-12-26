@@ -1278,9 +1278,9 @@ static void report(void)
     static unsigned t0;
 #define PER(x) ((float)(g.x - o.x) / 1000.f / (float)f)
     LOG("DRAW   of core 1, ms per frame: new textures %.2f, gxv: begin %.2f fence %.2f end %.2f queue %.2f\n", (float)(S.us_tex - t0) / 1000.f / (float)f, PER(us_begin), PER(us_wait), PER(us_end), PER(us_dq));
-    static uint32_t zm, zg, za, zs, zr;
-    LOG("DRAW   contents checked per frame: on core 2 %u, on core 1 %u\n", (zd_stats.ahead - za) / f, (zd_stats.self - zs) / f);
-    za = zd_stats.ahead; zs = zd_stats.self;
+    static uint32_t zm, zg, za, zs, zr, zt;
+    LOG("DRAW   contents checked per frame: on core 2 %u, on core 1 %u; models not looked at %u\n", (zd_stats.ahead - za) / f, (zd_stats.self - zs) / f, (zd_stats.trusted - zt) / f);
+    zt = zd_stats.trusted; za = zd_stats.ahead; zs = zd_stats.self;
     LOG("DRAW   per frame: batches %u, vertices %u; models %u in %u groups; sprites in runs %u; so far recorded %u, refused %u, %u KB\n", (zd_stats.batches - zb) / f, (zd_stats.verts - zv) / f,
         (zd_stats.models - zm) / f, (zd_stats.groups - zg) / f, (zd_stats.sprites - zr) / f, zd_stats.recorded, zd_stats.refused, kept_n >> 10);
     zm = zd_stats.models; zg = zd_stats.groups; zr = zd_stats.sprites;

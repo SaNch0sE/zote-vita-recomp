@@ -92,22 +92,29 @@ static int recording;
 static volatile uint32_t frame_no = 1;
 static volatile int ahead_busy, ahead_stop, helping;
 static uint32_t sent_hash(const void *s) { return hash(((const Sent *)s)->p, ((const Sent *)s)->n); }
+static void job(uint32_t f, Check *c, uint32_t (*of)(const void *), const void *what)      /* for the next frame */
+{
+    uint32_t k = f & 1;
+    if (!recording) __atomic_store_n(&njobs_out[k], njobs[k], __ATOMIC_RELEASE);    /* not this one: a model that has changed is made anew after this */
+    if (njobs[k] < 8192) { jobs[k][njobs[k]].of = of; jobs[k][njobs[k]].what = what; jobs[k][njobs[k]++].c = c; }
+}
+static uint32_t contents(const void *what);
+static int due(const void *model, uint32_t f);
 static uint32_t check(Check *c, uint32_t (*of)(const void *), const void *what)
 {
     uint32_t f = frame_no;
     if (c->done == f) return c->h;
-    if (!recording) __atomic_store_n(&njobs_out[f & 1], njobs[f & 1], __ATOMIC_RELEASE);        /* not this one: a model that has changed is made anew after this */
+    job(f, c, of, what);
     if (c->ahead == f) { __sync_synchronize(); c->h = c->h_ahead; zd_stats.ahead++; }
     else { uint8_t was = zd_at; zd_at = ZD_AT_HASH; c->done = f; c->h = of(what); zd_stats.self++; zd_at = was; }
     c->done = f;
-    uint32_t k = f & 1;
-    if (njobs[k] < 8192) { jobs[k][njobs[k]].of = of; jobs[k][njobs[k]].what = what; jobs[k][njobs[k]++].c = c; }
     return c->h;
 }
 static void check_one(uint32_t k, uint32_t i, uint32_t f)
 {
     Check *c = jobs[k][i].c;
     if (c->done == f || c->ahead == f) return;           /* the drawing was faster; or it was a big one */
+    if (jobs[k][i].of == contents && !due(jobs[k][i].what, f)) return;
     c->h_ahead = jobs[k][i].of(jobs[k][i].what);
     __sync_synchronize();
     c->ahead = f;
@@ -1031,7 +1038,7 @@ typedef struct {                                         /* what a draw needs th
 } __attribute__((aligned(32))) Group;
 typedef struct { uint32_t a, at, n; } Const;             /* n quadwords from the game's memory at a to constant `at`, read anew each time */
 typedef struct {
-    uint32_t a, prog, len, h, first, n;
+    uint32_t a, prog, len, h, first, n, since;           /* since: the frame it was written down in */
     uint8_t state, tries, dbf, cl, wl, skip, wrote[2];   /* state: 1 kept, 2 not possible with these contents. wrote: which of head */
     Q head[2][5];                                        /* the batches' own constants it leaves in the two halves */
     uint64_t regs[NKEPT];
@@ -1107,6 +1114,14 @@ static void rec_begin(void)
     rec.nb = rec.nv = rec.ni = rec.nc = rec.mask_set = rec.far = 0;
     rec.tops = vif.tops; rec.dbf = vif.dbf;
     if (vif.mode || vif.cl != 1 || vif.wl != 1) rec.bad = 4;
+}
+/* A model that has stayed the same for 64 frames and was there in the last one too did not change once in 11800 passes, and a megabyte a
+ * frame is a lot to read: it is looked at in every fourth frame. A change would be seen up to three frames late; what is drawn is a
+ * copy, never something half written. */
+static int due(const void *model, uint32_t f)
+{
+    const Model *m = model;
+    return f - m->since <= 64 || !((f + (uint32_t)(m - models)) & 3);
 }
 static uint32_t contents(const void *what)
 {
@@ -1275,10 +1290,13 @@ static Model *model(uint32_t a, int *draw)               /* the called list at a
     }
     if (m->tries > 20) return NULL;                      /* it changes all the time */
     if (m->state) {
+        uint32_t f = frame_no;
+        if (m->c.done + 1 == f && m->state == 1 && !due(m, f)) { job(f, &m->c, contents, m); m->c.done = f; zd_stats.trusted++; }     /* c.h is still its h */
         if (check(&m->c, contents, m) == m->h) { *draw = m->state == 1; return *draw ? m : NULL; }
         m->tries++;
     }
     m->state = 0;
+    m->since = frame_no;
     m->len = list_len(a, m);
     if (!m->len) { m->tries = 255; return NULL; }
     m->h = m->c.h = contents(m); m->c.done = frame_no;

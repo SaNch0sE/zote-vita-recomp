@@ -43,7 +43,7 @@ extern uint32_t zd_uploads;
 enum { ZD_AT_LISTS, ZD_AT_UPLOAD, ZD_AT_BATCH, ZD_AT_DRAW, ZD_AT_TEXTURE, ZD_AT_PALETTE, ZD_AT_STATE, ZD_AT_UNIFORMS, ZD_AT_COPY, ZD_AT_GPU, ZD_AT_FRAME, ZD_AT_WAIT, ZD_AT_CONVERT, ZD_AT_INDICES, ZD_AT_TAGS, ZD_AT_UNPACK, ZD_AT_START, ZD_AT_GIF, ZD_AT_AGAIN, ZD_AT_CORNERS, ZD_AT_HASH, ZD_AT_FIND, ZD_AT_REPLAY, ZD_AT_AWAY, ZD_AT_N };
 extern uint64_t (*zd_bench)(void);
 extern volatile uint8_t zd_at;                           /* what the drawing thread is doing: read by a sampler */
-extern struct ZdStats { uint32_t batches, verts, tris, unknown, upload_bytes, blocks, models, groups, recorded, refused, ahead, self, sprites; } zd_stats;
+extern struct ZdStats { uint32_t batches, verts, tris, unknown, upload_bytes, blocks, models, groups, recorded, refused, ahead, self, sprites, trusted; } zd_stats;
 extern int zd_no_models;                                 /* 1: every list and every sprite is decoded each time */
 
 /* the vertices' alphas, 128 = 1; and whether the draw changes nothing: blended by an alpha that is 0 everywhere, no depth. amax: the
