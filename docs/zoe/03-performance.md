@@ -94,6 +94,7 @@ First level, passes 3000-3500, 444 MHz; `--draw 2` logs what the thread is doing
   last two. 180-360 a frame in passes 3001-3500: core 1 15.2 and 17.2 to 14.4 and 16.3 ms
 - All of this together with the GPU's part below, core 1 busy (ms per frame) in passes 3001-3250, 3251-3500, 3751-4000, 4251-4500: 18.1, 18.8,
   30.2, 21.5 to 15.2, 14.2, 22.3, 19.0; a pass (median) 18.7, 20.1, 25.9, 19.1 to 17.2, 17.3, 22.7, 16.3
+- The two files that draw are built with `-O3` as ARM code (the rest is `-O2` Thumb): core 1 0.5 to 0.8 ms less in all five parts
 - Order: solid batches may go to any group; blended and second passes stay behind the batch they followed
 - Smoke and sparks: one batch per sprite, each with its own matrix, 720 of the 760 batches left at pass 3400. Their corners are put in
   place on the processor, so they need no constants and join: 1195 to 612 draws a frame

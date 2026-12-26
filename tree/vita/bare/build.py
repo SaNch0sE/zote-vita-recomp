@@ -28,6 +28,8 @@ LIBS = ["-lz", "-lm", "-lpthread"] + ["-l%s_stub" % s for s in (
     "SceSysmodule", "SceDisplay", "SceCtrl", "SceAppMgr", "ScePower")]
 HOST_ONLY = {"hle_host.c", "gs_ref.c", "gs_ref.h", "zoe_ref.c", "zoe_draw_host.c", "rmb_check.c", "r5900_rt.h"}
 DRAW_ONLY = {"zoe_draw.c"}                               # needs a back end
+LOOPS = {"zoe_draw.c", "zd_gxm.c"}                      # small and busy: ARM code, not Thumb, and more unrolled
+LOOPS_OPT = ["-O3", "-marm"]
 DRAW_FILES = ("gxv.c", "gxv.h", "gxv_int.h", "gxv_shaders.h", "gxv_shaders_rt.c", "gxv_shader_src.c", "gxv_sha256.c",
               "svc_audio_out.c", "svc_audio_out.h")
 DRAW_LIBS = ["-l%s_stub" % s for s in ("SceGxm", "SceShaccCg", "SceCommonDialog", "SceAudio")]
@@ -105,12 +107,13 @@ def main():
         for c in sorted(glob.glob(d + "/*.c") + glob.glob(d + "/*.S")):
             o = os.path.join(out, "obj", kind + "_" + os.path.basename(c).replace(".S", "_asm.c")[:-2] + ".o")
             objs.append(o)
-            key, stamp = digest([c], heads), o + ".key"
+            more = LOOPS_OPT if os.path.basename(c) in LOOPS else []
+            key, stamp = digest([c], heads + " ".join(more)), o + ".key"
             if os.path.exists(o) and os.path.exists(stamp) and open(stamp).read() == key:
                 continue
             if os.path.exists(stamp):
                 os.remove(stamp)
-            flags = ARCH if c.endswith(".S") else ARCH + FP + cflags[kind] + inc
+            flags = ARCH if c.endswith(".S") else ARCH + FP + cflags[kind] + more + inc
             log = os.path.join(logs, os.path.basename(o) + ".txt")
             open(log, "w").close()
             jobs.append((os.path.getsize(c), (c, stamp, key, log), [sdk.gcc] + flags + ["-c", c, "-o", o]))
