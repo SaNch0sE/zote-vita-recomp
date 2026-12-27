@@ -1899,15 +1899,18 @@ int zoe_ref_arg(int argc, char **argv, int *i)
     return 0;
 }
 /* --each A-B: one line for each of these passes, us: the pass, core 0 held up by core 1, core 1 and core 2 busy, core 1 waiting for the GPU and for core 2;
- * then draws, batches, models drawn, models recorded, contents checked by core 1, new textures. Core 1 is up to a frame behind */
+ * then draws, batches, models drawn, models recorded, contents checked by core 1, new textures and their time, core 0's
+ * running time by the system's count, and how often it was taken off by interrupts and by other threads. Core 1 is up to a frame behind */
 static void each_pass(void)
 {
-    enum { N = 12 };
+    enum { N = 15 };
     static unsigned was[N], last;
     if (hle_mainloop_iters < each_from || hle_mainloop_iters > each_to) return;
     GxvStats g;
     gxv_stats(&g);
-    unsigned now = us_now(), v[N] = {us_held, S.us_busy, tl2.us_busy + wk2.us_busy, (unsigned)g.us_wait, S.us_tail, tl2.draws, zd_stats.batches, zd_stats.models, zd_stats.recorded, zd_stats.self, S.tex_new, S.us_tex};
+    SceKernelThreadInfo ti = {.size = sizeof ti};
+    sceKernelGetThreadInfo(sceKernelGetThreadId(), &ti);
+    unsigned now = us_now(), v[N] = {us_held, S.us_busy, tl2.us_busy + wk2.us_busy, (unsigned)g.us_wait, S.us_tail, tl2.draws, zd_stats.batches, zd_stats.models, zd_stats.recorded, zd_stats.self, S.tex_new, S.us_tex, (unsigned)ti.runClocks, (unsigned)ti.intrPreemptCount, (unsigned)ti.threadPreemptCount};
     if (last) {
         char b[200];
         unsigned at = 0;

@@ -124,6 +124,29 @@ int hle_plat_shot(const char *tag, char *why, unsigned why_n)
 /* --sample FROM-TO: which function runs, every 250 us from another core, during these main-loop passes */
 static unsigned smp_from, smp_to, smp_n;
 static struct { uint32_t id, n; } smp[4096];
+#ifdef FID_CHAIN
+/* and for whom: the functions that called it, from the marks in a translation whose marks are linked (a tool's, not in this repository) */
+typedef struct FidF { uint32_t id; struct FidF *volatile p; } FidF;
+FidF *volatile g_cur_fr;
+enum { SMP_DEEP = 22, SMP_STACKS = 6000 };
+static uint32_t smp_stack[SMP_STACKS][SMP_DEEP + 2];
+static unsigned smp_stacks;
+static void smp_take(uint32_t id)
+{
+    if (smp_stacks == SMP_STACKS) return;
+    uint32_t *o = smp_stack[smp_stacks++];
+    const FidF *f = g_cur_fr;
+    o[0] = id;
+    for (int n = 1; f && n < SMP_DEEP + 2; n++) {
+        const FidF *up = f->p;
+        o[n] = f->id;
+        if (up <= f || (uintptr_t)up - (uintptr_t)f > 16384) break;      /* the callers' are above */
+        f = up;
+    }
+}
+#else
+#define smp_take(id) ((void)(id))
+#endif
 static int sampler_thread(SceSize n, void *p)
 {
     (void)n; (void)p;
@@ -132,6 +155,7 @@ static int sampler_thread(SceSize n, void *p)
         if (hle_mainloop_iters < smp_from) continue;
         if (hle_mainloop_iters >= smp_to) return 0;
         uint32_t id = g_cur_fn, h = (id * 2654435761u) >> 20;
+        smp_take(id);
         for (int k = 0; k < 4096; k++, h = (h + 1) & 4095)
             if (!smp[h].n || smp[h].id == id) { smp[h].id = id; smp[h].n++; smp_n++; break; }
     }
@@ -146,6 +170,14 @@ static void sampler_report(void)
 {
     for (int i = 0; smp_n && i < 4096; i++)
         if (smp[i].n) LOG("SAMPLE %08x %u\n", (unsigned)smp[i].id, (unsigned)smp[i].n);
+#ifdef FID_CHAIN
+    for (unsigned i = 0; i < smp_stacks; i++) {
+        char b[260];
+        unsigned at = 0;
+        for (int k = 0; k < SMP_DEEP + 2 && (k < 2 || smp_stack[i][k]); k++) at += (unsigned)snprintf(b + at, sizeof b - at, " %x", (unsigned)smp_stack[i][k]);
+        LOG("STACK%s\n", b);
+    }
+#endif
 }
 #else
 static void sampler_start(void) {}
@@ -533,7 +565,7 @@ int main(void)
     int rc = sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_0);
     LOG("vita: game thread on core 0: %08x\n", (unsigned)rc);
     if (set_clocks) {
-        scePowerSetArmClockFrequency(444);
+        scePowerSetArmClockFrequency(set_clocks > 1 ? set_clocks : 444);   /* --clock 333: a test */
         scePowerSetBusClockFrequency(222);
         scePowerSetGpuClockFrequency(222);
         scePowerSetGpuXbarClockFrequency(166);
