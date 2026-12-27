@@ -188,6 +188,9 @@ First level, passes 3000-3500, 444 MHz; `--draw 2` logs what the thread is doing
   (58 ms). A shorter burst at 4895-4902: 29 ms on core 1
 - The GPU alone takes 12.5-13.9 ms there. On core 0 the largest part is the walk over the city's 1790 parts (953 view tests, all by the last order): 14.5 % of
   the samples. It has no name of its own in the sampler and counts for its caller, `fn_00450990`
+- The scene after that fight (`--script 3000:354`), in the cockpit: 18.2-19.4 ms on core 0 while the others waited. While someone speaks the game decodes the speech
+  once more, on the EE, to measure how loud it is in three bands, and turns each sample into a float with the compiler's library for doubles: seven functions, 18 % of the
+  samples. As one native function (`zoe_voice.c`; the same bits, 2,013,228 samples on the PC): passes 3501-4250 18.2, 19.4, 19.3 to 15.9, 15.9, 16.0 ms (medians)
 
 ## Sound on core 2
 

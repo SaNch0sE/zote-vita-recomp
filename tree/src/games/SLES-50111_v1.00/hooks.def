@@ -19,6 +19,9 @@ HOOK(00432840, zoeDebris)
 HOOK(00433130, zoeSparks)
 HOOK(00433e70, zoeDebrisSpin)
 
+/* ---- speech for the pictures of a scene (src/zoe_voice.c) */
+HOOK(004105a8, zoeVoiceBands)
+
 /* ---- disc */
 HOOK(0046c500, sceCdCallback)
 HOOK(0046cff8, sceCdNcmdDiskReady)
