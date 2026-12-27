@@ -1141,18 +1141,17 @@ typedef struct {                                         /* what a draw needs th
     uint32_t mat;                                        /* where the game keeps hdr, read anew each time; 0: hdr is part of the list */
 } __attribute__((aligned(32))) Group;
 typedef struct { uint32_t a, at, n; } Const;             /* n quadwords from the game's memory at a to constant `at`, read anew each time */
-typedef struct {
+typedef struct {                                         /* what every replay reads comes first: three cache lines */
     uint32_t a, prog, len, h, first, n, since;           /* since: the frame it was written down in */
     uint8_t state, tries, dbf, cl, wl, skip, wrote[2];   /* state: 1 kept, 2 not possible with these contents. wrote: which of head */
-    Q head[2][5];                                        /* the batches' own constants it leaves in the two halves */
-    uint32_t mat[2];                                     /* ... where the first two of them are, as in Group */
-    uint64_t regs[NKEPT];
-    uint8_t regs_set;
-    uint32_t ref, nref;                                  /* the list and what it points to: vertices, the materials' colours */
+    uint8_t mask_set, regs_set;
     uint32_t con, ncon, mask;
-    uint8_t mask_set;
+    uint32_t mat[2];                                     /* where the first two of each half of head are, as in Group */
+    uint32_t ref, nref;                                  /* the list and what it points to: vertices, the materials' colours */
     Check c;
-} Model;
+    uint64_t regs[NKEPT];
+    Q head[2][5];                                        /* the batches' own constants it leaves in the two halves */
+} __attribute__((aligned(32))) Model;
 enum { NMODEL = 4096, NGROUP = 12288, NREF = 65536, LREF = 4096, NCON = 4096, RC = 64, RM = 64, RV = 24000, RI = 60000, RB = 2048 };
 static Model models[NMODEL];
 static Group groups[NGROUP];
@@ -1340,9 +1339,37 @@ static void set_const(const Const *c)
     memcpy(K.m[c->at], hle_ram + c->a, 16 * c->n); ROWS(c->at, c->n);
     const_gen++;
 }
+/* Which models come next? Those that came next in the frame before. A line from the memory takes 350 ns, and 100 if several are asked for ahead; a model
+ * needs a dozen, from four places, each known only from the one before. So it is asked for in three steps, while the ones before it are drawn */
+static void coming(const Model *m)
+{
+    static uint16_t order[2][NMODEL];
+    static uint32_t n[2], f, at;
+    const uint32_t k = frame_no & 1, id = (uint32_t)(m - models);
+    if (f != frame_no) { f = frame_no; n[k] = at = 0; }
+    if (n[k] < NMODEL) order[k][n[k]++] = (uint16_t)id;
+    const uint16_t *was = order[k ^ 1];
+    const uint32_t e = n[k ^ 1];
+    for (uint32_t j = 0; j < 16 && at + j < e; j++) if (was[at + j] == id) { at += j + 1; break; }      /* some have gone since; a new one is not found, and nothing moves */
+    if (at + 2 < e) { const char *p = (const char *)&models[was[at + 2]]; __builtin_prefetch(p); __builtin_prefetch(p + 32); __builtin_prefetch(p + 64); }
+    if (at + 1 < e) {
+        const Model *o = &models[was[at + 1]];
+        const char *p = (const char *)&groups[o->first];
+        for (uint32_t i = 0; i < 128 * (o->n < 2 ? o->n : 2); i += 32) __builtin_prefetch(p + i);
+        if (o->ncon) __builtin_prefetch(&consts[o->con]);
+        if (o->regs_set) { __builtin_prefetch(o->regs); __builtin_prefetch(o->regs + 4); }
+        for (int j = 0; j < 2; j++) if (o->wrote[j]) { __builtin_prefetch(o->head[j]); __builtin_prefetch(o->head[j] + 2); __builtin_prefetch(o->head[j] + 4); }
+    }
+    if (at < e) {
+        const Model *o = &models[was[at]];
+        for (uint32_t i = 0; i < o->ncon && i < 4; i++) { const Const *c = &consts[o->con + i]; for (uint32_t b = 0; b < 16 * c->n && b < 128; b += 32) __builtin_prefetch(hle_ram + c->a + b); }
+        for (uint32_t i = 0; i < o->n && i < 2; i++) if (groups[o->first + i].mat) __builtin_prefetch(hle_ram + groups[o->first + i].mat);
+    }
+}
 static void replay(const Model *m)
 {
     uint32_t nk = 0;
+    coming(m);
     ZdDraw d;
     memset(&d, 0, sizeof d);
     d.fixed = 1; d.k = &K;
@@ -1532,9 +1559,12 @@ void zd_kick(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)
     if (ch != 1 || qwc) lone.at = 0;
     send(ch, madr, qwc);
     if ((chcr >> 2 & 3) != 1) { lone.at = 0; return; }
+    uint32_t asked = 0;                                  /* the list is asked for this far ahead of what is read */
     for (int guard = 0; guard < 200000; guard++) {
         const uint32_t *w = qmem(tadr);
         if (!w) return;
+        if (asked - tadr > 320) asked = tadr + 32;
+        for (; asked - tadr < 288; asked += 32) __builtin_prefetch((const char *)w + (asked - tadr));
         if (w[0] == 0x10000012 && w[3] == 0x6C060000 && ch == 1 && !m && (chcr & 0x40)) {
             uint32_t k = sprites(tadr);
             if (k) { tadr += k * SPRITE; lone.at = 0; continue; }
@@ -1547,7 +1577,10 @@ void zd_kick(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)
         case 0: data = a; end = 1; break;
         case 1: tadr = data + 16 * n; break;
         case 2: tadr = a; break;
-        case 3: case 4: data = a; tadr += 16; break;
+        case 3: case 4:
+            data = a; tadr += 16;
+            { const char *q = (const char *)qmem(a); if (q) for (uint32_t i = 32; i < 16 * n && i < 256; i += 32) __builtin_prefetch(q + i); }
+            break;
         case 5: if (asp < 2) ret[asp++] = data + 16 * n; tadr = a; break;
         case 6: if (asp) tadr = ret[--asp]; else end = 1; break;
         default: end = 1;
