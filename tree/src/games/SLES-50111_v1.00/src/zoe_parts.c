@@ -17,6 +17,7 @@
 #include <math.h>
 #include "hle.h"
 #include "r5900_rt.h"
+#include "zoe_mat.h"
 
 void GUEST_FN(zoeParts)(R5900Ctx *c);
 
@@ -32,27 +33,6 @@ static inline void pw(uint8_t *p, int o, uint32_t v) { memcpy(p + o, &v, 4); }
 
 #if defined(__arm__) && defined(__ARM_NEON)
 #include <arm_neon.h>
-/* out[k] = m[0] * v[k].x + m[1] * v[k].y + m[2] * v[k].z + m[3] * v[k].w. In VFP: NEON cannot round toward zero */
-#define COL2(op, m0, m1, m2, m3, a, b) \
-    op " s20, " m0 ", " a "\n" op " s21, " m1 ", " a "\n" op " s22, " m2 ", " a "\n" op " s23, " m3 ", " a "\n" \
-    op " s28, " m0 ", " b "\n" op " s29, " m1 ", " b "\n" op " s30, " m2 ", " b "\n" op " s31, " m3 ", " b "\n"
-#define PAIR \
-    "vldmia %[v]!, {s16-s19}\n" "vldmia %[v]!, {s24-s27}\n" \
-    COL2("vmul.f32", "s0", "s1", "s2", "s3", "s16", "s24") COL2("vmla.f32", "s4", "s5", "s6", "s7", "s17", "s25") \
-    COL2("vmla.f32", "s8", "s9", "s10", "s11", "s18", "s26") COL2("vmla.f32", "s12", "s13", "s14", "s15", "s19", "s27") \
-    "vstmia %[o]!, {s20-s23}\n" "vstmia %[o]!, {s28-s31}\n"
-static inline void product(float (*out)[4], const void *m, const void *v)
-{
-    __asm__ volatile("vldmia %[m], {s0-s15}\n" PAIR PAIR : [o] "+r"(out), [v] "+r"(v) : [m] "r"(m)
-        : "memory", "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "d8", "d9", "d10", "d11", "d12", "d13", "d14", "d15");
-}
-static inline int all_finite(const void *p, int n)           /* n times four numbers, none with exponent 255 */
-{
-    uint32x4_t m = vdupq_n_u32(0);
-    for (int i = 0; i < n; i++) m = vmaxq_u32(m, vshlq_n_u32(vld1q_u32((const uint32_t *)p + 4 * i), 1));
-    uint32x2_t a = vpmax_u32(vget_low_u32(m), vget_high_u32(m));
-    return vget_lane_u32(vpmax_u32(a, a), 0) < 0xFF000000u;
-}
 typedef float32x4_t V4;
 #define LD(p) vld1q_f32(p)
 #define MLA(to, v, by, lane) vmlaq_lane_f32(to, v, (lane) < 2 ? vget_low_f32(by) : vget_high_f32(by), (lane) & 1)
@@ -65,21 +45,6 @@ typedef float32x4_t V4;
 #define TIMES(a, x) vmulq_n_f32(a, x)
 #define LAST3(p) vextq_f32(vld1q_f32((p) + 2), vld1q_f32((p) + 2), 1)          /* p[3..5], and one more */
 #else
-static void product(float (*out)[4], const void *mm, const void *vv)
-{
-    float m[4][4], v[4][4];
-    memcpy(m, mm, 64); memcpy(v, vv, 64);
-    for (int k = 0; k < 4; k++) for (int i = 0; i < 4; i++) {
-        float s = m[0][i] * v[k][0];
-        s = s + m[1][i] * v[k][1]; s = s + m[2][i] * v[k][2]; s = s + m[3][i] * v[k][3];
-        out[k][i] = s;
-    }
-}
-static int all_finite(const void *p, int n)
-{
-    for (int i = 0; i < 4 * n; i++) if (w(p, 4 * i) << 1 >= 0xFF000000u) return 0;
-    return 1;
-}
 typedef struct { float f[4]; } V4;
 #define EACH(e) ({ V4 r_; for (int i = 0; i < 4; i++) r_.f[i] = (e); r_; })
 static inline V4 LD(const float *p) { V4 r; memcpy(&r, p, 16); return r; }
@@ -203,10 +168,12 @@ static Exact exact(const Kind *k, const float *world, const float *a)
 }
 #endif
 
-static int out_of_view(uint8_t *n, const float *world, const uint8_t *shape, Kind *k)     /* 1: it is, and all is noted; 0: ask the original */
+#define OPEN 0x004DBB08u                                 /* parts so far in this packet: 0, 1, more */
+static int out_of_view(uint8_t *n, const float *world, const uint8_t *shape, Kind *k, int loose)     /* 1: it is, and all is noted; 0: ask the original */
 {
     const float *box = (const float *)(shape + BOX);
     uint32x2_t r = look(k, world, box);
+    if (!is_kind(r) && loose && gw(OPEN)) return 0;      /* its own turn, as each falling piece has: visible() finds out at once */
     Exact x = exact(k, world, box);
     if (!is_kind(r)) {
         if (!V.fine || !memcmp(k->row, world, 48) || !all_finite(world, 3)) return 0;
@@ -232,6 +199,130 @@ static void original(R5900Ctx *c, uint32_t a, uint8_t *n, const uint8_t *now)   
     c->r[4].d[0] = SX32(a);
     GUEST_FN(zoeParts)(c);
     pw(n, NEXT, next); pw(n, CHILD, child);
+}
+
+/* A part that may be in view, all of it: the exact test, its light, its head in the drawing packet. The original does this with some fifteen small
+ * functions, a stack and a check of every address, about 17,000 cycles a part; when a building comes down 660 parts a frame are drawn.
+ * 0: ask the original (the first part of an object also opens the packet). n + WORLD holds its matrix */
+enum { MIDDLE = 128, ALTERED = 168, SLOT = 172, TURNED = 184 };
+enum { LATER = 1, NO_LIGHT = 0x40 };
+#define PACKET 0x004DBB10u                               /* what is being written, in the scratchpad */
+#define CAMERA 0x004DBB14u
+#define LIGHTS 0x004A79C4u                               /* a list */
+#define LIGHT_NOW 0x004A7AA8u                            /* four places, the first is used */
+#define PROGRAMS 0x004A7920u                             /* VU1 programs: by light, then clipped or not */
+#define QUEUES 0x004A946Cu
+int zoe_vu0(R5900Ctx *c, uint32_t addr);                 /* one routine of the VU0 program */
+void HLE_CALL(zoeSprFlush)(R5900Ctx *c);
+
+static uint32_t light_for(R5900Ctx *c, const uint8_t *n)     /* the first light that reaches it */
+{
+    const uint8_t *mid = n + MIDDLE;
+    const int fine = all_finite((const float *)mid, 1);
+    uint32_t l = gw(LIGHTS), found = 0;
+    for (; l; l = w(at(l), 52)) {
+        const uint8_t *p = at(l);
+        if (!(p[57] & 2)) continue;
+        uint32_t dist;
+        if (fine && all_finite((const float *)p, 1)) {
+            const float x = f(mid, 0) - f(p, 0), y = f(mid, 4) - f(p, 4), z = f(mid, 8) - f(p, 8);
+            const float xx = x * x, yy = y * y, zz = z * z;
+            const float s = (xx + yy) + zz;
+            dist = f2u(s);
+        } else {
+            memcpy(&c->vu0.vf[4], mid, 16); memcpy(&c->vu0.vf[5], p, 16);
+            zoe_vu0(c, 0xD60);
+            dist = c->vu0.vf[6].w[0];
+        }
+        uint32_t r = fpu_add(w(mid, 12), w(p, 36));
+        r = fpu_mul(r, r);
+        if (F(dist) < F(r)) { found = l; break; }
+    }
+    sw_(LIGHT_NOW, found);
+    for (int i = 1; i < 4; i++) sw_(LIGHT_NOW + 4 * i, 0);
+    return found;
+}
+
+static int visible(R5900Ctx *c, uint32_t a, uint8_t *n, const uint8_t *shape)
+{
+    HLE_FID_SCOPE(9);
+    if (!gw(OPEN)) return 0;
+    R5900Reg128 *const vf = c->vu0.vf;
+    memcpy(&vf[28], n + WORLD, 64);
+    zoe_vu0(c, 0x990);                                   /* VF24-27: from the part to the picture */
+    memcpy(&vf[1], hle_spr + 0x100, 16);
+    memcpy(&vf[4], shape + BOX, 12); vf[4].w[3] = 0;
+    memcpy(&vf[5], shape + BOX + 12, 12); vf[5].w[3] = 0;
+    zoe_vu0(c, 0xAD8);                                   /* the eight corners, six bits each: beyond which edge */
+    const uint32_t *vi = c->vu0.vi;
+    uint32_t some = vi[2] | vi[3] | vi[18], all = vi[2] & vi[3] & (vi[18] >> 12) & vi[18] & 0xFFF;
+    all &= all >> 6;
+    const uint32_t near_i = fpu_cvt_w(vf[3].w[3]), flags = h(n, FLAGS);
+    pw(n, DEPTH, fpu_cvt_w(fpu_add(vf[6].w[3], vf[7].w[3])));
+    const int far = V.far < near_i;
+    n[FAR] = (uint8_t)far;
+    uint32_t result = (far ? !(flags & (NOT_NEAR | FAR_TOO)) : (flags & NOT_NEAR) != 0) ? 2 : !some ? 0 : (all & 63) ? 2 : 1;
+    n[RESULT] = (uint8_t)result; n[RESULT + 1] = 0;
+    if (result == 2) return 1;
+    if ((flags & LATER) && !far) {                       /* drawn later, sorted by depth */
+        uint32_t q = gw(QUEUES) + 832 + 4 * (w(n, DEPTH) & 63);
+        pw(n, SLOT, gw(q));
+        sw_(q, a);
+        return 1;
+    }
+    uint8_t *o = at(gw(PACKET)), *cam = at(gw(CAMERA));
+    if (gw(OPEN) == 1) {
+        sw_(OPEN, 2);
+        pw(o, 0, 0x10000009u); pw(o, 8, 0x01000101u); pw(o, 12, 0x6C090000u);
+    }
+    pw(o, 28, (uint32_t)(int32_t)(int16_t)flags);
+    if (flags & HAS_WORLD) memcpy(&vf[8], at(w(n, TURNED)), 64);
+    else {                                               /* the matrix the other way round */
+        memcpy(&vf[11], n + WORLD + 48, 16);
+        zoe_vu0(c, 0xCD0);
+        for (int i = 0; i < 3; i++) {
+            for (int k = 0; k < 3; k++) vf[8 + i].w[k] = w(n + WORLD, 16 * k + 4 * i);
+            vf[8 + i].w[3] = vf[8 + i].w[2];
+        }
+        zoe_vu0(c, 0xCE0);
+    }
+    const uint32_t light = (flags & NO_LIGHT) || far ? 0 : light_for(c, n), kind = light ? 2 : 1;
+    memcpy(&vf[15], cam + 288, 16);
+    if (light) {
+        const uint8_t *l = at(light);
+        memcpy(&vf[12], l, 16); memcpy(&vf[13], l + 32, 16);
+        zoe_vu0(c, 0xCF8);
+        memcpy(cam + 64, l + 16, 16);
+        memcpy(o + 96, &vf[12], 48);
+    } else zoe_vu0(c, 0xD40);
+    memcpy(o + 128, &vf[15], 16);
+    memcpy(o + 144, cam + 272, 16);
+    if (result != 1) zoe_vu0(c, 0x910);                  /* wholly in view: the VU1 program that does not cut */
+    pw(o, 16, gw(PROGRAMS + 8 * kind + (result == 1 ? 4 : 0)));
+    memcpy(o + 32, &vf[24], 64);
+    uint32_t to = gw(PACKET) + 160, used = 0;
+    if (light) {
+        pw(o, 160, 0x10000001u); pw(o, 168, 0x01000101u); pw(o, 172, 0x6C010009u);
+        memcpy(o + 176, cam + 64, 16);
+        to += 32; used = 2;
+    }
+    uint32_t obj = w(n, ALTERED);
+    if (obj) {                                           /* the game's own additions for this part */
+        uint32_t t = w(at(obj), 4);
+        c->r[4].d[0] = SX32(obj + (uint32_t)(int32_t)(int16_t)h(at(t), 16)); c->r[5].d[0] = SX32(to); c->r[6].d[0] = SX32(a);
+        rc_dispatch(c, w(at(t), 20));
+        const uint32_t q = (uint32_t)c->r[2].d[0];
+        obj = w(n, ALTERED); t = w(at(obj), 4);
+        to += q << 4; used += q;
+        c->r[4].d[0] = SX32(obj + (uint32_t)(int32_t)(int16_t)h(at(t), 8)); c->r[5].d[0] = SX32(gw(PACKET) + 16); c->r[6].d[0] = SX32(a);
+        rc_dispatch(c, w(at(t), 12));
+    }
+    uint8_t *e = at(to);
+    pw(e, 0, 0x50000000u); pw(e, 4, w(at(w(n, SHAPE)), 104)); pw(e, 8, 0x14000015u); pw(e, 12, 0x14000000u);
+    c->r[4].d[0] = SX32(used + 11);
+    HLE_CALL(zoeSprFlush)(c);
+    sw_(PACKET, (uint32_t)c->r[2].d[0]);
+    return 1;
 }
 
 /* Going from part to part waits for the memory each time: where the next one is stands in this one. The city's tree is the same every frame,
@@ -280,7 +371,7 @@ static int again(R5900Ctx *c, uint32_t first, const uint8_t *now)
         if (i + 4 < n) { const struct Seen *s = &seen[full[i + 4]]; const uint8_t *p = at(s->part); __builtin_prefetch(p + WORLD); __builtin_prefetch(p + WORLD + 32); __builtin_prefetch(at(s->shape) + BOX); }
         const struct Seen *s = &seen[full[i]];
         uint8_t *p = at(s->part);
-        if (!out_of_view(p, (const float *)(p + WORLD), at(s->shape), &kind[of[full[i]]])) original(c, s->part, p, now);
+        if (!out_of_view(p, (const float *)(p + WORLD), at(s->shape), &kind[of[full[i]]], 0) && !visible(c, s->part, p, at(s->shape))) original(c, s->part, p, now);
     }
     return 1;
 }
@@ -313,13 +404,14 @@ static void walk(R5900Ctx *c, uint32_t first, const uint8_t *now, uint32_t to)  
             whole = all_finite(now, 4) && all_finite(n + OWN, 4);
             if (whole) { product(m, now, n + OWN); memcpy(n + WORLD, m, 64); }
         }
-        if (!whole || (!empty && !out_of_view(n, (const float *)(n + WORLD), shape, &last))) original(c, a, n, now);
+        if (!whole || (!empty && !out_of_view(n, (const float *)(n + WORLD), shape, &last, 1) && !visible(c, a, n, shape))) original(c, a, n, now);
         if (child) walk(c, child, n + WORLD, k);
     }
 }
 
 HLE_FN(zoeParts)
 {
+    HLE_FID_SCOPE(10);
     uint32_t now[16];
     const uint8_t *k = hle_spr + 0x100;
     memcpy(now, &c->vu0.vf[28], 64);

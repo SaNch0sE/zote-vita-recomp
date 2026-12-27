@@ -267,3 +267,7 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
   the Tempest fight, a building falls down (`--stage 1b42 --snd 1 --draw 2`), passes 3345-3409, `--skip 0` / with it: 67 / 96 % of full speed, 30.0 / 20.7 ms a pass, at most
   641 / 72 ms behind. It makes nothing faster: about 30 pictures a second are drawn there, as before. A game in time is not touched: memory hashes of 116 states on the PC are the same.
   `--late N` tells every Nth pass that it is late, for tests on the PC
+- When a building breaks its pieces are drawn one by one: 290 to 660 models a pass, and core 0 went from 18 to 28 ms. The whole path of a part in the picture (0x450308: exact box
+  test, light, packet head) is native now, passes 3345-3409, core 0's own work: 28.2 to 27.1 ms. The matrix product (0x45CE20) and the places of loose pieces
+  (0x453560, 0x4532B8) too, and a loose piece goes to the exact test at once: 27.1 to 26.4. The pass only became 0.5 ms shorter (30.5 to 30.0), core 0 waits for core 1 there.
+  The product must leave its copy below the stack pointer as the original does: callers copy an unset fourth number from there into memory that stays
