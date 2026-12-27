@@ -956,6 +956,11 @@ int gxvi_tex(int h, SceGxmTexture *t)
 	G.tex[h].last_frame = G.frame;
 	return 0;
 }
+int gxvi_depth_tex(SceGxmTexture *t)
+{
+	if (G.msaa != SCE_GXM_MULTISAMPLE_NONE) return -1;
+	return sceGxmTextureInitTiled(t, G.depth.base, SCE_GXM_TEXTURE_FORMAT_X8U24_SD, W, H, 0);
+}
 const uint16_t *gxvi_seq_idx(void) { return (const uint16_t *)G.idx.base; }
 void *gxvi_arena_base(void) { return G.arena.base; }
 void *gxvi_frame_alloc(unsigned bytes, unsigned *off)

@@ -228,6 +228,12 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
 - The bars' rows that are not whole tiles get the nearest depth first: 11.8, 14.3 and 20.1 ms
 - The rim of the smoke texture, 30 % of it, has alpha 0: squares that show a whole texture are drawn as an outline of eight corners, found
   once for each texture and palette (80 % of the square): 14.3 and 20.1 to 13.6-14.0 and 19.0 ms. Up to 1 % of the pixels differ, by 1 or 2 of 255
+- Fire and smoke close to the eye, passes 3256-3300 of the scene after the Tempest fight (`--stage 1b42 --script 3000:354`): 47 ms with 280 draws. They covered the
+  screen up to 88 times, 66 of it one smoke texture of 64x64. A run of such effects is now held back until it ends; if it covers more than 30 screens it goes into a
+  picture of 480x272 (about what the PS2 drew), tested against a copy of the depth so far, and that is laid over the frame once. Colour is kept multiplied by alpha
+  and alpha is what is covered, so the layers come to the same: four pictures differ by 0.8-1.0 of 255 on average, 0.5 % of the pixels by more than 16, edges and thin
+  arcs. Passes 3251-3500: 95 % 43.1 to 20.7 ms, average 20.1 to 18.3, median 16.9 to 18.2: storing the depth and one more scene cost about 1.5 ms, so runs below 30 screens
+  stay as they were. `--small N` sets that number, 0 turns it off
 - No gain, removed again: textures in the GPU's own (swizzled) order
 - Smoke outside was brighter than on the PS2. The GS cuts texture alpha * colour alpha / 128 to a whole number, and then what it adds to the picture; the GPU
   keeps the fractions, and up to 29 layers of smoke add them up. Draws with an alpha under 64 now get 1/128 less (`FAINT`). Pass 11366, mean blue: 65.5 before, 63.1

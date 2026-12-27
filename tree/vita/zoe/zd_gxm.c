@@ -229,7 +229,7 @@ static Vs *vertex_program(unsigned key)
 static struct { int tried; const SceGxmProgram *gxp; SceGxmShaderPatcherId id; const SceGxmProgramParameter *fog, *test; unsigned unit; } fss[128];
 static struct { uint32_t key; SceGxmFragmentProgram *fp; } fps[512];
 static unsigned nfp;
-enum { B_NONE, B_LERP, B_ADD, B_ADD_DEST, B_SUB, B_SCALE, B_MASKED };
+enum { B_NONE, B_LERP, B_ADD, B_ADD_DEST, B_SUB, B_SCALE, B_MASKED, B_LERP_SMALL, B_ADD_SMALL };
 static SceGxmFragmentProgram *fragment_program(unsigned fk, unsigned blend, unsigned mask, unsigned vkey)
 {
     uint32_t key = fk | blend << 7 | mask << 11 | vkey << 13 | 1u << 31;
@@ -253,16 +253,19 @@ static SceGxmFragmentProgram *fragment_program(unsigned fk, unsigned blend, unsi
     }
     SceGxmFragmentProgram *fp = NULL;
     if (fss[fk].gxp) {
-        static const uint8_t F[7][3] = {
+        static const uint8_t F[9][3] = {
             {SCE_GXM_BLEND_FACTOR_ONE, SCE_GXM_BLEND_FACTOR_ZERO, SCE_GXM_BLEND_FUNC_ADD}, {SCE_GXM_BLEND_FACTOR_SRC_ALPHA, SCE_GXM_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, SCE_GXM_BLEND_FUNC_ADD},
             {SCE_GXM_BLEND_FACTOR_SRC_ALPHA, SCE_GXM_BLEND_FACTOR_ONE, SCE_GXM_BLEND_FUNC_ADD}, {SCE_GXM_BLEND_FACTOR_DST_ALPHA, SCE_GXM_BLEND_FACTOR_ONE, SCE_GXM_BLEND_FUNC_ADD},
             {SCE_GXM_BLEND_FACTOR_SRC_ALPHA, SCE_GXM_BLEND_FACTOR_ONE, SCE_GXM_BLEND_FUNC_REVERSE_SUBTRACT}, {SCE_GXM_BLEND_FACTOR_SRC_ALPHA, SCE_GXM_BLEND_FACTOR_ZERO, SCE_GXM_BLEND_FUNC_ADD},
-            {SCE_GXM_BLEND_FACTOR_ZERO, SCE_GXM_BLEND_FACTOR_ONE, SCE_GXM_BLEND_FUNC_ADD}};
+            {SCE_GXM_BLEND_FACTOR_ZERO, SCE_GXM_BLEND_FACTOR_ONE, SCE_GXM_BLEND_FUNC_ADD},
+            {SCE_GXM_BLEND_FACTOR_SRC_ALPHA, SCE_GXM_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, SCE_GXM_BLEND_FUNC_ADD}, {SCE_GXM_BLEND_FACTOR_SRC_ALPHA, SCE_GXM_BLEND_FACTOR_ONE, SCE_GXM_BLEND_FUNC_ADD}};
         SceGxmBlendInfo bi;
         memset(&bi, 0, sizeof bi);
         bi.colorMask = mask == 0 ? SCE_GXM_COLOR_MASK_NONE : mask == 1 ? SCE_GXM_COLOR_MASK_R | SCE_GXM_COLOR_MASK_G | SCE_GXM_COLOR_MASK_B : mask == 2 ? SCE_GXM_COLOR_MASK_A : SCE_GXM_COLOR_MASK_ALL;
         bi.colorSrc = F[blend][0]; bi.colorDst = F[blend][1]; bi.colorFunc = F[blend][2];
         bi.alphaSrc = SCE_GXM_BLEND_FACTOR_ONE; bi.alphaDst = SCE_GXM_BLEND_FACTOR_ZERO; bi.alphaFunc = SCE_GXM_BLEND_FUNC_ADD;
+        if (blend == B_LERP_SMALL) bi.alphaDst = SCE_GXM_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;      /* the small picture's alpha: how much of what is behind is covered */
+        if (blend == B_ADD_SMALL) { bi.alphaSrc = SCE_GXM_BLEND_FACTOR_ZERO; bi.alphaDst = SCE_GXM_BLEND_FACTOR_ONE; }
         int r = sceGxmShaderPatcherCreateFragmentProgram(gxvi_patcher(), fss[fk].id, SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4, SCE_GXM_MULTISAMPLE_NONE,
             blend == B_NONE && mask == 3 ? NULL : &bi, vss[vkey].gxp, &fp);
         if (r < 0) { LOG("zd_gxm: fragment program %x: %08x\n", key, (unsigned)r); fp = NULL; }
@@ -426,6 +429,7 @@ _Static_assert(sizeof(Cmd) == 64, "Cmd");
 enum { CMD_CLIP_OFF, CMD_CLIP, CMD_DONE };               /* CMD_CLIP: the rows from tex to zfunc are drawn */
 #define NCMD 1024
 static Cmd ring[NCMD] __attribute__((aligned(64)));
+static struct { SceGxmFragmentProgram *fp; float area; } ring_small[NCMD];      /* what may go into the small picture: the program for it, and how many times it covers the screen */
 static struct { uint32_t own, told; int open; } to2 __attribute__((aligned(64)));      /* core 1's: the next place; open: a draw is there that may still grow */
 static volatile uint32_t ring_in __attribute__((aligned(64))), ring_out __attribute__((aligned(64)));
 static volatile int ring_asleep __attribute__((aligned(64))), ring_quit;
@@ -660,15 +664,139 @@ static void bars_look(const ZdVertF *v, uint32_t n)       /* in clip space, quad
     if (found && bars.on) bars_clip(0);
 }
 
+/* Fire and smoke close to the eye cover the picture up to 90 times over, half a millisecond of the GPU for each. Such a run of effects goes
+ * into a picture of half the size (about the size the PS2 drew), tested against the depth there is so far, and that is laid over the frame
+ * once: its colour is what the layers add, its alpha how much they cover, which comes to the same. A run is held back until it ends, so it
+ * is known how much it covers; one below small.from is drawn as ever. */
+enum { SW = 480, SH = 272, NHELD = 256 };
+static struct { float from, most; int tex, kept, used; SceGxmFragmentProgram *depth, *over; ZdVertF *quad; unsigned frames; float peak; } small = {.from = 30};     /* kept: this frame's depth is stored */
+static struct { Cmd c; SceGxmFragmentProgram *fp; } held_cmds[NHELD];
+static uint32_t nheld;
+static float held_area;
+static struct { int on; unsigned from, to; } clip_now;
+static void clip_to(int half)
+{
+    if (!clip_now.on) sceGxmSetRegionClip(gxvi_ctx(), SCE_GXM_REGION_CLIP_NONE, 0, 0, half ? SW - 1 : 959, half ? SH - 1 : 543);
+    else if (half) sceGxmSetRegionClip(gxvi_ctx(), SCE_GXM_REGION_CLIP_OUTSIDE, 0, clip_now.from / 2 & ~31u, SW - 1, ((clip_now.to + 1) / 2 + 31 & ~31u) - 1);
+    else sceGxmSetRegionClip(gxvi_ctx(), SCE_GXM_REGION_CLIP_OUTSIDE, 0, clip_now.from, 959, clip_now.to);
+}
+static void whole_picture(SceGxmFragmentProgram *fp, const SceGxmTexture *t, int depth)
+{
+    SceGxmContext *ctx = gxvi_ctx();
+    sceGxmSetVertexProgram(ctx, vss[VS_PLACED].vp);
+    sceGxmSetFragmentProgram(ctx, fp);
+    sceGxmSetFragmentTexture(ctx, 0, t);
+    sceGxmSetFrontDepthFunc(ctx, SCE_GXM_DEPTH_FUNC_ALWAYS);
+    sceGxmSetFrontDepthWriteEnable(ctx, depth ? SCE_GXM_DEPTH_WRITE_ENABLED : SCE_GXM_DEPTH_WRITE_DISABLED);
+    sceGxmSetCullMode(ctx, SCE_GXM_CULL_NONE);
+    sceGxmSetFrontPolygonMode(ctx, SCE_GXM_POLYGON_MODE_TRIANGLE_FILL);
+    sceGxmSetVertexStream(ctx, 0, small.quad);
+    sceGxmDraw(ctx, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, small.quad + 4, 6);
+    C.valid = 0;
+}
+static int small_begin(void)
+{
+    SceGxmTexture t;
+    if (gxvi_depth_tex(&t) < 0) return 0;
+    flush();
+    if (gxv_rt_begin(small.tex, 0, 0) < 0) { sceGxmSetViewport(gxvi_ctx(), 480, 480, 272, -272, 1, -1); clip_to(0); C.valid = 0; return 0; }
+    sceGxmSetViewport(gxvi_ctx(), SW / 2, SW / 2, SH / 2, -(SH / 2), 1, -1);
+    clip_to(1);
+    whole_picture(small.depth, &t, 1);
+    return 1;
+}
+static void small_end(void)
+{
+    SceGxmTexture t;
+    flush();
+    gxv_rt_end();
+    sceGxmSetViewport(gxvi_ctx(), 480, 480, 272, -272, 1, -1);
+    clip_to(0);
+    if (gxvi_tex(small.tex, &t) < 0) return;
+    sceGxmTextureSetMinFilter(&t, SCE_GXM_TEXTURE_FILTER_LINEAR); sceGxmTextureSetMagFilter(&t, SCE_GXM_TEXTURE_FILTER_LINEAR);
+    sceGxmTextureSetUAddrMode(&t, SCE_GXM_TEXTURE_ADDR_CLAMP); sceGxmTextureSetVAddrMode(&t, SCE_GXM_TEXTURE_ADDR_CLAMP);
+    whole_picture(small.over, &t, 0);
+}
+static void small_init(void)
+{
+    static const char DEPTH_FS[] = "void main(float2 uv : TEXCOORD0, uniform sampler2D tex : TEXUNIT0, out float4 c : COLOR, out float d : DEPTH) { c = float4(0.0); d = tex2D(tex, uv).r; }\n";
+    static const char OVER_FS[] = "half4 main(float2 uv : TEXCOORD0, uniform sampler2D tex : TEXUNIT0) : COLOR { return tex2D(tex, uv); }\n";
+    if (small.from <= 0 || !vertex_program(VS_PLACED)) { small.from = 0; return; }
+    SceGxmBlendInfo bi = {.colorMask = SCE_GXM_COLOR_MASK_R | SCE_GXM_COLOR_MASK_G | SCE_GXM_COLOR_MASK_B, .colorFunc = SCE_GXM_BLEND_FUNC_ADD, .alphaFunc = SCE_GXM_BLEND_FUNC_ADD,
+        .colorSrc = SCE_GXM_BLEND_FACTOR_ONE, .colorDst = SCE_GXM_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, .alphaSrc = SCE_GXM_BLEND_FACTOR_ONE, .alphaDst = SCE_GXM_BLEND_FACTOR_ZERO};
+    for (int i = 0; i < 2; i++) {
+        const SceGxmProgram *g = program(i ? "over" : "depth", "", 0, i ? OVER_FS : DEPTH_FS);
+        SceGxmShaderPatcherId id;
+        if (!g || sceGxmShaderPatcherRegisterProgram(gxvi_patcher(), g, &id) < 0 || sceGxmShaderPatcherCreateFragmentProgram(gxvi_patcher(), id, SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4, SCE_GXM_MULTISAMPLE_NONE,
+            i ? &bi : NULL, vss[VS_PLACED].gxp, i ? &small.over : &small.depth) < 0) { LOG("zd_gxm: no small picture: program %d\n", i); small.from = 0; return; }
+    }
+    small.tex = gxv_rt_create(SW, SH, GXV_RT_DEPTH);
+    if (small.tex <= 0) { LOG("zd_gxm: no small picture: %d\n", small.tex); small.from = 0; return; }
+    static const uint16_t QI[6] = {0, 1, 2, 2, 1, 3};
+    for (int i = 0; i < 4; i++) small.quad[i] = (ZdVertF){.p = {i & 1 ? 1 : -1, i & 2 ? -1 : 1, 0}, .uv = {(float)(i & 1), (float)(i >> 1), 1}};
+    memcpy(small.quad + 4, QI, sizeof QI);
+}
+static float covers(const ZdVertF *v, const uint16_t *idx, uint32_t n)         /* corners in clip space: how many screens the triangles come to */
+{
+    float sum = 0;
+    for (; n >= 3; n -= 3, idx += 3) {
+        float a[2][8][2], q[3] = {v[idx[0]].uv[2], v[idx[1]].uv[2], v[idx[2]].uv[2]};
+        if (q[0] <= 0 || q[1] <= 0 || q[2] <= 0) { sum += 2; continue; }       /* partly behind the eye: a guess */
+        int k = 3, w = 0, out = 0;
+        for (int i = 0; i < 3; i++) for (int j = 0; j < 2; j++) { float x = a[0][i][j] = v[idx[i]].p[j] / q[i]; out |= (x > 1) << j | (x < -1) << (2 + j); }
+        for (int e = 0; e < 4 && k; e++) {
+            if (!(out >> e & 1)) continue;
+            int j = e & 1, m = 0;
+            float s = e < 2 ? 1 : -1;
+            for (int i = 0; i < k; i++) {
+                const float *b = a[w][i], *c = a[w][i + 1 < k ? i + 1 : 0];
+                float db = 1 - s * b[j], dc = 1 - s * c[j];
+                if (db >= 0) { a[!w][m][0] = b[0]; a[!w][m++][1] = b[1]; }
+                if ((db >= 0) != (dc >= 0)) { float t = db / (db - dc); a[!w][m][0] = b[0] + (c[0] - b[0]) * t; a[!w][m++][1] = b[1] + (c[1] - b[1]) * t; }
+            }
+            k = m; w = !w;
+        }
+        float two = 0;
+        for (int i = 1; i + 1 < k; i++) two += (a[w][i][0] - a[w][0][0]) * (a[w][i + 1][1] - a[w][0][1]) - (a[w][i][1] - a[w][0][1]) * (a[w][i + 1][0] - a[w][0][0]);
+        sum += fabsf(two);
+    }
+    return sum / 8;                                      /* the screen is 2 x 2 */
+}
+static void tell_now(const Cmd *c);
+static void settle(void)                                 /* the run held back has ended */
+{
+    if (!nheld) return;
+    uint32_t n = nheld;
+    float area = held_area;
+    nheld = 0; held_area = 0;
+    if (area > small.most) small.most = area;
+    int go = area >= small.from && small.kept && small.used < 2 && small_begin();
+    for (uint32_t i = 0; i < n; i++) {
+        if (go) held_cmds[i].c.fp = held_cmds[i].fp;
+        tell_now(&held_cmds[i].c);
+    }
+    if (go) { small_end(); small.used++; small.frames++; }
+}
 static void tell(const Cmd *c)                           /* core 2, or core 1 with --split 0 */
+{
+    uint32_t i = (uint32_t)(c - ring);
+    if (c->fp && ring_small[i].fp) {
+        if (nheld == NHELD) settle();
+        held_cmds[nheld].c = *c; held_cmds[nheld++].fp = ring_small[i].fp;
+        held_area += ring_small[i].area;
+        return;
+    }
+    settle();
+    tell_now(c);
+}
+static void tell_now(const Cmd *c)
 {
     SceGxmContext *ctx = gxvi_ctx();
     const Cmd *o = &C.c;
     if (!c->fp) {
         flush();
         if (c->n == CMD_DONE) C.valid = 0;
-        else if (c->n == CMD_CLIP) sceGxmSetRegionClip(ctx, SCE_GXM_REGION_CLIP_OUTSIDE, 0, (unsigned)c->tex, 959, (unsigned)c->zfunc);
-        else sceGxmSetRegionClip(ctx, SCE_GXM_REGION_CLIP_NONE, 0, 0, 959, 543);
+        else { clip_now.on = c->n == CMD_CLIP; clip_now.from = (unsigned)c->tex; clip_now.to = (unsigned)c->zfunc; clip_to(0); }
         return;
     }
     int all = !C.valid, fp = all || o->fp != c->fp, vp = all || o->vp != c->vp, par = fp || o->fog != c->fog || memcmp(o->test, c->test, sizeof c->test),
@@ -737,6 +865,10 @@ static void one_pass(const ZdDraw *d, Vs *v, unsigned vkey, int tex, const Pal *
     Cmd *c = next_cmd();
     c->fp = fp; c->vp = v->vp; c->pal = pal; c->ub = vkey == VS_PLACED ? NULL : UK.at; c->n = d->nidx;
     c->tex = p->fk & 1 ? tex : 0; c->zfunc = p->zfunc; c->fog = (uint32_t)d->fogcol & 0xFFFFFF; memcpy(c->test, p->test, sizeof c->test);
+    uint32_t at = to2.own % NCMD;
+    ring_small[at].fp = small.from > 0 && d->kind == ZD_FLAT_CLIP && vkey == VS_PLACED && !d->lines && !p->zwrite && (p->mask & 1) && (p->blend == B_LERP || p->blend == B_ADD) ?
+        fragment_program(p->fk, p->blend == B_LERP ? B_LERP_SMALL : B_ADD_SMALL, 3, vkey) : NULL;
+    if (ring_small[at].fp) ring_small[at].area = covers(verts, idx, d->nidx);
     c->fk = (uint8_t)p->fk; c->tmode = (uint8_t)((d->clamp & 15) | (d->tex1 >> 5 & 1) << 4); c->zwrite = (uint8_t)p->zwrite; c->cull = d->cull ? 1 : 0; c->lines = d->lines;
     if (d->fixed) { c->verts = verts; c->idx = idx; AT(ZD_AT_DRAW); return; }
     AT(ZD_AT_COPY);
@@ -1172,7 +1304,9 @@ static void lay_sprites(const ZdDraw *d, const Found *f, const ZdSprite *s, uint
         }
         const uint16_t *from = QI;
         uint32_t nv = outlined ? (uint32_t)outlined->use : 4, ni = outlined ? outline_n(outlined, &from) : 6;
-        memcpy(arena + at_v, outlined ? cut(outlined, o) : o, nv * sizeof *o);
+        const ZdVertF *shape = outlined ? cut(outlined, o) : o;
+        memcpy(arena + at_v, shape, nv * sizeof *o);
+        if (ring_small[to2.own % NCMD].fp) ring_small[to2.own % NCMD].area += covers(shape, from, ni);
         uint16_t *x = (uint16_t *)(void *)(arena + at_i);
         for (uint32_t i = 0; i < ni; i++) x[i] = (uint16_t)(from[i] + D.verts);
         at_v += nv * (uint32_t)sizeof *o; at_i += 2 * ni; D.verts += nv; ring[to2.own % NCMD].n += ni;
@@ -1425,6 +1559,10 @@ static void load_picture(void)
 static void begin(void)
 {
     if (with_sampler) look_at_frame();
+    small.kept = small.from > 0 && small.most >= .66f * small.from;       /* storing the depth costs a little: only when the last frame came near */
+    if (small.most > small.peak) small.peak = small.most;
+    small.most = 0; small.used = 0; clip_now.on = 0;
+    gxv_rt_keep_depth(small.kept);
     if (gxv_frame_begin() < 0) return;
     S.frames++;
     sceGxmSetViewport(gxvi_ctx(), 480, 480, 272, -272, 1, -1);
@@ -1490,17 +1628,19 @@ static int draw_thread(SceSize n, void *a)
     cfg.debug = GXV_DBG_NO_VSYNC | (only_gpu ? GXV_DBG_FINISH : 0);
     int r = cfg.vp_gxp && cfg.fp_gxp ? gxv_init(&cfg) : -1;
     if (r >= 0) {
-        SceUID u = sceKernelAllocMemBlock("zd_arena", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, 3 * (ARENA + ARENA_I) + sizeof(uint32_t[NPAL][256]), NULL);
+        SceUID u = sceKernelAllocMemBlock("zd_arena", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, 3 * (ARENA + ARENA_I) + sizeof(uint32_t[NPAL][256]) + 4096, NULL);
         void *b = NULL;
         if (u >= 0) sceKernelGetMemBlockBase(u, &b);
-        r = b ? sceGxmMapMemory(b, 3 * (ARENA + ARENA_I) + sizeof(uint32_t[NPAL][256]), SCE_GXM_MEMORY_ATTRIB_READ) : u;
+        r = b ? sceGxmMapMemory(b, 3 * (ARENA + ARENA_I) + sizeof(uint32_t[NPAL][256]) + 4096, SCE_GXM_MEMORY_ATTRIB_READ) : u;
         arena = b;
         pal_mem = (void *)(arena + 3 * (ARENA + ARENA_I));
+        small.quad = (void *)(pal_mem + NPAL);
         u = sceKernelAllocMemBlock("zd_kept", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, KEPT, NULL);
         if (u >= 0 && sceKernelGetMemBlockBase(u, &b) >= 0 && sceGxmMapMemory(b, KEPT, SCE_GXM_MEMORY_ATTRIB_READ) >= 0) kept = b;
         else LOG("zd_gxm: no memory for models: %08x\n", (unsigned)u);
     }
     if (r < 0) { LOG("zd_gxm: no picture: %08x %s\n", (unsigned)r, err); alive = -1; return 0; }
+    small_init();
     if (staged < 0) staged = vita_spare_core() != SCE_KERNEL_CPU_MASK_USER_2;
     if (staged) {
         work_sema = sceKernelCreateSema("zoe_work", 0, 0, 1 << 20, NULL); work_done = sceKernelCreateSema("zoe_work_done", 0, 0, 1, NULL);
@@ -1662,6 +1802,9 @@ static void report(void)
     uz = S.unseen; ez = S.empty; aw = S.away;
     LOG("DRAW   core 0 waits for core 1: %.2f ms per frame\n", (float)(us_held - h0) / 1000.f / (float)f);
     h0 = us_held;
+    static unsigned sf;
+    LOG("DRAW   effects in a small picture: %u times; a run covered the screen %.1f times at most\n", small.frames - sf, small.peak);
+    sf = small.frames; small.peak = 0;
     if (only_gpu) LOG("DRAW   the GPU alone: %.2f ms per frame (core 1 waits for it)\n", PER(us_gpu));
     zb = zd_stats.batches; zv = zd_stats.verts;
     if (with_sampler) {
@@ -1704,6 +1847,7 @@ int zoe_ref_arg(int argc, char **argv, int *i)
     if (!strcmp(argv[*i], "--cull")) { cull = atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--split")) { split = atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--faint")) { faint = atoi(argv[++*i]); return 1; }
+    if (!strcmp(argv[*i], "--small")) { small.from = (float)atof(argv[++*i]); return 1; }      /* 0: never */
     if (!strcmp(argv[*i], "--staged")) { staged = atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--ahead")) { ck_on = atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--models")) { zd_no_models = !atoi(argv[++*i]); return 1; }
