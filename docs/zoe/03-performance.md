@@ -274,3 +274,7 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
 - Fire on buildings did not take the short way of smoke (runs of single sprites): its depth is moved by 20 towards the eye (word 42 of the 0x150 bytes), and only 0 was known there. So in
   passes 3345-3409 most of about 560 sprites a pass were decoded one by one. Now the short way moves the depth, too. The pass 30.0 to 29.4 ms, core 0 waits 0.9 ms less for core 1.
   38 pictures on the PC are the same byte for byte, three on the console but for the numbers of the overlay
+- Texture sheets lie over each other in the GS's memory and are all sent again in every frame (688 KB, 11 transfers in a heavy one). Each pushed others out, so 2600 blocks got new
+  numbers and about 175 at the edges were turned from one order of pixels into the other and back, for the same bytes as in the frame before. Now what a transfer leaves is kept
+  (`again_as_before` in `zoe_draw.c`): the same transfer on the same memory only gets that result. Blocks written in seven frames 1225 to 126; core 1 busy in passes 3251-3500 of the Tempest
+  fight 24.3 to 18.3 ms a frame, a pass while the building falls 28.2 to 27.6. 34 pictures and 30127 textures checked on the PC are the same

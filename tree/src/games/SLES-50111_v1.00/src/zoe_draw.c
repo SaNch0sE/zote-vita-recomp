@@ -257,10 +257,16 @@ static inline uint32_t block_of(int psm, uint32_t bp, uint32_t bw, uint32_t x, u
 static struct { uint32_t at, piece, version; } nothing_new[2048];
 
 /* The same few transfers come in every frame: the blocks they go to, and the state of that memory after the last time. */
-typedef struct { uint32_t place, size, to, ver, state, used; ZdBlocks in; uint16_t at[2048]; } Place;
+typedef struct {
+    uint32_t place, size, to, ver, state, used; ZdBlocks in;
+    uint32_t before, kept, sheet, changed, edges, nedges, room, sums[64];          /* for again_as_before() */
+    uint16_t at[2048];
+} Place;
+static Place places[32];
 static Place *place(const Block *b, uint32_t cols, uint32_t rows)
 {
-    static Place all[32], big;
+    static Place big;
+    Place *const all = places;
     static uint32_t now;
     uint32_t to = tx.bp | tx.bw << 14 | (uint32_t)tx.psm << 20 | 1u << 31, pl = tx.x0 | tx.y0 << 16, size = tx.w | tx.h << 16;
     if (cols * rows > 2048) return &big;
@@ -271,7 +277,7 @@ static Place *place(const Block *b, uint32_t cols, uint32_t rows)
         if (q->used < p->used) p = q;
     }
     p->used = now;
-    p->to = to; p->place = pl; p->size = size; p->ver = p->state = 0;
+    p->to = to; p->place = pl; p->size = size; p->ver = p->state = p->kept = 0;
     p->in.at = block_at(tx.psm, b, tx.bp, tx.bw, tx.x0 - tx.x0 % b->w, tx.y0 - tx.y0 % b->h) & ~31u; p->in.n = 0;
     for (uint32_t y = 0, k = 0; y < rows; y++) for (uint32_t x = 0; x < cols; x++, k++) {
         uint32_t at = block_at(tx.psm, b, tx.bp, tx.bw, tx.x0 - tx.x0 % b->w + x * b->w, tx.y0 - tx.y0 % b->h + y * b->h), n = (at - p->in.at) & 16383;
@@ -279,6 +285,54 @@ static Place *place(const Block *b, uint32_t cols, uint32_t rows)
         if (n > p->in.n) p->in.n = n;
     }
     return p;
+}
+
+/* Sheets that lie over each other push each other out in every frame, 2600 blocks in a heavy one, and all comes out as in the frame before. So what a
+ * transfer leaves is kept: if it is the same one, and the memory was before it as it was before it the last time, then the blocks only get their numbers
+ * again, and those that are more than "in that sheet, there" (at its edges, mostly) their bytes. */
+enum { EDGES = 512, EDGES_OF_ONE = 128 };
+static struct { uint32_t ver; uint16_t k; uint8_t lines, bytes[256]; } edge[EDGES];
+static void keep(Place *pl, uint32_t before, uint32_t in, uint32_t changed, const uint16_t *ks, uint32_t n)
+{
+    static uint32_t taken, since;
+    const uint32_t from = pl->in.at / 32, to = (pl->in.at + pl->in.n) / 32;
+    pl->kept = 0;
+    if (n > EDGES_OF_ONE || to - from >= 64) return;
+    if (n > pl->room) {
+        if (taken + n > EDGES) {                         /* another scene: all anew, but not in every frame */
+            if (frame_no - since < 64) return;
+            for (Place *q = places; q < places + 32; q++) q->kept = q->room = 0;
+            taken = 0; since = frame_no;
+        }
+        pl->edges = taken; pl->room = n; taken += n;
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t at = pl->at[ks[i]];
+        bring(at);
+        edge[pl->edges + i].k = ks[i]; edge[pl->edges + i].ver = zd_block_version[at]; edge[pl->edges + i].lines = lines_of[at];
+        memcpy(edge[pl->edges + i].bytes, zd_gsm + 256 * at, 256);
+    }
+    for (uint32_t i = from; i <= to; i++) pl->sums[i - from] = page_sum[i & 511];
+    pl->nedges = n; pl->before = before; pl->changed = changed; pl->sheet = in; pl->kept = 1;
+}
+static void again_as_before(const Place *pl, const Block *b, uint32_t cols, uint32_t rows, uint32_t ox, uint32_t oy)
+{
+    const uint32_t bits = (uint32_t)bpp(tx.psm), right = b->w * bits / 8, down = b->h * tx.w * bits / 8, end = pl->edges + pl->nedges, from = pl->in.at / 32, to = (pl->in.at + pl->in.n) / 32;
+    uint32_t e = pl->edges, k = 0, line = 0u - (oy * tx.w + ox) * bits / 8;
+    for (uint32_t y = 0; y < rows; y++, line += down) for (uint32_t x = 0, first = line; x < cols; x++, k++, first += right) {
+        const uint32_t at = pl->at[k];
+        if (e < end && edge[e].k == k) {
+            memcpy(zd_gsm + 256 * at, edge[e].bytes, 256);
+            zd_block_version[at] = edge[e].ver; lines_of[at] = edge[e].lines; sheet_of[at] = 0;
+            e++;
+        } else {
+            zd_block_version[at] = (pl->ver + k) * 0x9E3779B1u; lines_of[at] = (uint8_t)(1 + tx.psm); sheet_of[at] = (uint8_t)pl->sheet;
+            sheet_at[at] = first;
+        }
+    }
+    for (uint32_t i = from; i <= to; i++) page_sum[i & 511] = pl->sums[i - from];
+    zd_uploads += pl->changed;
+    zd_stats.again++;
 }
 
 /* a whole transfer in one piece, at any place; 0: not that */
@@ -293,9 +347,13 @@ static int image_blocks(const uint8_t *p, uint32_t n)
     uint32_t cols = (ox + tx.w + b->w - 1) / b->w, rows = (oy + tx.h + b->h - 1) / b->h;
     Place *pl = place(b, cols, rows);
     int listed = cols * rows <= 2048;
-    if (listed && pl->ver == ver && pl->state == zd_state_of(pl->in)) { tx.on = 0; return 1; }       /* it is all there still */
+    const uint32_t before = listed ? zd_state_of(pl->in) : 0;
+    if (listed && pl->ver == ver && pl->state == before) { tx.on = 0; return 1; }       /* it is all there still */
     uint32_t line = tx.w * (uint32_t)bits;
     int in = line & 7 ? 0 : sheet(p, bytes, line / 8, ver);
+    if (listed && pl->kept && pl->ver == ver && pl->before == before && pl->sheet == (uint32_t)in) { again_as_before(pl, b, cols, rows, ox, oy); tx.on = 0; return 1; }
+    static uint16_t slow[2048];                          /* blocks that are more than a place in a sheet */
+    uint32_t nslow = 0;
     uint32_t changed = 0;                                /* the same bytes again, nearly always: then what is known of textures stays true */
     for (uint32_t by = 0; by < oy + tx.h; by += b->h) for (uint32_t bx = 0; bx < ox + tx.w; bx += b->w, k++) {
         uint32_t at = listed ? pl->at[k] : block_at(psm, b, tx.bp, tx.bw, tx.x0 - ox + bx, tx.y0 - oy + by), v = (ver + k) * 0x9E3779B1u;
@@ -303,6 +361,8 @@ static int image_blocks(const uint8_t *p, uint32_t n)
         uint32_t r = ox + tx.w - bx < b->w ? ox + tx.w - bx : b->w, e = oy + tx.h - by < b->h ? oy + tx.h - by : b->h;
         int part = l || t || r < b->w || e < b->h;
         uint32_t slot = (v ^ at) >> 21;
+        const uint32_t first = ((by - oy) * tx.w + bx - ox) * (uint32_t)bits;              /* not in a part: by >= oy, bx >= ox */
+        if (listed && (part || !in || (first & 7))) slow[nslow++] = (uint16_t)k;
         if (part) {
             if (nothing_new[slot].at == at && nothing_new[slot].piece == v && nothing_new[slot].version == zd_block_version[at]) continue;
             unsettle(at, psm);
@@ -311,7 +371,6 @@ static int image_blocks(const uint8_t *p, uint32_t n)
             set_version(at, v); changed = 1;
             lines_of[at] = (uint8_t)(1 + psm);
             sheet_of[at] = 0;
-            uint32_t first = ((by - oy) * tx.w + bx - ox) * (uint32_t)bits;                    /* not in a part: by >= oy, bx >= ox */
             if (in && !(first & 7)) { sheet_of[at] = (uint8_t)in; sheet_at[at] = first / 8; continue; }
         }
         zd_stats.blocks++;
@@ -332,7 +391,7 @@ static int image_blocks(const uint8_t *p, uint32_t n)
         }
     }
     zd_uploads += changed;
-    if (listed) { pl->ver = ver; pl->state = zd_state_of(pl->in); }
+    if (listed) { keep(pl, before, (uint32_t)in, changed, slow, nslow); pl->ver = ver; pl->state = zd_state_of(pl->in); }
     tx.on = 0;
     return 1;
 }
