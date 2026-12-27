@@ -14,7 +14,7 @@ void GUEST_FN(zoeLoosePiece)(R5900Ctx *c);
 void GUEST_FN(zoeLights)(R5900Ctx *c);
 int zoe_vu0(R5900Ctx *c, uint32_t addr);
 
-enum { OWN = 0, WORLD = 64, MIDDLE = 128, RADIUS = 140, PARENT = 144, FLAGS = 160, SHAPE = 164, TURNED = 184 };     /* of a part */
+enum { OWN = 0, WORLD = 64, MIDDLE = 128, RADIUS = 140, PARENT = 144, FLAGS = 160, SHAPE = 164, TURNED = 184, PART = 192 };     /* of a part */
 enum { HAS_WORLD = 0x80, LOOSE = 0x28, NOT_TURNED = 0x20 };
 enum { BOX = 64 };                                       /* of a shape: two corners */
 
@@ -145,6 +145,12 @@ HLE_FN(zoeLoosePiece)                                    /* its matrix, the ball
 {
     HLE_FID_SCOPE(12);
     uint8_t *n = at((uint32_t)c->r[4].d[0]);
+    {   /* the pieces stand one behind the other and are done in that order. A line from the memory takes 350 ns, two pieces ahead 100; further ahead is slower */
+        const uint8_t *p = at((uint32_t)c->r[4].d[0] + 2 * PART), *q = at((uint32_t)c->r[4].d[0] + PART);
+        for (int i = 0; i < PART; i += 32) __builtin_prefetch(p + i);
+        __builtin_prefetch(at(w(q, SHAPE)) + BOX);
+        if (!(h(q, FLAGS) & NOT_TURNED)) { const uint8_t *t = at(w(q, TURNED)); __builtin_prefetch(t); __builtin_prefetch(t + 32); }
+    }
     if (!(h(n, FLAGS) & LOOSE)) { GUEST_FN(zoeLoosePiece)(c); return; }
     world(c, n);
     const uint8_t *box = at(w(n, SHAPE)) + BOX, *m = n + WORLD;
