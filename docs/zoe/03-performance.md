@@ -281,3 +281,9 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
 - While much is drawn (250 parts in the pass before) a part whose box is under 6 of the 960 pixels is left out, `--tiny N`. Its depth and "in view" are noted before that, so the game
   does not know: of the memory only packets and pointers to them differ. In the falling building 137 of 420 parts, 200 of them of one object with 235 single strips that never shows a
   pixel there; pictures at three moments are the same. A pass 29.4 to 28.2 ms
+- No gain in the falling building, removed again (a pass 27.6 to 27.7 ms each time, the runs repeat within 0.1 to 0.2): the translated code laid out by how often each branch was taken
+  in four scenes (`layout_apply.py --branches`, 27.6), and a quick test for parts well inside the picture in place of the eight corners (27.7). So neither the order of the code nor these sums
+  hold core 0 up. What does is open: probably the memory
+- Do not call `scePerfArmPmonReset` and its like on a retail console (3.74): the program crashed there, and after that no program could be started or installed until a restart
+- Pictures a second with real sound while the building falls, passes 3345-3409: 31.9 before the last three changes, 33.6 with them; passes 3256-3489: 44.7. A pass that is drawn takes 26.5 ms,
+  one that is left out 6.9
