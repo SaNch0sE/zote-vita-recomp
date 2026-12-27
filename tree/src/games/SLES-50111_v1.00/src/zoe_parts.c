@@ -139,16 +139,20 @@ static void original(R5900Ctx *c, uint32_t a, uint8_t *n, const uint8_t *now)   
 
 /* Going from part to part waits for the memory each time: where the next one is stands in this one. The city's tree is the same every frame,
  * and all its parts have their matrix, so the order of the last walk is kept. It is only a guess: every link is looked at again, many at
- * once, before it is used. */
-enum { DEEP = 8192, WORTH = 64 };
-static struct Seen { uint32_t part, next, child, shape; } seen[DEEP];
-static uint32_t nseen, seen_first;                       /* 0: nothing kept */
+ * once, before it is used. A second large object may be walked in the same frame, so a few trees are kept. A new one is written down in the
+ * spare place, which only becomes a kept one if the tree is worth it: one that is not leaves the others alone. */
+enum { DEEP = 8192, KEEP = 4096, WORTH = 64, TREES = 4 };
+static struct Seen { uint32_t part, next, child, shape; } trees[TREES][KEEP], *seen = trees[0];      /* seen: the one in use */
+static struct { uint32_t first, n, used; } tree[TREES];  /* n 0: nothing kept */
+static uint32_t nseen, spare, walks;
 static int plain;                                        /* so far every part of this walk had its matrix and was not hidden */
-static uint16_t full[DEEP];
+static uint16_t full[KEEP];
 static int again(R5900Ctx *c, uint32_t first, const uint8_t *now)
 {
-    if (!nseen || seen_first != first) return 0;
-    uint32_t n = 0, bad = 0;
+    uint32_t t = 0, n = 0, bad = 0;
+    while (t < TREES && !(tree[t].n && tree[t].first == first)) t++;
+    if (t == TREES) return 0;
+    seen = trees[t]; nseen = tree[t].n; tree[t].used = walks;
     for (uint32_t i = 0; i < nseen; i++) {
         const struct Seen *s = &seen[i];
         if (i + 8 < nseen) { const uint8_t *p = at(s[8].part); __builtin_prefetch(p + CHILD); __builtin_prefetch(p + FLAGS); __builtin_prefetch(at(s[8].shape) + STRIPS); __builtin_prefetch(s + 12); }
@@ -157,7 +161,7 @@ static int again(R5900Ctx *c, uint32_t first, const uint8_t *now)
         full[n] = (uint16_t)i;
         n += h(at(s->shape), STRIPS) != 0;
     }
-    if (bad) return 0;
+    if (bad) { tree[t].n = 0; return 0; }
     for (uint32_t i = 0; i < n; i++) {
         if (i + 4 < n) { const struct Seen *s = &seen[full[i + 4]]; const uint8_t *p = at(s->part); __builtin_prefetch(p + WORLD); __builtin_prefetch(p + WORLD + 32); __builtin_prefetch(at(s->shape) + BOX); }
         const struct Seen *s = &seen[full[i]];
@@ -184,7 +188,7 @@ static void walk(R5900Ctx *c, uint32_t first, const uint8_t *now, uint32_t to)  
             __builtin_prefetch(q + BOX); __builtin_prefetch(q + STRIPS);
         }
         uint32_t flags = h(n, FLAGS), child = w(n, CHILD);
-        if ((flags & (HIDDEN | HAS_WORLD)) != HAS_WORLD || nseen == DEEP) plain = 0;
+        if ((flags & (HIDDEN | HAS_WORLD)) != HAS_WORLD || nseen == KEEP) plain = 0;
         if (plain) seen[nseen++] = (struct Seen){a, w(n, NEXT), child, w(n, SHAPE)};
         if (flags & HIDDEN) continue;
         const uint8_t *shape = at(w(n, SHAPE));
@@ -208,10 +212,15 @@ HLE_FN(zoeParts)
     V.scale = f(k, 0); V.base = f(k, 4); V.far = w(hle_spr, 0x134) >> 1;
     V.fine = all_finite(V.view, 4) && all_finite(k, 1);
     uint32_t first = (uint32_t)c->r[4].d[0];
+    walks++;
     if (!again(c, first, (const uint8_t *)now)) {
-        nseen = 0; plain = 1; seen_first = first;
+        seen = trees[spare]; nseen = 0; plain = 1;
         walk(c, first, (const uint8_t *)now, 0);
-        if (!plain || nseen < WORTH) nseen = 0;
+        if (plain && nseen >= WORTH) {
+            tree[spare].first = first; tree[spare].n = nseen; tree[spare].used = walks;
+            for (uint32_t t = 0; t < TREES; t++) if (!tree[t].n) { spare = t; break; } else if (tree[t].used < tree[spare].used) spare = t;
+            tree[spare].n = 0;
+        }
     }
     memcpy(&c->vu0.vf[28], now, 64);
 }

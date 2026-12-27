@@ -239,6 +239,9 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
   written into the texture there is, unless this frame drew with it already. Second half of the Tempest fight (`--stage 1b42 --script 3000:476`), passes 3639, 4427 and 4532:
   42-43 ms before, no longer among the slow frames; pass 3509: 71.0 to 50.7 ms (278 new models are left). Checked on the console with a test build: 31 mended sheets of
   passes 2701-4600, not a byte other than a full read. A frame the GPU has not finished may show the new blocks early, only where a model uses that part of the sheet
+- The kept order of the walk over parts (`zoe_parts.c`) was of one tree. In the second half of the Tempest fight a second object of 277 parts is walked in each frame, not
+  all with a matrix, and it wiped out the order of the city's 1791: both went the slow way. Four trees now, a new one is written down in a spare place first. Passes 3501-3750:
+  median 22.9 to 21.3 ms, 95 % 26.7 to 25.4. Memory hashes of 46 states over two runs of 5800 passes are the same as before
 - No gain, removed again: textures in the GPU's own (swizzled) order
 - Smoke outside was brighter than on the PS2. The GS cuts texture alpha * colour alpha / 128 to a whole number, and then what it adds to the picture; the GPU
   keeps the fractions, and up to 29 layers of smoke add them up. Draws with an alpha under 64 now get 1/128 less (`FAINT`). Pass 11366, mean blue: 65.5 before, 63.1
