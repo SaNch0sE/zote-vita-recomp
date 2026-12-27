@@ -7,6 +7,7 @@
  * left out where they cannot change even the sign of a 0. */
 #include "hle.h"
 #include "r5900_rt.h"
+#include "zoe.h"
 
 void fn_0045cc90(R5900Ctx *c);                           /* *a0 = matrix a1 * vector a2; leaves both in VF1-VF6 */
 
@@ -38,7 +39,7 @@ static inline V3 get(const uint8_t *p) { return (V3){f(p, 0), f(p, 4), f(p, 8)};
 #endif
 
 /* n loop turns, counted as the translated loop counts them (virtual time) */
-static void ran(R5900Ctx *c, uint32_t n, uint32_t where)
+void zoe_ran(R5900Ctx *c, uint32_t n, uint32_t where)
 {
     hle_backedge_count += n;
     while (__builtin_expect(hle_backedge_count >= RC_BACKEDGE_PERIOD, 0)) {
@@ -100,7 +101,7 @@ HLE_FN(zoeDebris)
         for (int k = 0; k < 3; k++) if (moved >> k & 1) put(now + 48 * k, p[k]);
         pf(v, 4, speed.y - gravity);
     }
-    if (n) ran(c, 3 * n - 1, 0x004328A8u);
+    if (n) zoe_ran(c, 3 * n - 1, 0x004328A8u);
     aged(o, 32, 34);
 }
 
@@ -150,7 +151,7 @@ HLE_FN(zoeDebrisSpin)
         c->r[5].d[0] = matrix;
         c->r[6].d[0] = sp + 16;
         fn_0045cc90(c);
-        ran(c, 5 * n - 1, 0x00433FF8u);
+        zoe_ran(c, 5 * n - 1, 0x00433FF8u);
     }
     aged(o, 32, 34);
 }
@@ -201,7 +202,7 @@ HLE_FN(zoeSparks)
         c->r[5].d[0] = sp + 96;
         c->r[6].d[0] = sp + 80;
         fn_0045cc90(c);
-        ran(c, n - 1, 0x004331D0u);
+        zoe_ran(c, n - 1, 0x004331D0u);
     }
     aged(o, 15410, 15408);
 }

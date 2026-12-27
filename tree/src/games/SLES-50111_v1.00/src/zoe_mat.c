@@ -1,14 +1,17 @@
-/* zoe_mat.c - three routines of the game's matrix library, written natively: a product, a part's place in the world, a loose piece.
+/* zoe_mat.c - three routines of the game's matrix library, written natively: a product, a part's place in the world, a loose piece;
+ * the matrix in use times another, and the lights that reach a part.
  *
  * When a building comes down, each of its pieces is set up again in every frame. Translated, each VU0 instruction was a call and each number went
  * through memory. The same bits come out: the VU0's and the FPU's order of operations, rounded toward zero; whatever has an operand with exponent
  * 255 goes to the original. */
 #include "hle.h"
 #include "r5900_rt.h"
+#include "zoe.h"
 #include "zoe_mat.h"
 
 void GUEST_FN(zoeMatMul)(R5900Ctx *c);
 void GUEST_FN(zoeLoosePiece)(R5900Ctx *c);
+void GUEST_FN(zoeLights)(R5900Ctx *c);
 int zoe_vu0(R5900Ctx *c, uint32_t addr);
 
 enum { OWN = 0, WORLD = 64, MIDDLE = 128, RADIUS = 140, PARENT = 144, FLAGS = 160, SHAPE = 164, TURNED = 184 };     /* of a part */
@@ -45,6 +48,63 @@ static void times(R5900Ctx *c, const uint8_t *m)         /* the matrix in use, V
         memcpy(&vf[4], m, 64);
         zoe_vu0(c, 0x800);
     }
+}
+
+HLE_FN(zoeTimes)
+{
+    HLE_FID_SCOPE(11);
+    const uint8_t *m = at((uint32_t)c->r[4].d[0]);
+    memcpy(&c->vu0.vf[4], m, 64);
+    times(c, m);
+}
+
+/* Which lights reach this point? One that is set for all, then up to two of the first list and what is left of four of the second. */
+#define LIGHT_ALL 0x004A7A44u
+#define LIGHT_AT 0x004A7A90u
+#define LIGHTS_1 0x004A7A04u
+#define LIGHTS_2 0x004A79C4u
+#define LIGHT_NOW 0x004A7AA8u                            /* four places */
+HLE_FN(zoeLights)
+{
+    HLE_FID_SCOPE(13);
+    const uint8_t *p = at((uint32_t)c->r[4].d[0]);
+    const uint32_t all = gw(LIGHT_ALL);
+    int fine = all_finite((const float *)p, 1);
+    for (int k = 0; k < 2; k++) for (uint32_t l = gw(k ? LIGHTS_2 : LIGHTS_1); l && fine; l = w(at(l), 52)) fine = all_finite((const float *)at(l), 1) && all_finite((const float *)(at(l) + 32), 1);
+    if (!fine) { GUEST_FN(zoeLights)(c); return; }
+    sw_(LIGHT_NOW, all);
+    for (int i = 0; i < 3; i++) sw_(LIGHT_AT + 4 * i, all ? w(at(all), 4 * i) : 0);
+    if (all && at(all)[56] == 4) {                       /* a direction, which turns with the camera */
+        const R5900Reg128 a0 = c->r[4], ra = c->r[31];
+        sw_(LIGHT_AT + 12, 0);
+        c->r[4].d[0] = c->r[6].d[0] = SX32(LIGHT_AT); c->r[5].d[0] = SX32(gw(0x70000138u));
+        c->r[31].d[0] = SX32(0x00454378u);
+        rc_dispatch(c, 0x0046B408u);
+        c->r[4] = a0; c->r[31] = ra;
+    }
+    const float x = f(p, 0), y = f(p, 4), z = f(p, 8);
+    float d[3] = {0, 0, 0};
+    int n = 1, any = 0;
+    uint32_t turns = 0;                                  /* of the original's loops, which are its time */
+    for (int k = 0; k < 2; k++) {
+        uint32_t did = 0;
+        for (uint32_t l = gw(k ? LIGHTS_2 : LIGHTS_1); l && n < 3 + k; l = w(at(l), 52), did++) {
+            const uint8_t *q = at(l);
+            const float reach = f(q, 36);
+            d[0] = x - f(q, 0); d[1] = y - f(q, 4); d[2] = z - f(q, 8); any = 1;
+            if (!(__builtin_fabsf(d[0]) < reach) || !(__builtin_fabsf(d[1]) < reach) || !(__builtin_fabsf(d[2]) < reach)) continue;
+            const float xx = d[0] * d[0], yy = d[1] * d[1], zz = d[2] * d[2], s = xx + yy;
+            if (s + zz < f(q, 44)) sw_(LIGHT_NOW + 4 * n++, l);
+        }
+        if (did) turns += did - 1;
+    }
+    if (n < 4) turns += 3 - (uint32_t)n;
+    for (; n < 4; n++) sw_(LIGHT_NOW + 4 * n, 0);
+    if (any) {                                           /* what the original leaves below the stack, see zoeMatMul */
+        uint8_t *o = at((uint32_t)c->r[29].d[0] - 80);
+        for (int k = 0; k < 2; k++) { for (int i = 0; i < 3; i++) pf(o, 16 * k + 4 * i, d[i]); pw(o, 16 * k + 12, 0x3F800000u); }
+    }
+    zoe_ran(c, turns, 0x00454308u);
 }
 
 /* a part's matrix in the world becomes the one in use; worked out, from those above it, if it is not known yet */
