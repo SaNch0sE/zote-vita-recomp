@@ -391,9 +391,11 @@ static int watchdog_thread(SceSize args, void *argp)
     (void)args; (void)argp;
     uint64_t last = 0;
     double last_change = 0;
+    unsigned turns = 0;
     for (;;) {
         sceKernelDelayThread(1000000);
         sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DEFAULT);
+        if (++turns % 5 == 0) hle_plat_log_flush();          /* closing the app from outside ends it without the rest of the buffer */
         double now = hle_host_seconds();
         if (hle_progress != last) { last = hle_progress; last_change = now; }
         if (now - last_change < stuck_seconds && now < hle_max_seconds + 30) continue;
