@@ -63,6 +63,9 @@ typedef struct { uint32_t at, n; } ZdBlocks;             /* where in GS memory s
 uint32_t zd_tex_version(uint64_t tex0, ZdRect r, ZdBlocks *b);     /* the same number: the same contents, without the palette; b: where they are */
 uint32_t zd_state_of(ZdBlocks b);                        /* the same number: that part of the memory is as it was, and so are the versions */
 uint32_t zd_palette_version(uint64_t tex0);
+/* of a sheet of 8 or 4 bit in whole blocks: which blocks are not as in known[]? Their corners go to xy (the first `max`), known[] becomes what is
+ * there now; returns how many. A block is 16x16 of 8 bit, 32x16 of 4 bit; known: one for each, row by row */
+uint32_t zd_tex_changes(uint64_t tex0, ZdRect r, uint32_t *known, uint16_t (*xy)[2], uint32_t max);
 void zd_tex_read(uint64_t tex0, ZdRect r, uint8_t *out, uint32_t stride);     /* as indices (the low half first), or RGBA8 without a palette */
 uint32_t zd_palette(uint64_t tex0, uint32_t *out);       /* 16 or 256 colours, alpha as stored; returns the number */
 

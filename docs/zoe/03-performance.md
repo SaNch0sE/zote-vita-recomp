@@ -234,6 +234,11 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
   and alpha is what is covered, so the layers come to the same: four pictures differ by 0.8-1.0 of 255 on average, 0.5 % of the pixels by more than 16, edges and thin
   arcs. Passes 3251-3500: 95 % 43.1 to 20.7 ms, average 20.1 to 18.3, median 16.9 to 18.2: storing the depth and one more scene cost about 1.5 ms, so runs below 30 screens
   stay as they were. `--small N` sets that number, 0 turns it off
+- Single slow frames when an explosion starts: the game calls its texture sheets 512x512, and they reach over other textures behind them. When one of those is loaded,
+  2 to 95 of a sheet's blocks are new, but all of it was read again: three sheets, about 20 ms. Now the number of each block is remembered for sheets from 256x256, and only new blocks are
+  written into the texture there is, unless this frame drew with it already. Second half of the Tempest fight (`--stage 1b42 --script 3000:476`), passes 3639, 4427 and 4532:
+  42-43 ms before, no longer among the slow frames; pass 3509: 71.0 to 50.7 ms (278 new models are left). Checked on the console with a test build: 31 mended sheets of
+  passes 2701-4600, not a byte other than a full read. A frame the GPU has not finished may show the new blocks early, only where a model uses that part of the sheet
 - No gain, removed again: textures in the GPU's own (swizzled) order
 - Smoke outside was brighter than on the PS2. The GS cuts texture alpha * colour alpha / 128 to a whole number, and then what it adds to the picture; the GPU
   keeps the fractions, and up to 29 layers of smoke add them up. Draws with an alpha under 64 now get 1/128 less (`FAINT`). Pass 11366, mean blue: 65.5 before, 63.1

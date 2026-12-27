@@ -347,6 +347,42 @@ void zd_be_picture(uint32_t at, uint32_t n, uint32_t line)
         if (known[i].p == p) { if (known[i].h > 0) { picture.at = at; picture.t.h = known[i].h; } return; }
     }
 }
+/* What the game calls a sheet of 512x512 often reaches over other textures behind it. When one of those is loaded, at the start of an explosion
+ * for instance, a few blocks of a thousand are new, and four such sheets took 20 ms to make again. So of large ones each block's number is
+ * remembered, and only what is new is put into the texture there is, unless something in this frame was drawn with it as it was. */
+enum { NBIG = 32, BIG_BLOCKS = 1024, BIG_NEW = 256 };
+static unsigned patched;
+static int patch(uint64_t key, uint32_t ver, uint64_t tex0, ZdRect r, uint32_t slot)      /* 1: the texture for (key, ver) is in that slot */
+{
+    static struct { uint64_t key; uint32_t ver; unsigned used; uint32_t known[BIG_BLOCKS]; } big[NBIG];
+    static uint16_t xy[BIG_NEW][2];
+    int four = (tex0 >> 20 & 63) == 0x14, i, old = 0;
+    uint32_t blocks = r.w * r.h >> (four ? 9 : 8);
+    if (((tex0 >> 20 & 63) != 0x13 && !four) || r.w * r.h < 1u << 16 || blocks > BIG_BLOCKS || (r.w | r.x) & 31 || (r.h | r.y) & 15) return 0;
+    for (i = 0; i < NBIG && big[i].key != key; i++) if (big[i].used < big[old].used) old = i;
+    if (i == NBIG) {
+        i = old;
+        memset(&big[i], 0, sizeof big[i]);
+        big[i].key = key;
+        zd_tex_changes(tex0, r, big[i].known, xy, 0);
+        big[i].ver = ver; big[i].used = S.frames;
+        return 0;
+    }
+    uint32_t s = slot_of(key, big[i].ver), n = zd_tex_changes(tex0, r, big[i].known, xy, BIG_NEW);
+    Tx *t = NULL;
+    for (; txs[s & (NTEX - 1)].key; s++) if (txs[s & (NTEX - 1)].key == key && txs[s & (NTEX - 1)].ver == big[i].ver) { t = &txs[s & (NTEX - 1)]; break; }
+    big[i].ver = ver; big[i].used = S.frames;
+    if (!t || t->h <= 0 || t->used == S.frames || n > BIG_NEW || n * 4 > blocks) return 0;
+    for (uint32_t k = 0; k < n; k++) {
+        uint8_t px[256];
+        zd_tex_read(tex0, (ZdRect){r.x + xy[k][0], r.y + xy[k][1], four ? 32 : 16, 16, 0}, px, 16);
+        if (gxv_tex_patch(t->h, four ? xy[k][0] / 2 : xy[k][0], xy[k][1], px, 16, 16, 16) < 0) return 0;
+    }
+    txs[slot] = (Tx){key, ver, t->h, S.frames};
+    *t = (Tx){.key = 1};                                 /* nothing any more, but the search goes on behind it */
+    ntx++; patched++;
+    return 1;
+}
 static Tx *texture(uint64_t tex0, ZdRect r, int tiled)       /* tiled: r.h is all of it, not only the lines used */
 {
     static struct { uint64_t key; uint32_t uploads, ver, state; ZdBlocks at; } seen[1024];      /* what a TEX0 meant when it was last looked at */
@@ -363,6 +399,7 @@ static Tx *texture(uint64_t tex0, ZdRect r, int tiled)       /* tiled: r.h is al
         if (t->key == key && t->ver == ver) { t->used = S.frames; return t; }
     }
     if (ntx > NTEX * 3 / 4) return NULL;                 /* trimmed at the next frame */
+    if (patch(key, ver, tex0, r, s & (NTEX - 1))) return &txs[s & (NTEX - 1)];
     int psm = tex0 >> 20 & 63, pal = psm == 0x13 || psm == 0x1B ? 256 : psm == 0x14 || psm == 0x24 || psm == 0x2C ? 16 : 0;
     uint32_t w = r.w, h = tiled ? r.h : 1u << (tex0 >> 30 & 15), stride = pal == 256 ? w : pal ? (w + 1) / 2 : 4 * w;
     if (w > 1024 || h > 1024) return NULL;
@@ -1803,7 +1840,7 @@ static void report(void)
     LOG("DRAW   core 0 waits for core 1: %.2f ms per frame\n", (float)(us_held - h0) / 1000.f / (float)f);
     h0 = us_held;
     static unsigned sf;
-    LOG("DRAW   effects in a small picture: %u times; a run covered the screen %.1f times at most\n", small.frames - sf, small.peak);
+    LOG("DRAW   effects in a small picture: %u times; a run covered the screen %.1f times at most; sheets mended so far: %u\n", small.frames - sf, small.peak, patched);
     sf = small.frames; small.peak = 0;
     if (only_gpu) LOG("DRAW   the GPU alone: %.2f ms per frame (core 1 waits for it)\n", PER(us_gpu));
     zb = zd_stats.batches; zv = zd_stats.verts;

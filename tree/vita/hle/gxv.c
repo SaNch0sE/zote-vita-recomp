@@ -735,6 +735,15 @@ int gxv_tex_update(int h, const void *rgba8, unsigned pitch)
 	return 0;
 }
 
+int gxv_tex_patch(int h, unsigned at, unsigned y, const void *rows, unsigned pitch, unsigned bytes, unsigned n)
+{
+	if (h <= 0 || h >= MAXTEX || !G.tex[h].live || !rows || G.tex[h].rt || G.tex[h].alias) return -1;
+	Tex *t = &G.tex[h];
+	if (at + bytes > t->stride || y + n > t->h) return -1;
+	for (unsigned i = 0; i < n; i++) memcpy((uint8_t *)t->mem.base + (y + i) * t->stride + at, (const uint8_t *)rows + i * pitch, bytes);
+	return 0;
+}
+
 int gxv_tex_palette(int h, const uint32_t *rgba8, unsigned n)
 {
 	if (h <= 0 || h >= MAXTEX || !G.tex[h].live || !rgba8 || G.tex[h].fmt == GXV_TEX_RGBA8) return -1;

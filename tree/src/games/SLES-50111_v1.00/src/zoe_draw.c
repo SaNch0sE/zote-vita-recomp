@@ -447,6 +447,20 @@ uint32_t zd_tex_version(uint64_t t, ZdRect r, ZdBlocks *in)
     }
     return v;
 }
+uint32_t zd_tex_changes(uint64_t t, ZdRect r, uint32_t *known, uint16_t (*xy)[2], uint32_t max)
+{
+    int psm = t >> 20 & 63;
+    const Block *b = layout(psm);
+    uint32_t bp = t & 0x3FFF, bw = t >> 14 & 63, n = 0;
+    for (uint32_t y = 0; y < r.h; y += b->h) for (uint32_t x = 0; x < r.w; x += b->w, known++) {
+        uint32_t v = zd_block_version[block_at(psm, b, bp, bw, r.x + x, r.y + y)];
+        if (v == *known) continue;
+        *known = v;
+        if (n < max) { xy[n][0] = (uint16_t)x; xy[n][1] = (uint16_t)y; }
+        n++;
+    }
+    return n;
+}
 uint32_t zd_palette_version(uint64_t t)
 {
     int psm = t >> 20 & 63;

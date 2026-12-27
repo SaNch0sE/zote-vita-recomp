@@ -142,6 +142,8 @@ void gxv_set_view(int x, int y, int w, int h);
  * is copied. Then e.g. draw rt full-screen with blend ONE/ONE for radiosity. */
 int gxv_grab(int rt);
 int gxv_tex_update(int tex, const void *rgba8, unsigned pitch_bytes);
+/* a few rows of a texture, `bytes` wide from byte `at` on, written where they are: a frame the GPU has not finished may show them already */
+int gxv_tex_patch(int tex, unsigned at, unsigned y, const void *rows, unsigned pitch_bytes, unsigned bytes, unsigned nrows);
 void gxv_tex_destroy(int tex);
 int gxv_readback(void *dst_960x544_rgba8);     /* copy of the last presented frame (tests) */
 void gxv_stats(GxvStats *out);
