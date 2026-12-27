@@ -287,3 +287,12 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
 - Do not call `scePerfArmPmonReset` and its like on a retail console (3.74): the program crashed there, and after that no program could be started or installed until a restart
 - Pictures a second with real sound while the building falls, passes 3345-3409: 31.9 before the last three changes, 33.6 with them; passes 3256-3489: 44.7. A pass that is drawn takes 26.5 ms,
   one that is left out 6.9
+- What core 0 waits for is the memory. The same passes at 444 and at 333 MHz (`--clock 333`): its work goes from 26.6 to 32.4 ms, so about 17 ms are computing and 9 do not get longer with
+  the clock. Core 1: 17 and 10. Nothing else takes core 0 (the system's count of its running time: 26.8 of 27.3 ms). A line that is not in the caches takes about 350 ns, one of
+  several asked for ahead about 100; one or two items ahead is best, 8 or 16 ahead is slower again. The tables of addresses are no limit: reads over 400 pages cost no more than over 16
+- So the falling pieces, which stand one behind the other, are asked for two ahead (0x4532B8): a pass 27.4 to 27.0 ms. The list and the kept models of core 1 too, the models in the
+  order of the frame before (97 % come as foreseen): unpacking 3.4 to 2.6 ms, core 1 25.9 to 25.2 to 25.7 in several runs. With real sound, passes 3345-3409: 33.6 to 35.0 and 35.7 pictures a
+  second. Memory hashes of 116 states and 18 pictures on the PC are the same
+- No gain, removed again: a thread on core 3 that reads the 500 KB of code of this scene again and again to keep it in the shared cache; sending core 2 only what is different from the draw before
+  (comparing costs more, 4.1 to 5.2 ms); the packets of the 420 parts recognised as a whole on core 1
+- Core 0 without any drawing: 20.3 instead of 24.1 ms (profile). About 3.3 ms are the price of the memory and the cache it shares with the others

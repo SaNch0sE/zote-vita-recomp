@@ -98,3 +98,4 @@ The game runs on a real Vita (test build) through the first fight and the traini
 | 2026-12-27 | the same fight with sound in real time, passes 2751-5500 | whole update | 20.0-20.6 ms (full speed) but for 24.2 and 21.7 in passes 3251-3750 | averages; explosions and a building that breaks |
 | 2026-12-27 | first half of the Tempest fight with sound, a building falls down, passes 3345-3409 | pictures are left out when the game is late, as on the PS2 | 67 to 97 % of full speed | 30.0 to 20.6 ms a pass; no more slow motion, but about 30 pictures a second as before |
 | 2026-12-27 | the same, passes 3345-3409, pictures a second with sound | texture transfers kept, parts under six pixels left out | 31.9 to 33.6 | 44.7 over passes 3256-3489; goal not reached |
+| 2026-12-28 | the same | pieces, lists and kept models asked for ahead of time | 33.6 to 35.0-35.7 | 45.6 over passes 3256-3489; goal not reached |
