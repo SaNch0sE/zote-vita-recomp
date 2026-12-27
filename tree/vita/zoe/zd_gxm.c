@@ -1814,6 +1814,7 @@ static void start(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t t
     enqueue(ch, chcr, madr, qwc, tadr);
 }
 static uint64_t us_now(void) { return sceKernelGetProcessTimeWide(); }
+static const char *const AT_NAME[ZD_AT_N] = {"lists", "uploads", "batches", "draws", "textures", "palettes", "state", "uniforms", "copy", "gpu", "frame", "wait", "convert", "indices", "tags", "unpack", "start", "gif", "again", "corners", "hash", "find", "replay", "away"};
 static void report(void)
 {
     static unsigned f0, d0, m0, b0, w0, n0, l0;
@@ -1850,18 +1851,17 @@ static void report(void)
     zb = zd_stats.batches; zv = zd_stats.verts;
     if (with_sampler) {
         if (tl2.draws - d0 > 1000 * f) zd_bench = us_now;
-        static const char *const N[ZD_AT_N] = {"lists", "uploads", "batches", "draws", "textures", "palettes", "state", "uniforms", "copy", "gpu", "frame", "wait", "convert", "indices", "tags", "unpack", "start", "gif", "again", "corners", "hash", "find", "replay", "away"};
         static unsigned was[ZD_AT_N];
         char b[640];
         unsigned sum = 0, at = 0;
         float ms = (float)(S.us_busy - b0 + S.us_wait - w0) / 1000.f / (float)f;
         for (int i = 0; i < ZD_AT_N; i++) sum += at_n[i] - was[i];
-        for (int i = 0; i < ZD_AT_N && sum; i++) { unsigned n = at_n[i]; at += (unsigned)snprintf(b + at, sizeof b - at, " %s %.2f", N[i], (float)(n - was[i]) / (float)sum * ms); was[i] = n; }
+        for (int i = 0; i < ZD_AT_N && sum; i++) { unsigned n = at_n[i]; at += (unsigned)snprintf(b + at, sizeof b - at, " %s %.2f", AT_NAME[i], (float)(n - was[i]) / (float)sum * ms); was[i] = n; }
         if (sum) LOG("DRAW   sampled, ms per frame:%s\n", b);
         if (staged == 1) {
             static unsigned was2[ZD_AT_N];
             at = 0; b[0] = 0;
-            for (int i = 0; i < ZD_AT_N; i++) { unsigned n = at2_n[i] - was2[i]; if (sum && n) at += (unsigned)snprintf(b + at, sizeof b - at, " %s %.2f", N[i], (float)n / (float)sum * ms); was2[i] = at2_n[i]; }
+            for (int i = 0; i < ZD_AT_N; i++) { unsigned n = at2_n[i] - was2[i]; if (sum && n) at += (unsigned)snprintf(b + at, sizeof b - at, " %s %.2f", AT_NAME[i], (float)n / (float)sum * ms); was2[i] = at2_n[i]; }
             LOG("DRAW   core 2, too:%s\n", b);
         }
         for (int i = 0; i < 4; i++) {
@@ -1869,7 +1869,7 @@ static void report(void)
             unsigned t = 0;
             at = 0; b[0] = 0;
             for (int k = 0; k < ZD_AT_N; k++) t += w->at[k];
-            for (int k = 0; k < ZD_AT_N && t; k++) if (k != ZD_AT_WAIT && w->at[k] * 100 > t * 6) at += (unsigned)snprintf(b + at, sizeof b - at, " %s %u%%", N[k], w->at[k] * 100 / t);
+            for (int k = 0; k < ZD_AT_N && t; k++) if (k != ZD_AT_WAIT && w->at[k] * 100 > t * 6) at += (unsigned)snprintf(b + at, sizeof b - at, " %s %u%%", AT_NAME[k], w->at[k] * 100 / t);
             LOG("DRAW   slow frame, pass %u: %.1f ms; %u draws, %u batches, new: %u textures (%.1f ms), %u palettes, %u models; %u blocks sent, %u own checks;%s\n", w->pass, (float)w->us / 1000.f, w->draws, w->batches, w->tex,
                 (float)w->tex_us / 1000.f, w->pal, w->recorded, w->blocks, w->self, b);
         }
@@ -1913,6 +1913,11 @@ static void each_pass(void)
         unsigned at = 0;
         for (int i = 0; i < N; i++) at += (unsigned)snprintf(b + at, sizeof b - at, " %u", v[i] - was[i]);
         LOG("EACH %u %u%s\n", (unsigned)hle_mainloop_iters, now - last, b);
+    }
+    if (with_sampler) {                                  /* and what core 1 did in all of them */
+        static unsigned at0[ZD_AT_N];
+        if (hle_mainloop_iters == each_from) memcpy(at0, at_n, sizeof at0);
+        if (hle_mainloop_iters == each_to) for (int i = 0; i < ZD_AT_N; i++) LOG("EACHAT %s %u\n", AT_NAME[i], at_n[i] - at0[i]);
     }
     memcpy(was, v, sizeof was);
     last = us_now();
