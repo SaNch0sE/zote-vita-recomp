@@ -8,7 +8,7 @@ uint64_t hle_mainloop_iters;                    /* calls of the pack's main-loop
 
 static void trace_enter(const char *name, uint32_t addr, R5900Ctx *c, int flags, int *seen)
 {
-    if (addr == HLE_PACK_MAIN_LOOP_ADDR) { hle_mainloop_iters++; hle_mainloop_tick(); }
+    if (addr == HLE_PACK_MAIN_LOOP_ADDR) { hle_mainloop_iters++; hle_mainloop_tick(); if (hle_pack_loop_start) hle_pack_loop_start(c); }
     if (addr == HLE_PACK_SELFTEST_ADDR && hle_selftest_pending) {
         hle_selftest_pending = 0;
         hle_selftest_run(c);

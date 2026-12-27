@@ -16,8 +16,32 @@ static uint32_t stage_calls, stage_runs;
 /* --stage OFFSET, a test aid: the script of `init` still holds the makers' list of stages, routines that set the state of the story, the
  * weapons and the stage. The one at OFFSET (hex) in init.scx is called instead of the start of a new game: docs/zoe/05-runtime.md. */
 static uint32_t stage_first;
+/* --script PASS:OFFSET[,PASS:OFFSET], a test aid too: the routine at OFFSET (hex) of the stage's script runs at the start of that pass, as
+ * when the game calls it: what follows a won fight without winning it. 0x43C958 runs a routine. */
+static struct { uint64_t pass; uint32_t at; } script_run[4];
+static int script_n, script_i;
+void hle_pack_loop_start(R5900Ctx *c)
+{
+    if (script_i >= script_n || hle_mainloop_iters < script_run[script_i].pass) return;
+    R5900Ctx was = *c;
+    LOG("--script: routine %x at pass %llu\n", script_run[script_i].at, (unsigned long long)hle_mainloop_iters);
+    c->r[4].d[0] = script_run[script_i++].at;
+    rc_dispatch(c, 0x0043C958u);
+    memcpy(c->r, was.r, sizeof was.r);
+    memcpy(c->fpr, was.fpr, sizeof was.fpr);
+    c->hi = was.hi; c->lo = was.lo;
+}
 int zoe_stage_arg(int argc, char **argv, int *i)
 {
+    if (!strcmp(argv[*i], "--script") && *i + 1 < argc) {
+        for (char *s = argv[++*i]; *s && script_n < 4; script_n++) {
+            script_run[script_n].pass = strtoull(s, &s, 10);
+            if (*s++ != ':') return 0;
+            script_run[script_n].at = (uint32_t)strtoul(s, &s, 16);
+            if (*s == ',') s++;
+        }
+        return 1;
+    }
     if (strcmp(argv[*i], "--stage") || *i + 1 >= argc) return 0;
     stage_first = (uint32_t)strtoul(argv[++*i], NULL, 16);
     return 1;

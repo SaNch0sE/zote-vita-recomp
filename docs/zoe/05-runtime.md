@@ -65,6 +65,8 @@ Found by running the PC build and reading the modules on the disc. Addresses are
   0x48FDA0. New game: `title`, `init`, `fa1`, then `vr1`. `ta1` is the Tempest stage (it loads `tmpst_arm.mts`)
 - `--stage 1b42` (a test aid, PC and Vita) starts a new game in the Tempest fight: `init.scx` still has the makers' list of stages, routines that set the story,
   the weapons and the stage; the option makes it call the one at that offset. Others: 1ae9 `ta2`, 1b81 `fa2`, 1bc7 `gl1`, 11bc-1b80 the rest
+- `--script PASS:OFFSET` (a test aid too) runs a routine of the stage's script at that pass, as the game would (0x43C958): what follows a fight without
+  winning it. In `ta1`: 476 the second half of the Tempest fight, 354 the scene after it. `scx` offsets are those the script passes as routines
 - Putting another name in 0x48FD20 loads that stage, but the story still plays the first scene: a later fight also needs
   the story state. Stages that expect earlier textures stop at 0x45A2F8 ("Cannot Find Texture")
 - Stage programs are straight-line registration code loaded from the disc; a small strict interpreter runs them
