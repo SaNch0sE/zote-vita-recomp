@@ -278,3 +278,6 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
   numbers and about 175 at the edges were turned from one order of pixels into the other and back, for the same bytes as in the frame before. Now what a transfer leaves is kept
   (`again_as_before` in `zoe_draw.c`): the same transfer on the same memory only gets that result. Blocks written in seven frames 1225 to 126; core 1 busy in passes 3251-3500 of the Tempest
   fight 24.3 to 18.3 ms a frame, a pass while the building falls 28.2 to 27.6. 34 pictures and 30127 textures checked on the PC are the same
+- While much is drawn (250 parts in the pass before) a part whose box is under 6 of the 960 pixels is left out, `--tiny N`. Its depth and "in view" are noted before that, so the game
+  does not know: of the memory only packets and pointers to them differ. In the falling building 137 of 420 parts, 200 of them of one object with 235 single strips that never shows a
+  pixel there; pictures at three moments are the same. A pass 29.4 to 28.2 ms

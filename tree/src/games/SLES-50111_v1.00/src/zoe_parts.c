@@ -15,6 +15,7 @@
  *
  * Of the city's 954 matrices only 29 differ in more than the place. What depends on the first three rows is worked out once for each such kind. */
 #include <math.h>
+#include <stdlib.h>
 #include "hle.h"
 #include "r5900_rt.h"
 #include "zoe_mat.h"
@@ -243,6 +244,35 @@ static uint32_t light_for(R5900Ctx *c, const uint8_t *n)     /* the first light 
     return found;
 }
 
+/* Is it smaller than so many pixels of the 960 across? By the box round it, so never too small a number. Nothing of the game asks what was drawn: its depth
+ * and whether it is in view are noted before. Only where much is drawn: the pass before had MANY parts in view, these included.
+ * --tiny N: the limit, 0: draw all. */
+enum { MANY = 250 };
+static int tiny_px = 6;
+static struct { unsigned pass, n, before; } drawn;
+int zoe_parts_arg(int argc, char **argv, int *i)
+{
+    if (*i + 1 >= argc || strcmp(argv[*i], "--tiny")) return 0;
+    tiny_px = atoi(argv[++*i]);
+    return 1;
+}
+static int tiny(const R5900Reg128 *to, const uint8_t *shape)
+{
+    const unsigned pass = (unsigned)hle_mainloop_iters;
+    if (drawn.pass != pass) { drawn.before = drawn.pass + 1 == pass ? drawn.n : 0; drawn.pass = pass; drawn.n = 0; }
+    drawn.n++;
+    if (drawn.before < MANY) return 0;
+    float m[4][4], e[3] = {0, 0, 0}, wide = 0;
+    memcpy(m, to, 64);
+    for (int j = 0; j < 3; j++) {
+        const float lo = f(shape, BOX + 4 * j), hi = f(shape, BOX + 12 + 4 * j), half = (hi - lo) * .5f, mid = (hi + lo) * .5f;
+        e[0] += fabsf(m[j][0] * half); e[1] += fabsf(m[j][1] * half); e[2] += fabsf(m[j][3] * half);
+        wide += m[j][3] * mid;
+    }
+    const float near = (wide + m[3][3] - e[2]) * (float)tiny_px;
+    return e[0] * 960 < near && e[1] * 544 < near;
+}
+
 static int visible(R5900Ctx *c, uint32_t a, uint8_t *n, const uint8_t *shape)
 {
     HLE_FID_SCOPE(9);
@@ -264,6 +294,7 @@ static int visible(R5900Ctx *c, uint32_t a, uint8_t *n, const uint8_t *shape)
     uint32_t result = (far ? !(flags & (NOT_NEAR | FAR_TOO)) : (flags & NOT_NEAR) != 0) ? 2 : !some ? 0 : (all & 63) ? 2 : 1;
     n[RESULT] = (uint8_t)result; n[RESULT + 1] = 0;
     if (result == 2) return 1;
+    if (tiny_px && tiny(&vf[24], shape)) return 1;
     if ((flags & LATER) && !far) {                       /* drawn later, sorted by depth */
         uint32_t q = gw(QUEUES) + 832 + 4 * (w(n, DEPTH) & 63);
         pw(n, SLOT, gw(q));

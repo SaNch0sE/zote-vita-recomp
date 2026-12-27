@@ -3,6 +3,7 @@
 #define ZOE_H
 void zoe_actor_report(void);
 int zoe_ref_arg(int argc, char **argv, int *i) __attribute__((weak));   /* PC: host/zoe_ref.c */
+int zoe_parts_arg(int argc, char **argv, int *i);     /* zoe_parts.c */
 int zoe_pace_arg(int argc, char **argv, int *i);      /* zoe_pace.c */
 unsigned zoe_pace_told(void);                         /* passes told they are late, so far */
 int zoe_wide_arg(int argc, char **argv, int *i);      /* zoe_wide.c */
