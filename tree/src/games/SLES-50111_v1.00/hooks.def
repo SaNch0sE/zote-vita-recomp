@@ -13,6 +13,9 @@ HOOK(0044ed98, zoeSprFlush)
 HOOK(0044ee80, zoeSprBuffer)
 HOOK(00459968, zoeMaterial)      /* src/zoe_packet.c */
 HOOK(00450308, zoeParts)         /* src/zoe_parts.c */
+HOOK(0045ce20, zoeMatMul)        /* src/zoe_mat.c */
+HOOK(00453560, zoePartWorld)
+HOOK(004532b8, zoeLoosePiece)
 
 /* ---- pieces of explosions (src/zoe_debris.c) */
 HOOK(00432840, zoeDebris)
