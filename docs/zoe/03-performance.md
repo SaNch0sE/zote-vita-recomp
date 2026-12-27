@@ -242,6 +242,13 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
 - The kept order of the walk over parts (`zoe_parts.c`) was of one tree. In the second half of the Tempest fight a second object of 277 parts is walked in each frame, not
   all with a matrix, and it wiped out the order of the city's 1791: both went the slow way. Four trees now, a new one is written down in a spare place first. Passes 3501-3750:
   median 22.9 to 21.3 ms, 95 % 26.7 to 25.4. Memory hashes of 46 states over two runs of 5800 passes are the same as before
+- `vcgtq_f32` and the other comparisons of floats are not one instruction: without `-funsafe-math-optimizations` GCC makes four comparisons of the VFP of each, takes the
+  numbers over one by one and waits for the flags. In the test of a part's box that was most of 600 cycles, for 954 parts a frame, and half the arithmetic less changed nothing.
+  Now `vcgt.f32` in a line of assembly. Also: of those 954 matrices only 29 differ in more than the place, so the view times the turn is worked out once for each; no corner
+  is multiplied out any more. Second half of the Tempest fight, passes 2751-4501, seven parts: median 0.42 ms less on average (16.4 to 16.1, 18.3 to 17.8, 21.3 to 21.0),
+  memory hashes on the console and of 46 states on the PC the same
+- No gain, removed again: half of that walk for the fourth core. The system takes that core away again and again: core 0 waited 1.3 ms for pieces that were interrupted, and the passes became
+  0.5 ms longer. It is good for what is done ahead, not for what core 0 has to wait for
 - No gain, removed again: textures in the GPU's own (swizzled) order
 - Smoke outside was brighter than on the PS2. The GS cuts texture alpha * colour alpha / 128 to a whole number, and then what it adds to the picture; the GPU
   keeps the fractions, and up to 29 layers of smoke add them up. Draws with an alpha under 64 now get 1/128 less (`FAINT`). Pass 11366, mean blue: 65.5 before, 63.1

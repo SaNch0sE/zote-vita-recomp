@@ -7,7 +7,13 @@
  *
  * What the original leaves in a part stays the same bit by bit: whether it is in view (+162), its depth (+156), whether it is far
  * (+188). So everything with a w is rounded as the VU0 and the FPU do; x, y and z only say on which side of the picture a corner is,
- * and a part whose corners are not beyond an edge by more than the possible error is left to the original. */
+ * and a part whose corners are not beyond an edge by more than the possible error is left to the original.
+ *
+ * No corner is multiplied out. All corners are beyond an edge if the least of x - |w| is above 0; -|w| is the lesser of w and -w, so that is the
+ * lesser of two sums, each without a bend, and over a box the least of such a sum is the least of each axis added up. The same for the least w:
+ * rounding toward zero never turns an order round, so the least of the eight sums is, to the bit, the sum of the least terms.
+ *
+ * Of the city's 954 matrices only 29 differ in more than the place. What depends on the first three rows is worked out once for each such kind. */
 #include <math.h>
 #include "hle.h"
 #include "r5900_rt.h"
@@ -47,25 +53,17 @@ static inline int all_finite(const void *p, int n)           /* n times four num
     uint32x2_t a = vpmax_u32(vget_low_u32(m), vget_high_u32(m));
     return vget_lane_u32(vpmax_u32(a, a), 0) < 0xFF000000u;
 }
-/* are all eight corners clearly beyond the same side? For each: the least of (x, y, z) - |w| and of -(x, y, z) - |w| */
-static inline int beyond(const float (*m)[4], const float *a, const float *b)
-{
-    float32x4_t m0 = vld1q_f32(m[0]), m1 = vld1q_f32(m[1]), m2 = vld1q_f32(m[2]), m3 = vld1q_f32(m[3]);
-    float32x4_t x[2] = {vmlaq_n_f32(m3, m0, a[0]), vmlaq_n_f32(m3, m0, b[0])}, y[2] = {vmulq_n_f32(m1, a[1]), vmulq_n_f32(m1, b[1])}, z[2] = {vmulq_n_f32(m2, a[2]), vmulq_n_f32(m2, b[2])};
-    float32x4_t over = vdupq_n_f32(1e30f), under = over;
-#pragma GCC unroll 8
-    for (int k = 0; k < 8; k++) {
-        float32x4_t p = vaddq_f32(vaddq_f32(x[k & 1], y[k >> 1 & 1]), z[k >> 2]), d = vdupq_lane_f32(vget_high_f32(vabsq_f32(p)), 1);
-        over = vminq_f32(over, vsubq_f32(p, d)); under = vminq_f32(under, vsubq_f32(vnegq_f32(p), d));
-    }
-    /* no sum is larger than this; eight roundings of 2^-24 each */
-    float32x4_t most = vaddq_f32(vabsq_f32(m3), vmaxq_f32(vabsq_f32(vsubq_f32(x[0], m3)), vabsq_f32(vsubq_f32(x[1], m3))));
-    most = vaddq_f32(vaddq_f32(most, vmaxq_f32(vabsq_f32(y[0]), vabsq_f32(y[1]))), vmaxq_f32(vabsq_f32(z[0]), vabsq_f32(z[1])));
-    most = vmulq_n_f32(vaddq_f32(most, vdupq_lane_f32(vget_high_f32(most), 1)), 1 / 524288.f);
-    uint32x4_t is = vsetq_lane_u32(0, vorrq_u32(vcgtq_f32(over, most), vcgtq_f32(under, most)), 3);
-    uint32x2_t r = vorr_u32(vget_low_u32(is), vget_high_u32(is));
-    return (vget_lane_u32(r, 0) | vget_lane_u32(r, 1)) != 0;
-}
+typedef float32x4_t V4;
+#define LD(p) vld1q_f32(p)
+#define MLA(to, v, by, lane) vmlaq_lane_f32(to, v, (lane) < 2 ? vget_low_f32(by) : vget_high_f32(by), (lane) & 1)
+#define MUL(v, by, lane) vmulq_lane_f32(v, (lane) < 2 ? vget_low_f32(by) : vget_high_f32(by), (lane) & 1)
+#define ALL(v, lane) vdupq_lane_f32((lane) < 2 ? vget_low_f32(v) : vget_high_f32(v), (lane) & 1)
+#define ADD(a, b) vaddq_f32(a, b)
+#define SUB(a, b) vsubq_f32(a, b)
+#define ABS(a) vabsq_f32(a)
+#define MAX(a, b) vmaxq_f32(a, b)
+#define TIMES(a, x) vmulq_n_f32(a, x)
+#define LAST3(p) vextq_f32(vld1q_f32((p) + 2), vld1q_f32((p) + 2), 1)          /* p[3..5], and one more */
 #else
 static void product(float (*out)[4], const void *mm, const void *vv)
 {
@@ -82,46 +80,145 @@ static int all_finite(const void *p, int n)
     for (int i = 0; i < 4 * n; i++) if (w(p, 4 * i) << 1 >= 0xFF000000u) return 0;
     return 1;
 }
-static int beyond(const float (*m)[4], const float *a, const float *b)
+typedef struct { float f[4]; } V4;
+#define EACH(e) ({ V4 r_; for (int i = 0; i < 4; i++) r_.f[i] = (e); r_; })
+static inline V4 LD(const float *p) { V4 r; memcpy(&r, p, 16); return r; }
+static inline V4 MLA(V4 to, V4 v, V4 by, int lane) { return EACH(to.f[i] + v.f[i] * by.f[lane]); }
+static inline V4 MUL(V4 v, V4 by, int lane) { return EACH(v.f[i] * by.f[lane]); }
+static inline V4 ALL(V4 v, int lane) { return EACH(v.f[lane]); }
+static inline V4 ADD(V4 a, V4 b) { return EACH(a.f[i] + b.f[i]); }
+static inline V4 SUB(V4 a, V4 b) { return EACH(a.f[i] - b.f[i]); }
+static inline V4 ABS(V4 a) { return EACH(fabsf(a.f[i])); }
+static inline V4 MAX(V4 a, V4 b) { return EACH(fmaxf(a.f[i], b.f[i])); }
+static inline V4 TIMES(V4 a, float x) { return EACH(a.f[i] * x); }
+static inline V4 LAST3(const float *p) { V4 r = {{p[3], p[4], p[5], p[3]}}; return r; }
+#endif
+
+static struct {                                          /* the same for the whole walk */
+    V4 v[4], size[4];                                    /* the view's columns; without sign, w added, and as an error */
+    float w[4], scale, base, most, zero;                 /* in this order: exact() */
+    uint32_t far; int fine;
+} V;
+
+/* what parts whose matrix differs only in the place have in common */
+typedef struct {
+    V4 p[3], pa[3], q[3], qa[3], err;                    /* each axis in view: x, y, z + w and - w; their sizes; what may be wrong for 1 of length */
+    float row[12], w[3];
+} Kind;
+static void unused(Kind *k) { memset(k->row, 0xFF, sizeof k->row); memset(&k->err, 0xFF, sizeof k->err); }     /* not numbers: no part has it, and none would pass */
+static void kind_of(Kind *k, const float *world)
 {
-    float over[3] = {1e30f, 1e30f, 1e30f}, under[3] = {1e30f, 1e30f, 1e30f}, most[4];
-    for (int i = 0; i < 4; i++) {
-        most[i] = fabsf(m[3][i]);
-        for (int j = 0; j < 3; j++) { float u = fabsf(m[j][i] * a[j]), v = fabsf(m[j][i] * b[j]); most[i] += u > v ? u : v; }
+    memcpy(k->row, world, 48);
+    for (int j = 0; j < 3; j++) {
+        const V4 c = LD(world + 4 * j), s = ABS(c);
+        const V4 m = MLA(MLA(MLA(MUL(V.v[0], c, 0), V.v[1], c, 1), V.v[2], c, 2), V.v[3], c, 3), e = MLA(MLA(MLA(MUL(V.size[0], s, 0), V.size[1], s, 1), V.size[2], s, 2), V.size[3], s, 3);
+        k->p[j] = ADD(m, ALL(m, 3)); k->q[j] = SUB(m, ALL(m, 3)); k->pa[j] = ABS(k->p[j]); k->qa[j] = ABS(k->q[j]);
+        k->err = j ? MAX(k->err, e) : e;
+        float t = V.w[0] * world[4 * j];                 /* to the bit, in the order of the original's sum */
+        t = t + V.w[1] * world[4 * j + 1]; t = t + V.w[2] * world[4 * j + 2]; k->w[j] = t + V.w[3] * world[4 * j + 3];
     }
-    for (int k = 0; k < 8; k++) {
-        float p[4];
-        for (int i = 0; i < 4; i++) p[i] = m[3][i] + m[0][i] * (k & 1 ? b : a)[0] + m[1][i] * (k & 2 ? b : a)[1] + m[2][i] * (k & 4 ? b : a)[2];
-        for (int i = 0; i < 3; i++) { over[i] = fminf(over[i], p[i] - fabsf(p[3])); under[i] = fminf(under[i], -p[i] - fabsf(p[3])); }
-    }
-    for (int i = 0; i < 3; i++) { float e = (most[i] + most[3]) / 524288.f; if (over[i] > e || under[i] > e) return 1; }
-    return 0;
+}
+
+typedef struct { uint32_t depth, depth_i, near, near_i; } Exact;      /* two numbers, and as whole ones */
+#if defined(__arm__) && defined(__ARM_NEON)
+/* a > b. Not vcgtq_f32: as NEON takes the smallest numbers for 0, GCC makes four comparisons of the VFP of it, with the numbers taken over one by one
+ * and a wait for the flags each: with them look() took 600 cycles */
+static inline uint32x4_t more(V4 a, V4 b) { uint32x4_t r; __asm__("vcgt.f32 %q0, %q1, %q2" : "=w"(r) : "w"(a), "w"(b)); return r; }
+/* Is it the kind (and every number one)? Then the first is not 0. Are all corners clearly beyond the same side? Then the second is 0 */
+static inline uint32x2_t look(const Kind *k, const float *world, const float *box)
+{
+    const V4 a = LD(box), b = LAST3(box), t = LD(world + 12), ta = ABS(t);
+    const V4 c = vmulq_n_f32(vaddq_f32(a, b), .5f), h = vabsq_f32(vmulq_n_f32(vsubq_f32(b, a), .5f)), far = vaddq_f32(vabsq_f32(c), h);
+    uint32x4_t other = veorq_u32(vld1q_u32((const uint32_t *)world), vld1q_u32((const uint32_t *)k->row));
+    V4 m = MUL(V.v[0], t, 0), e = MUL(V.size[0], ta, 0);
+    m = MLA(m, V.v[1], t, 1); e = MLA(e, V.size[1], ta, 1);
+    other = vorrq_u32(other, veorq_u32(vld1q_u32((const uint32_t *)world + 4), vld1q_u32((const uint32_t *)k->row + 4)));
+    m = MLA(m, V.v[2], t, 2); e = MLA(e, V.size[2], ta, 2);
+    other = vorrq_u32(other, veorq_u32(vld1q_u32((const uint32_t *)world + 8), vld1q_u32((const uint32_t *)k->row + 8)));
+    m = MLA(m, V.v[3], t, 3); e = MLA(e, V.size[3], ta, 3);
+    const V4 err = k->err;
+    e = MLA(e, err, far, 0);
+    V4 p = ADD(m, ALL(m, 3)), q = SUB(m, ALL(m, 3));
+    e = MLA(e, err, far, 1);
+    p = MLA(p, k->p[0], c, 0); q = MLA(q, k->q[0], c, 0);
+    e = MLA(e, err, far, 2);
+    V4 ps = MUL(k->pa[0], h, 0), qs = MUL(k->qa[0], h, 0);
+    p = MLA(p, k->p[1], c, 1); q = MLA(q, k->q[1], c, 1); ps = MLA(ps, k->pa[1], h, 1); qs = MLA(qs, k->qa[1], h, 1);
+    p = MLA(p, k->p[2], c, 2); q = MLA(q, k->q[2], c, 2); ps = MLA(ps, k->pa[2], h, 2); qs = MLA(qs, k->qa[2], h, 2);
+    ps = ADD(ps, e); qs = ADD(qs, e);
+    const uint32x4_t over = vandq_u32(more(p, ps), more(q, qs)), under = vandq_u32(more(vnegq_f32(p), ps), more(vnegq_f32(q), qs));
+    const uint32x4_t fine = vandq_u32(vceqq_u32(other, vdupq_n_u32(0)), more(vdupq_n_f32(1e30f), e)), in = vmvnq_u32(vorrq_u32(over, under));
+    return vpmin_u32(vand_u32(vget_low_u32(fine), vget_high_u32(fine)), vand_u32(vget_low_u32(in), vorr_u32(vget_high_u32(in), vcreate_u32(0xFFFFFFFF00000000ull))));
+}
+static inline uint32_t is_kind(uint32x2_t r) { return vget_lane_u32(r, 0); }
+static inline uint32_t in_view(uint32x2_t r) { return vget_lane_u32(r, 1); }
+/* w of the first, the fifth and the least corner, each sum in the order of the original's. min and max are NEON's: they round nothing, and the
+ * comparisons of VFP wait for the flags each time */
+static inline Exact exact(const Kind *k, const float *world, const float *box)
+{
+    Exact r;
+    __asm__("vldmia %[b], {s0-s5}\n" "vldmia %[k], {s6-s8}\n" "vldmia %[t], {s12-s15}\n" "vldmia %[v], {s24-s31}\n"
+        "vmul.f32 s9, s24, s12\n" "vmul.f32 s16, s6, s0\n" "vmul.f32 s17, s7, s1\n" "vmul.f32 s18, s8, s2\n"
+        "vmul.f32 s20, s6, s3\n" "vmul.f32 s21, s7, s4\n" "vmul.f32 s22, s8, s5\n" "vmla.f32 s9, s25, s13\n"
+        "vadd.f32 s0, s16, s17\n" "vadd.f32 s1, s20, s21\n" "vmla.f32 s9, s26, s14\n" "vmin.f32 d10, d8, d10\n" "vmin.f32 d8, d9, d11\n"
+        "vadd.f32 s0, s0, s18\n" "vadd.f32 s1, s1, s22\n" "vmla.f32 s9, s27, s15\n" "vadd.f32 s2, s20, s21\n" "vadd.f32 s2, s2, s16\n"
+        "vadd.f32 s0, s0, s9\n" "vadd.f32 s1, s1, s9\n" "vadd.f32 s2, s2, s9\n" "vmin.f32 d1, d1, d15\n"
+        "vmov.f32 s12, s29\n" "vmov.f32 s13, s29\n" "vmov.f32 s14, s29\n" "vmov.i32 d8, #0\n"
+        "vmla.f32 s12, s0, s28\n" "vmla.f32 s13, s1, s28\n" "vmla.f32 s14, s2, s28\n"
+        "vmax.f32 d6, d6, d8\n" "vmax.f32 d7, d7, d8\n" "vadd.f32 s12, s12, s13\n" "vcvt.s32.f32 s15, s14\n" "vcvt.s32.f32 s13, s12\n"
+        "vmov %[d], %[di], d6\n" "vmov %[n], %[ni], d7\n"
+        : [d] "=r"(r.depth), [di] "=r"(r.depth_i), [n] "=r"(r.near), [ni] "=r"(r.near_i) : [b] "r"(box), [k] "r"(k->w), [t] "r"(world + 12), [v] "r"(V.w), "m"(*(const float (*)[6])box), "m"(*k), "m"(*(const float (*)[4])(world + 12)), "m"(V)
+        : "d0", "d1", "d2", "d3", "d4", "d6", "d7", "d8", "d9", "d10", "d11", "d12", "d13", "d14", "d15");
+    return r;
+}
+#else
+typedef struct { uint32_t r[2]; } uint32x2_t;
+static uint32x2_t look(const Kind *k, const float *world, const float *box)
+{
+    uint32x2_t r = {{0, 1}};
+    const V4 a = LD(box), b = LAST3(box), t = LD(world + 12), ta = ABS(t);
+    const V4 c = TIMES(ADD(a, b), .5f), h = ABS(TIMES(SUB(b, a), .5f)), far = ADD(ABS(c), h);
+    const V4 m = MLA(MLA(MLA(MUL(V.v[0], t, 0), V.v[1], t, 1), V.v[2], t, 2), V.v[3], t, 3);
+    V4 e = MLA(MLA(MLA(MUL(V.size[0], ta, 0), V.size[1], ta, 1), V.size[2], ta, 2), V.size[3], ta, 3), p = ADD(m, ALL(m, 3)), q = SUB(m, ALL(m, 3)), ps = e, qs;
+    for (int j = 0; j < 3; j++) e = MLA(e, k->err, far, j);
+    ps = qs = e;
+    for (int j = 0; j < 3; j++) { p = MLA(p, k->p[j], c, j); q = MLA(q, k->q[j], c, j); ps = MLA(ps, k->pa[j], h, j); qs = MLA(qs, k->qa[j], h, j); }
+    r.r[0] = !memcmp(world, k->row, 48) && e.f[0] < 1e30f && e.f[1] < 1e30f && e.f[2] < 1e30f && e.f[3] < 1e30f;
+    for (int i = 0; i < 3; i++) if ((p.f[i] > ps.f[i] && q.f[i] > qs.f[i]) || (-p.f[i] > ps.f[i] && -q.f[i] > qs.f[i])) r.r[1] = 0;
+    return r;
+}
+static uint32_t is_kind(uint32x2_t r) { return r.r[0]; }
+static uint32_t in_view(uint32x2_t r) { return r.r[1]; }
+static Exact exact(const Kind *k, const float *world, const float *a)
+{
+    float t = V.w[0] * world[12];
+    t = t + V.w[1] * world[13]; t = t + V.w[2] * world[14]; t = t + V.w[3] * world[15];
+    const float x0 = k->w[0] * a[0], x1 = k->w[0] * a[3], y0 = k->w[1] * a[1], y1 = k->w[1] * a[4], z0 = k->w[2] * a[2], z1 = k->w[2] * a[5];
+    const float first = ((x0 + y0) + z0) + t, fifth = ((x1 + y1) + z1) + t;
+    float least = (((x0 < x1 ? x0 : x1) + (y0 < y1 ? y0 : y1)) + (z0 < z1 ? z0 : z1)) + t;
+    if (least > V.most) least = V.most;
+#define NOT_BELOW_0(e) ({ float x_ = (e); x_ > 0 ? x_ : 0; })
+    const float d = NOT_BELOW_0(first * V.scale + V.base) + NOT_BELOW_0(fifth * V.scale + V.base), near = NOT_BELOW_0(least * V.scale + V.base);
+    return (Exact){f2u(d), fpu_cvt_w(f2u(d)), f2u(near), fpu_cvt_w(f2u(near))};
 }
 #endif
 
-static inline float not_below_0(float x) { return x > 0 ? x : 0; }
-
-static struct { uint32_t view[16]; float scale, base; uint32_t far; int fine; } V;     /* the same for the whole walk */
-
-static int out_of_view(uint8_t *n, const uint8_t *world, const uint8_t *shape)     /* 1: it is, and all is noted; 0: ask the original */
+static int out_of_view(uint8_t *n, const float *world, const uint8_t *shape, Kind *k)     /* 1: it is, and all is noted; 0: ask the original */
 {
-    float m[4][4], a[3], b[3];
-    memcpy(a, shape + BOX, 12); memcpy(b, shape + BOX + 12, 12);
-    if (!V.fine || !all_finite(world, 4) || !all_finite(shape + BOX, 1) || !all_finite(shape + BOX + 8, 1)) return 0;
-    product(m, V.view, world);
-    if (!all_finite(m, 4)) return 0;
-    /* w of the corners, in the order of the original's sums */
-    const float x0 = m[0][3] * a[0], x1 = m[0][3] * b[0], y0 = m[1][3] * a[1], y1 = m[1][3] * b[1], z0 = m[2][3] * a[2], z1 = m[2][3] * b[2], t = m[3][3];
-    const float s0 = x0 + y0, s1 = x1 + y0, s2 = x0 + y1, s3 = x1 + y1;
-    const float first = (s0 + z0) + t, fifth = (s3 + z1) + t;
-    float least = 1e20f, c[8] = {first, (s1 + z0) + t, (s2 + z0) + t, (s3 + z0) + t, fifth, (s2 + z1) + t, (s1 + z1) + t, (s0 + z1) + t};
-    for (int k = 0; k < 8; k++) if (c[k] < least) least = c[k];
-    float d = not_below_0(first * V.scale + V.base) + not_below_0(fifth * V.scale + V.base), near = not_below_0(least * V.scale + V.base);
-    if (!(d < 1e30f) || !(near < 1e30f)) return 0;
+    const float *box = (const float *)(shape + BOX);
+    uint32x2_t r = look(k, world, box);
+    Exact x = exact(k, world, box);
+    if (!is_kind(r)) {
+        if (!V.fine || !memcmp(k->row, world, 48) || !all_finite(world, 3)) return 0;
+        kind_of(k, world);
+        r = look(k, world, box); x = exact(k, world, box);
+        if (!is_kind(r)) return 0;
+    }
+    if (x.depth >= 0x7149F2CAu || x.near >= 0x7149F2CAu) return 0;      /* 1e30; neither is below 0 */
     uint32_t flags = h(n, FLAGS);
-    int far = V.far < fpu_cvt_w(f2u(near));
-    if (far ? (flags & (NOT_NEAR | FAR_TOO)) != 0 : !(flags & NOT_NEAR)) if (!beyond((const float (*)[4])m, a, b)) return 0;
-    pw(n, DEPTH, fpu_cvt_w(f2u(d)));
+    int far = V.far < x.near_i;
+    if (far ? (flags & (NOT_NEAR | FAR_TOO)) != 0 : !(flags & NOT_NEAR)) if (in_view(r)) return 0;
+    pw(n, DEPTH, x.depth_i);
     n[FAR] = (uint8_t)far;
     n[RESULT] = 2; n[RESULT + 1] = 0;
     return 1;
@@ -143,7 +240,9 @@ static void original(R5900Ctx *c, uint32_t a, uint8_t *n, const uint8_t *now)   
  * spare place, which only becomes a kept one if the tree is worth it: one that is not leaves the others alone. */
 enum { DEEP = 8192, KEEP = 4096, WORTH = 64, TREES = 4 };
 static struct Seen { uint32_t part, next, child, shape; } trees[TREES][KEEP], *seen = trees[0];      /* seen: the one in use */
-static struct { uint32_t first, n, used; } tree[TREES];  /* n 0: nothing kept */
+static struct { uint32_t first, n, used, kinds; } tree[TREES];  /* n 0: nothing kept; kinds 0: not looked for yet */
+enum { KINDS = 64 };                                     /* the last one: any other */
+static uint8_t kind_at[TREES][KEEP];
 static uint32_t nseen, spare, walks;
 static int plain;                                        /* so far every part of this walk had its matrix and was not hidden */
 static uint16_t full[KEEP];
@@ -162,15 +261,31 @@ static int again(R5900Ctx *c, uint32_t first, const uint8_t *now)
         n += h(at(s->shape), STRIPS) != 0;
     }
     if (bad) { tree[t].n = 0; return 0; }
+    static Kind kind[KINDS];
+    uint8_t *of = kind_at[t];
+    if (!tree[t].kinds) {
+        const uint8_t *has[KINDS];
+        uint32_t m = 0, q;
+        for (uint32_t i = 0; i < n; i++) {
+            const uint8_t *p = at(seen[full[i]].part) + WORLD;
+            for (q = 0; q < m && memcmp(has[q], p, 48); q++) {}
+            if (q == m && m < KINDS - 1) has[m++] = p;
+            of[full[i]] = (uint8_t)q;                    /* KINDS - 1 if there was no room */
+        }
+        tree[t].kinds = m + 1;
+    }
+    for (uint32_t i = 0; i < tree[t].kinds; i++) unused(&kind[i]);
+    unused(&kind[KINDS - 1]);
     for (uint32_t i = 0; i < n; i++) {
         if (i + 4 < n) { const struct Seen *s = &seen[full[i + 4]]; const uint8_t *p = at(s->part); __builtin_prefetch(p + WORLD); __builtin_prefetch(p + WORLD + 32); __builtin_prefetch(at(s->shape) + BOX); }
         const struct Seen *s = &seen[full[i]];
         uint8_t *p = at(s->part);
-        if (!out_of_view(p, p + WORLD, at(s->shape))) original(c, s->part, p, now);
+        if (!out_of_view(p, (const float *)(p + WORLD), at(s->shape), &kind[of[full[i]]])) original(c, s->part, p, now);
     }
     return 1;
 }
 
+static Kind last;                                        /* of the part before: many have the same */
 static uint32_t line[DEEP];                              /* the parts still to do, of all levels */
 static void walk(R5900Ctx *c, uint32_t first, const uint8_t *now, uint32_t to)     /* now: the matrix in use; line is free from `to` on */
 {
@@ -198,7 +313,7 @@ static void walk(R5900Ctx *c, uint32_t first, const uint8_t *now, uint32_t to)  
             whole = all_finite(now, 4) && all_finite(n + OWN, 4);
             if (whole) { product(m, now, n + OWN); memcpy(n + WORLD, m, 64); }
         }
-        if (!whole || (!empty && !out_of_view(n, n + WORLD, shape))) original(c, a, n, now);
+        if (!whole || (!empty && !out_of_view(n, (const float *)(n + WORLD), shape, &last))) original(c, a, n, now);
         if (child) walk(c, child, n + WORLD, k);
     }
 }
@@ -208,16 +323,22 @@ HLE_FN(zoeParts)
     uint32_t now[16];
     const uint8_t *k = hle_spr + 0x100;
     memcpy(now, &c->vu0.vf[28], 64);
-    memcpy(V.view, &c->vu0.vf[20], 64);
-    V.scale = f(k, 0); V.base = f(k, 4); V.far = w(hle_spr, 0x134) >> 1;
-    V.fine = all_finite(V.view, 4) && all_finite(k, 1);
+    float view[4][4];
+    memcpy(view, &c->vu0.vf[20], 64);
+    V.scale = f(k, 0); V.base = f(k, 4); V.most = 1e20f; V.far = w(hle_spr, 0x134) >> 1;
+    V.fine = all_finite(view, 4) && all_finite(k, 1);
+    for (int i = 0; i < 4; i++) {
+        V.v[i] = LD(view[i]); V.w[i] = view[i][3];
+        const V4 s = ABS(V.v[i]);
+        V.size[i] = TIMES(ADD(s, ALL(s, 3)), 1 / 131072.f);          /* about twenty roundings, of 2^-23 at most */
+    }
     uint32_t first = (uint32_t)c->r[4].d[0];
     walks++;
     if (!again(c, first, (const uint8_t *)now)) {
-        seen = trees[spare]; nseen = 0; plain = 1;
+        seen = trees[spare]; nseen = 0; plain = 1; unused(&last);
         walk(c, first, (const uint8_t *)now, 0);
         if (plain && nseen >= WORTH) {
-            tree[spare].first = first; tree[spare].n = nseen; tree[spare].used = walks;
+            tree[spare].first = first; tree[spare].n = nseen; tree[spare].used = walks; tree[spare].kinds = 0;
             for (uint32_t t = 0; t < TREES; t++) if (!tree[t].n) { spare = t; break; } else if (tree[t].used < tree[spare].used) spare = t;
             tree[spare].n = 0;
         }
