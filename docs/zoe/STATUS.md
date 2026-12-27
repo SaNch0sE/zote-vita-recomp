@@ -13,7 +13,7 @@ The game runs on a real Vita (test build) through the first fight and the traini
 | Translation of all 6,823 functions and the VU0 program | ✅ done |  |
 | PC test build | ✅ done | boots, menu, first level's scenes, first fight, training menu, free flight in the hangar, pause |
 | Same results on the Vita as on the PC | 🔶 in progress | with drawing and sound (`--snd 0`): every state compared is equal, up to pass 4751 (first level and first fight) |
-| Tempest fight reached and timed | ✅ done | played by hand up to it; `--stage 1b42` starts there; full speed with sound in nine of eleven parts (2026-12-27) |
+| Tempest fight reached and timed | ✅ done | played by hand up to it; `--stage 1b42` starts there, `--script 3000:476` at its second half, `3000:354` at the scene after it; all parts under 20 ms in the middle but one of the second half (21.0) (2026-12-27) |
 | USA version | ⬜ to do | after PAL |
 | Collisions with walls | ✅ done | since 2026-12-26: VU0 flags; first fight checked on the PC and the Vita |
 
@@ -91,4 +91,7 @@ The game runs on a real Vita (test build) through the first fight and the traini
 | 2026-12-26 | pause menu outside | whole update | 21.2 to 16.6 ms | 2d15ea2: its map is kept |
 | 2026-12-26 | start of the app | until the first logo | 14.7 to 2.6 s, with a loading picture | c1b6a8d, 0840a6f |
 | 2026-12-27 | Tempest fight, passes 4501-5500, 16:9, core 2 as busy as with sound | whole update | 33-35.5 to 16.5-20.8 ms | medians; what is hit flashes, and is kept all the same |
+| 2026-12-27 | scene after the Tempest fight, its start (fire), passes 3251-3500 | half-size picture for heavy effects | 43.1 to 20.2 ms | 95 % of the passes; the whole update |
+| 2026-12-27 | scene after the Tempest fight, the talk, passes 3751-4250 | loudness of speech, box test of the parts | 19.4 to 15.4 ms | medians |
+| 2026-12-27 | second half of the Tempest fight, its slowest part, passes 3501-3750 | part trees kept, box test of the parts | 22.9 to 21.0 ms | median; single frames of 42-43 ms at explosions are gone (texture sheets mended) |
 | 2026-12-27 | the same fight with sound in real time, passes 2751-5500 | whole update | 20.0-20.6 ms (full speed) but for 24.2 and 21.7 in passes 3251-3750 | averages; explosions and a building that breaks |
