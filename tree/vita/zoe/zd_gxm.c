@@ -1291,6 +1291,7 @@ static void lay_sprites(const ZdDraw *d, const Found *f, const ZdSprite *s, uint
     const float (*k)[4] = (const float (*)[4])d->k->m;
     float ox = (float)((d->xyoffset & 0xFFFF) >> 4), oy = (float)((d->xyoffset >> 32 & 0xFFFF) >> 4), sc[3] = {2 / GW, -2 / GH, 1 / 16777216.f}, of[3] = {-2 * ox / GW - 1, 2 * oy / GH + 1, 0};
     if (d->to_clip) for (int j = 0; j < 3; j++) { of[j] += sc[j] * k[0x3C][j]; sc[j] *= k[0x3B][j]; }
+    const float da = d->hdr[2][2], db = da * k[5][2];    /* fire is moved towards the eye, or the wall behind would cut it: placed() has the same */
     const float32x4_t xs = {sc[0], sc[1], 1, 1}, xo = {of[0], of[1], 0, 0}, zs = {1, 1, sc[2], 1}, zo = {0, 0, of[2], 0};
     static float like[5];                                /* texture corners of the sprite that was drawn in full */
     static uint32_t like_c;
@@ -1330,6 +1331,7 @@ static void lay_sprites(const ZdDraw *d, const Found *f, const ZdSprite *s, uint
         ZdVertF o[4];
         for (int i = 0; i < 4; i++) {
             r = vmlaq_n_f32(vmlaq_n_f32(t[i & 1], c[1], i & 2 ? b[9] : a[9]), c[2], b[10]);
+            if (da != 0) r = vsetq_lane_f32(vgetq_lane_f32(r, 2) - db / (vgetq_lane_f32(r, 3) + da), r, 2);
             float32x2_t w = vget_high_f32(r);
             vst1q_f32(o[i].p, vmlaq_lane_f32(vmulq_f32(r, zs), zo, w, 1));       /* its fourth word is written over */
             o[i].uv[0] = u[i & 1]; o[i].uv[1] = v[i >> 1];

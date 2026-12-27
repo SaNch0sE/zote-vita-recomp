@@ -1391,7 +1391,7 @@ static void send(int ch, uint32_t a, uint32_t n)
     zd_at = ZD_AT_TAGS;
 }
 /* Smoke is sent as single sprites, up to 240 one behind the other: 0x150 bytes each, the same ten commands, and their corners somewhere
- * else. Where all but the matrix and the corners are the same as in the one before (and word 7, a number no program reads), they go to the back end together. The first and
+ * else. Where all but the matrix and the corners are the same as in the one before (and word 7, a number no program reads; 24 and 25, which this one does not), they go to the back end together. The first and
  * the last two are read as everything else is: they leave the VU's memory and the registers as all of them would. */
 enum { SPRITE = 0x150 };
 static uint32_t sprite_at;                               /* the one read last */
@@ -1409,14 +1409,12 @@ static uint32_t sprites(uint32_t a)                      /* a run's sprites from
     if (!zd_be_sprites || zd_no_models || recording || part.need || vif.mode || !is_sprite(w)) return 0;
     int next = sprite_at + SPRITE == a;
     sprite_at = a;
-    float da;
-    memcpy(&da, &w[42], 4);
-    if (!next || last.kind != ZD_FLAT_CLIP || da != 0 || !qmem(a - SPRITE)) return 0;
+    if (!next || last.kind != ZD_FLAT_CLIP || !qmem(a - SPRITE)) return 0;
     uint32_t n = 0, k = 0;
     for (p = qmem(a - SPRITE); n < 256 + 2; n++, p = w, w += SPRITE / 4) {
         if (!qmem(a + n * SPRITE + SPRITE - 16)) break;
         for (int i = 0; i < SPRITE; i += 32) __builtin_prefetch((const char *)w + 2 * SPRITE + i);
-        if (memcmp(w, p, 28) || memcmp(w + 28, p + 28, 49 * 4) || memcmp(w + 78, p + 78, 12) || w[82] != p[82] || w[83] != p[83]) break;
+        if (memcmp(w, p, 28) || w[26] != p[26] || memcmp(w + 28, p + 28, 49 * 4) || memcmp(w + 78, p + 78, 12) || w[82] != p[82] || w[83] != p[83]) break;
         const uint32_t *v = qmem(w[77]);
         if (!v || !qmem(w[77] + 80)) break;
         for (int i = 0; i < 128; i += 32) __builtin_prefetch((const char *)v + i);
@@ -1444,10 +1442,8 @@ static int lone_sprite(uint32_t a, const uint32_t *w)    /* 1: done, but for wha
 {
     const uint32_t *p = qmem(lone.at), *v = qmem(w[77]);
     uint32_t adc;
-    float da;
     if (!lone.at || !zd_be_sprites || zd_no_models || part.need || vif.mode || skip || last.kind != ZD_FLAT_CLIP || kind_of(main_prog) != ZD_FLAT_CLIP || !v || !qmem(w[77] + 80) || !qmem(a + SPRITE - 16) || !is_sprite(w)) return 0;
-    memcpy(&da, &w[42], 4);
-    if (da != 0 || memcmp(w, p, 28) || memcmp(w + 28, p + 28, 49 * 4) || memcmp(w + 78, p + 78, 12) || w[82] != p[82] || w[83] != p[83]) return 0;
+    if (memcmp(w, p, 28) || w[26] != p[26] || memcmp(w + 28, p + 28, 49 * 4) || memcmp(w + 78, p + 78, 12) || w[82] != p[82] || w[83] != p[83]) return 0;
     for (int i = 0; i < SPRITE; i += 32) __builtin_prefetch((const char *)w + 0x180 + i);
     zd_at = ZD_AT_BATCH;
     memcpy(vum[0].w, w + 4, 96); memcpy(K.m[0], w + 4, 96);

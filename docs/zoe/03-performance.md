@@ -271,3 +271,6 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
   test, light, packet head) is native now, passes 3345-3409, core 0's own work: 28.2 to 27.1 ms. The matrix product (0x45CE20) and the places of loose pieces
   (0x453560, 0x4532B8) too, and a loose piece goes to the exact test at once: 27.1 to 26.4. The pass only became 0.5 ms shorter (30.5 to 30.0), core 0 waits for core 1 there.
   The product must leave its copy below the stack pointer as the original does: callers copy an unset fourth number from there into memory that stays
+- Fire on buildings did not take the short way of smoke (runs of single sprites): its depth is moved by 20 towards the eye (word 42 of the 0x150 bytes), and only 0 was known there. So in
+  passes 3345-3409 most of about 560 sprites a pass were decoded one by one. Now the short way moves the depth, too. The pass 30.0 to 29.4 ms, core 0 waits 0.9 ms less for core 1.
+  38 pictures on the PC are the same byte for byte, three on the console but for the numbers of the overlay
