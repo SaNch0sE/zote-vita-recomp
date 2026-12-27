@@ -94,4 +94,5 @@ The game runs on a real Vita (test build) through the first fight and the traini
 | 2026-12-27 | scene after the Tempest fight, its start (fire), passes 3251-3500 | half-size picture for heavy effects | 43.1 to 20.2 ms | 95 % of the passes; the whole update |
 | 2026-12-27 | scene after the Tempest fight, the talk, passes 3751-4250 | loudness of speech, box test of the parts | 19.4 to 15.4 ms | medians |
 | 2026-12-27 | second half of the Tempest fight, its slowest part, passes 3501-3750 | part trees kept, box test of the parts | 22.9 to 21.0 ms | median; single frames of 42-43 ms at explosions are gone (texture sheets mended) |
+| 2026-12-27 | second half of the Tempest fight with sound in real time, passes 2751-5500 | whole update | 20.0-20.1 ms (full speed) in all eleven parts | medians; 95 % under 24.6 in the slowest; single frames of 30-60 ms at cuts of the camera are left |
 | 2026-12-27 | the same fight with sound in real time, passes 2751-5500 | whole update | 20.0-20.6 ms (full speed) but for 24.2 and 21.7 in passes 3251-3750 | averages; explosions and a building that breaks |
