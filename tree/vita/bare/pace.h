@@ -19,4 +19,10 @@ static inline int64_t pace_wait(Pace *p, int64_t now, int64_t game)
     if (late > PACE_GIVE_UP) { p->base += late; p->given_up++; return 0; }
     return late < 0 ? -late : 0;
 }
+/* how late the game is; 0 after a stop so long that the clock is about to start anew */
+static inline int64_t pace_late(const Pace *p, int64_t now, int64_t game)
+{
+    int64_t late = p->running ? now - (game + p->base) : 0;
+    return late > 0 && late <= PACE_GIVE_UP ? late : 0;
+}
 #endif

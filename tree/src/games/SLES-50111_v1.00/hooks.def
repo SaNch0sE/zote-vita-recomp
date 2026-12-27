@@ -135,4 +135,5 @@ HOOK(00470ae8, sceMpegGetPicture)
 /* ---- the game */
 HOOK(00200518, zoeDebugPrint)
 HOOK(00451590, zoeCamera)        /* src/zoe_wide.c */
+HOOK(0044cf30, zoePacing)        /* src/zoe_pace.c */
 TRACE(00460be0, zoeFrame, 0)

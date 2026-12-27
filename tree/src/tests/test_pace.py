@@ -16,19 +16,23 @@ int main(void)
         game += 20000;
         now += pace_wait(&p, now, game);
         if (!first) first = now - game;
-        printf("%lld\n", now - game - first);
+        printf("%lld %lld\n", now - game - first, (long long)pace_late(&p, now, game));
     }
     return 0;
 }
 """
 
 
-def lag(tmp_path, work):
+def both(tmp_path, work):
     c, exe = tmp_path / "p.c", tmp_path / "p"
     c.write_text(PROGRAM)
     subprocess.run(["gcc", "-Wall", "-Werror", "-I", os.path.join(TREE, "vita", "bare"), str(c), "-o", str(exe)], check=True)
     out = subprocess.run([str(exe)], input="\n".join(map(str, work)), stdout=subprocess.PIPE, text=True, check=True).stdout
-    return [int(x) for x in out.split()]
+    return [tuple(map(int, x.split())) for x in out.splitlines()]
+
+
+def lag(tmp_path, work):
+    return [x[0] for x in both(tmp_path, work)]
 
 
 def test_never_early(tmp_path):
@@ -50,3 +54,10 @@ def test_loading_starts_the_clock_anew(tmp_path):
     """no rush afterwards: the frames go on at their usual pace"""
     got = lag(tmp_path, [14000] * 10 + [2000000] + [14000] * 10)
     assert got[-1] == got[10] == 1980000
+
+
+def test_late_is_what_is_left_to_make_up(tmp_path):
+    """the pack leaves pictures out by this: nothing in step, nothing after a stop that starts the clock anew"""
+    assert [x[1] for x in both(tmp_path, [14000] * 10)] == [0] * 10
+    assert [x[1] for x in both(tmp_path, [14000] * 3 + [35000] * 3 + [14000])][3:] == [15000, 30000, 45000, 39000]
+    assert both(tmp_path, [14000] * 10 + [2000000])[-1][1] == 0

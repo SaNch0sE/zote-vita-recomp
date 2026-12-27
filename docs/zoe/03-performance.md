@@ -262,3 +262,8 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
   fetched ahead: 23 textures in pass 12431 18.4 to 11.3 ms, that frame 49.1 to 42.2. Same bytes as before on emulated ARM code (Unicorn), same pictures
 - The pause menu outdoors stood at the limit though nothing moves in it: its map is one list with 1064 references, and lists with more than 1024 were not kept but
   decoded each time, 532 batches. With room for 4096 it is one draw. Pass 21.2 to 16.6 ms, core 1 23.2 to 18.5 (16:9, core 2 as busy as with sound); pictures the same
+- Heavy scenes ran in slow motion, which the PS2 never does: it leaves pictures out (01-game-facts.md, "Frame loop"). Here a VBlank came only when the game had nothing left to
+  do, so it never missed one. `zoe_pace.c` lets one go by when the game is 40 ms or more behind real time; the game's own code does the rest, one picture for each. First half of
+  the Tempest fight, a building falls down (`--stage 1b42 --snd 1 --draw 2`), passes 3345-3409, `--skip 0` / with it: 67 / 96 % of full speed, 30.0 / 20.7 ms a pass, at most
+  641 / 72 ms behind. It makes nothing faster: about 30 pictures a second are drawn there, as before. A game in time is not touched: memory hashes of 116 states on the PC are the same.
+  `--late N` tells every Nth pass that it is late, for tests on the PC

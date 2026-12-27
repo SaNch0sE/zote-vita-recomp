@@ -29,7 +29,8 @@
 
 ## Frame loop [ZR, from static reading]
 - KCEJ actor system, 9 priority levels; whole frame = USA 0x460350
-- Pacing (USA 0x44C7D0) skips drawing, not logic, when vblanks were missed. Vblanks must therefore be delivered in real time
+- Pacing (USA 0x44C7D0, PAL 0x44CF30) skips drawing, not logic, when vblanks were missed. The display thread (PAL 0x44CE80) counts them at 0x49EA40; is that above 0 once
+  a pass, one picture is left out and the pass does not wait. Vblanks must therefore be delivered in real time, or a slow scene becomes slow motion: `zoe_pace.c`
 - Tempest boss: about 134 actors on one level
 
 ## Sound and streaming

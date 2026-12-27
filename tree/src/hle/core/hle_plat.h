@@ -50,6 +50,7 @@ void hle_plat_pace_adjust(int64_t us);
 /* ------------------------------------------------------------------ logging backend */
 void hle_plat_log_write(const char *s, size_t n);
 void hle_plat_log_flush(void);
+int64_t hle_plat_late_us(void) __attribute__((weak));       /* how far the game is behind real time, 0 if it is not paced */
 void hle_plat_milestone(const char *line);               /* a milestone line (PSP: also on screen) */
 /* a line of the end-of-run results block (PSP: session.log block +
    results_<seq>.txt; host: nothing - the log has it); a screenshot of the displayed frame (PSP: shot_<seq>_<tag>.bmp in

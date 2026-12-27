@@ -23,7 +23,7 @@ int hle_pack_host_arg(int argc, char **argv, int *i)
 {
     if (zoe_ref_arg && zoe_ref_arg(argc, argv, i)) return 1;
     if (!strcmp(argv[*i], "--vu0-hook")) { zoe_vu0_hook_only = 1; return 1; }
-    if (zoe_snd_arg(argc, argv, i) || zoe_movie_arg(argc, argv, i) || zoe_wide_arg(argc, argv, i) || zoe_stage_arg(argc, argv, i)) return 1;
+    if (zoe_snd_arg(argc, argv, i) || zoe_movie_arg(argc, argv, i) || zoe_pace_arg(argc, argv, i) || zoe_wide_arg(argc, argv, i) || zoe_stage_arg(argc, argv, i)) return 1;
     if (!strcmp(argv[*i], "--date") && *i + 1 < argc) { hle_real_clock = atoi(argv[++*i]); return 1; }      /* 1: the console's date */
     if (!strcmp(argv[*i], "--timing") && *i + 1 < argc) {
         window = (unsigned)atoi(argv[++*i]);
@@ -70,9 +70,9 @@ void hle_pack_frame_tick(void)
         int actors = 0;
         for (int level = 0; level < 9; level++)
             for (uint32_t a = gw(HLE_SYM_actor_lists + 12 * level + 4); a && actors < 999; a = gw(a + 8)) actors++;
-        LOG("TIMING pass %llu vtime %.2f: median %.2f p95 %.2f max %.2f avg %.2f ms, vu0 %u/pass, actors %d\n",
+        LOG("TIMING pass %llu vtime %.2f: median %.2f p95 %.2f max %.2f avg %.2f ms, vu0 %u/pass, actors %d, late %u\n",
             (unsigned long long)hle_mainloop_iters, (double)hle_vtime / EE_HZ, ms[n / 2], ms[n * 95 / 100], ms[n - 1],
-            sum / n, (unsigned)((hle_stat_vcallms_hle - vu0_before) / n), actors);
+            sum / n, (unsigned)((hle_stat_vcallms_hle - vu0_before) / n), actors, zoe_pace_told());
         LOG("STATE pass %llu vtime %llu data %08x heap %08x\n", (unsigned long long)hle_mainloop_iters,
             (unsigned long long)hle_vtime, hash(HLE_CODE_HI, HLE_BSS_END), hash(HLE_BSS_END, 0x01F00000u));
         hle_plat_log_flush();
