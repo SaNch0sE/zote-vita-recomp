@@ -247,6 +247,7 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
   Now `vcgt.f32` in a line of assembly. Also: of those 954 matrices only 29 differ in more than the place, so the view times the turn is worked out once for each; no corner
   is multiplied out any more. Second half of the Tempest fight, passes 2751-4501, seven parts: median 0.42 ms less on average (16.4 to 16.1, 18.3 to 17.8, 21.3 to 21.0),
   memory hashes on the console and of 46 states on the PC the same
+  The same in the renderer's test of what is out of view (`away` in `zd_gxm.c`), there for each vertex: core 2 has 0.5 ms a frame less to do
 - No gain, removed again: half of that walk for the fourth core. The system takes that core away again and again: core 0 waited 1.3 ms for pieces that were interrupted, and the passes became
   0.5 ms longer. It is good for what is done ahead, not for what core 0 has to wait for
 - No gain, removed again: textures in the GPU's own (swizzled) order

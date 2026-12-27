@@ -1067,6 +1067,8 @@ static void bars_near(const ZdDraw *like)
     one_pass(&d, v, VS_PLACED, 0, NULL, &p, q, QI);
 }
 
+/* GCC makes four comparisons of the VFP of vcgtq_f32 (03-performance.md) */
+static inline uint32x4_t above_0(float32x4_t v) { uint32x4_t r; __asm__("vcgt.f32 %q0, %q1, #0" : "=w"(r) : "w"(v)); return r; }
 /* Is all of it beyond one edge of the picture, or behind the eye? A tenth of the models' groups and more than half of the effects are. An edge
  * is a plane through the eye: a corner is beyond it if x > w, -x > w, y > w or -y > w. Of a model only the box round it is looked at. */
 static uint32_t draw_from;                               /* --draw-from: a test gets to its place sooner */
@@ -1098,11 +1100,11 @@ static int away(const ZdDraw *d, const void *verts)
         const float t = d->fixed4 ? 1 / 16.f : 1;
         float32x4_t c = vmulq_n_f32(p[0], b[0]), h = vmulq_n_f32(B.a[0], b[3]);
         c = vmlaq_n_f32(vmlaq_n_f32(c, p[1], b[1]), p[2], b[2]); h = vmlaq_n_f32(vmlaq_n_f32(h, B.a[1], b[4]), B.a[2], b[5]);
-        out = vcgtq_f32(vmlaq_n_f32(p[3], vsubq_f32(c, h), t), vdupq_n_f32(0));
+        out = above_0(vmlaq_n_f32(p[3], vsubq_f32(c, h), t));
     } else {
         const ZdVertF *v = verts;
         out = vdupq_n_u32(~0u);
-        for (uint32_t i = 0; i < d->nverts; i++) out = vandq_u32(out, vcgtq_f32(vmlaq_n_f32(vmlaq_n_f32(vmlaq_n_f32(p[3], p[0], v[i].p[0]), p[1], v[i].p[1]), p[2], v[i].p[2]), vdupq_n_f32(0)));
+        for (uint32_t i = 0; i < d->nverts; i++) out = vandq_u32(out, above_0(vmlaq_n_f32(vmlaq_n_f32(vmlaq_n_f32(p[3], p[0], v[i].p[0]), p[1], v[i].p[1]), p[2], v[i].p[2])));
     }
     uint32x2_t any = vorr_u32(vget_low_u32(out), vget_high_u32(out));
     return vget_lane_u32(vpmax_u32(any, any), 0) != 0;
