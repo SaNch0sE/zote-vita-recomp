@@ -1877,12 +1877,15 @@ static void report(void)
     f0 = S.frames; d0 = tl2.draws; m0 = S.merged + tl2.merged; b0 = S.us_busy; w0 = S.us_wait; n0 = S.tex_new; l0 = S.late;
 }
 
+static unsigned each_from, each_to;
+
 /* options: --draw 1; --shots FROM-TO/STEP:PREFIX (main-loop passes; the picture as shown, 960x544) */
 int zoe_ref_arg(int argc, char **argv, int *i)
 {
     if (*i + 1 >= argc) return 0;
     if (!strcmp(argv[*i], "--draw")) { int m = atoi(argv[++*i]); with_sampler = m == 2; only_gpu = m == 3; if (m) hle_gfx_dma = start; return 1; }
     if (!strcmp(argv[*i], "--draw-from")) { draw_from = (uint32_t)atoi(argv[++*i]); return 1; }
+    if (!strcmp(argv[*i], "--each")) { sscanf(argv[++*i], "%u-%u", &each_from, &each_to); return 1; }
     if (!strcmp(argv[*i], "--cull")) { cull = atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--split")) { split = atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--faint")) { faint = atoi(argv[++*i]); return 1; }
@@ -1893,4 +1896,27 @@ int zoe_ref_arg(int argc, char **argv, int *i)
     if (!strcmp(argv[*i], "--shots")) { zd_gxm_shots(argv[++*i]); return 1; }
     return 0;
 }
-void zoe_ref_tick(void) { if (alive > 0 && hle_mainloop_iters % 250 == 0) report(); }
+/* --each A-B: one line for each of these passes, us: the pass, core 0 held up by core 1, core 1 and core 2 busy, core 1 waiting for the GPU and for core 2;
+ * then draws, batches, models drawn, models recorded, contents checked by core 1, new textures. Core 1 is up to a frame behind */
+static void each_pass(void)
+{
+    enum { N = 12 };
+    static unsigned was[N], last;
+    if (hle_mainloop_iters < each_from || hle_mainloop_iters > each_to) return;
+    GxvStats g;
+    gxv_stats(&g);
+    unsigned now = us_now(), v[N] = {us_held, S.us_busy, tl2.us_busy + wk2.us_busy, (unsigned)g.us_wait, S.us_tail, tl2.draws, zd_stats.batches, zd_stats.models, zd_stats.recorded, zd_stats.self, S.tex_new, S.us_tex};
+    if (last) {
+        char b[200];
+        unsigned at = 0;
+        for (int i = 0; i < N; i++) at += (unsigned)snprintf(b + at, sizeof b - at, " %u", v[i] - was[i]);
+        LOG("EACH %u %u%s\n", (unsigned)hle_mainloop_iters, now - last, b);
+    }
+    memcpy(was, v, sizeof was);
+    last = us_now();
+}
+void zoe_ref_tick(void)
+{
+    if (alive > 0 && hle_mainloop_iters % 250 == 0) report();
+    if (alive > 0 && each_to) each_pass();
+}
