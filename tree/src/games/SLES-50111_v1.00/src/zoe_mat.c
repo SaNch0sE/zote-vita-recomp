@@ -37,7 +37,7 @@ HLE_FN(zoeMatMul)                                        /* a0 = a0 * a1 */
     memcpy(at((uint32_t)c->r[29].d[0] - 64), m, 64);     /* the original works on the stack, and callers copy what is left there as the fourth number of a vector */
 }
 
-static void times(R5900Ctx *c, const uint8_t *m)         /* the matrix in use, VF28-31, times m */
+void zoe_times(R5900Ctx *c, const uint8_t *m)            /* the matrix in use, VF28-31, times m */
 {
     R5900Reg128 *const vf = c->vu0.vf;
     if (all_finite((const float *)vf[28].w, 4) && all_finite((const float *)m, 4)) {
@@ -55,7 +55,7 @@ HLE_FN(zoeTimes)
     HLE_FID_SCOPE(11);
     const uint8_t *m = at((uint32_t)c->r[4].d[0]);
     memcpy(&c->vu0.vf[4], m, 64);
-    times(c, m);
+    zoe_times(c, m);
 }
 
 /* Which lights reach this point? One that is set for all, then up to two of the first list and what is left of four of the second. */
@@ -119,10 +119,10 @@ static void world(R5900Ctx *c, uint8_t *n)
     if (up) world(c, at(up));
     else {                                               /* the first part: its object stands before it, and may hang on a part of another */
         up = w(n, -32);
-        if (up) { world(c, at(up)); times(c, n - 160); memcpy(n - 96, &vf[28], 64); }
+        if (up) { world(c, at(up)); zoe_times(c, n - 160); memcpy(n - 96, &vf[28], 64); }
         else memcpy(&vf[28], n - 160, 64);
     }
-    times(c, n + OWN);
+    zoe_times(c, n + OWN);
     memcpy(n + WORLD, &vf[28], 64);
 }
 HLE_FN(zoePartWorld) { HLE_FID_SCOPE(12); world(c, at((uint32_t)c->r[4].d[0])); }

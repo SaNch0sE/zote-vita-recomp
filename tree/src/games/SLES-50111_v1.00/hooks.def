@@ -18,6 +18,8 @@ HOOK(00453560, zoePartWorld)
 HOOK(004532b8, zoeLoosePiece)
 HOOK(0045b128, zoeTimes)
 HOOK(00454308, zoeLights)
+HOOK(0045b2c0, zoeEffects)       /* src/zoe_effects.c */
+HOOK(0045a7d8, zoeParticle)
 
 /* ---- pieces of explosions (src/zoe_debris.c) */
 HOOK(00432840, zoeDebris)

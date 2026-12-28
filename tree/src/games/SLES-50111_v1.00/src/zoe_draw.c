@@ -13,6 +13,7 @@
 #include "hle.h"
 #include "zoe_movie.h"
 #include "zoe_draw.h"
+#include "zoe.h"
 
 volatile uint8_t zd_at;
 #define GS_MEM zd_gsm
@@ -1550,8 +1551,14 @@ static void send(int ch, uint32_t a, uint32_t n)
 /* Smoke is sent as single sprites, up to 240 one behind the other: 0x150 bytes each, the same ten commands, and their corners somewhere
  * else. Where all but the matrix and the corners are the same as in the one before (and word 7, a number no program reads; 24 and 25, which this one does not), they go to the back end together. The first and
  * the last two are read as everything else is: they leave the VU's memory and the registers as all of them would. */
-enum { SPRITE = 0x150 };
+enum { SPRITE = ZOE_SPRITE };
 static uint32_t sprite_at;                               /* the one read last */
+static uint32_t whole;                                   /* the last that was not in the short form (zoe_effects.c) */
+static void fill_in(uint32_t *w)                         /* a short one is made whole, from that */
+{
+    const uint32_t *f = qmem(whole), v = w[1];
+    memcpy(w, f, 32); memcpy(w + 24, f + 24, SPRITE - 96); w[77] = v;
+}
 static int is_sprite(const uint32_t *w)
 {
     static const struct { uint8_t at; uint32_t is; } T[] = {{0, 0x10000012}, {2, 0x01000101}, {3, 0x6C060000}, {28, 0}, {29, 0}, {30, 0}, {31, 0x6C010008}, {36, 0x14000015}, {37, 0x14000000}, {38, 0}, {39, 0x6C038002},
@@ -1562,18 +1569,25 @@ static int is_sprite(const uint32_t *w)
 static uint32_t sprites(uint32_t a)                      /* a run's sprites from a on that are done, 0: read it as usual */
 {
     static ZdSprite s[256];
-    const uint32_t *w = qmem(a), *p;
-    if (!zd_be_sprites || zd_no_models || recording || part.need || vif.mode || !is_sprite(w)) return 0;
+    const uint32_t *w = qmem(a), *f = qmem(whole);
+    const int brief = w[0] == ZOE_SHORT;
+    if (!zd_be_sprites || zd_no_models || recording || part.need || vif.mode || !is_sprite(brief ? f : w)) return 0;
     int next = sprite_at + SPRITE == a;
     sprite_at = a;
     if (!next || last.kind != ZD_FLAT_CLIP || !qmem(a - SPRITE)) return 0;
+    if (!brief) f = qmem(a - SPRITE);
     uint32_t n = 0, k = 0;
-    for (p = qmem(a - SPRITE); n < 256 + 2; n++, p = w, w += SPRITE / 4) {
+    for (; n < 256 + 2; n++, w += SPRITE / 4) {
         if (!qmem(a + n * SPRITE + SPRITE - 16)) break;
-        for (int i = 0; i < SPRITE; i += 32) __builtin_prefetch((const char *)w + 2 * SPRITE + i);
-        if (memcmp(w, p, 28) || w[26] != p[26] || memcmp(w + 28, p + 28, 49 * 4) || memcmp(w + 78, p + 78, 12) || w[82] != p[82] || w[83] != p[83]) break;
-        const uint32_t *v = qmem(w[77]);
-        if (!v || !qmem(w[77] + 80)) break;
+        uint32_t at = w[1];
+        for (int i = 0; i < 96; i += 32) __builtin_prefetch((const char *)w + 2 * SPRITE + i);
+        if (w[0] != ZOE_SHORT) {
+            for (int i = 96; i < SPRITE; i += 32) __builtin_prefetch((const char *)w + 2 * SPRITE + i);
+            if (memcmp(w, f, 28) || w[26] != f[26] || memcmp(w + 28, f + 28, 49 * 4) || memcmp(w + 78, f + 78, 12) || w[82] != f[82] || w[83] != f[83]) break;
+            at = w[77]; whole = a + n * SPRITE; f = w;
+        }
+        const uint32_t *v = qmem(at);
+        if (!v || !qmem(at + 80)) break;
         for (int i = 0; i < 128; i += 32) __builtin_prefetch((const char *)v + i);
         if (n < 256) { s[n].m = (const float *)(const void *)(w + 8); s[n].v = (const float *)(const void *)v; }
     }
@@ -1625,6 +1639,7 @@ void zd_kick(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)
     int asp = 0;
     Model *m = NULL;                                     /* being recorded */
     if (ch == 1 && !(chcr & 1)) return;
+    zoe_short_sprites = 1;
     uint32_t half = (chcr >> 2 & 3 ? tadr : madr) >> 20 & 31;
     of_frame = half == 0x1E || half == 0x1F;
     if (ch != 1 || qwc) lone.at = 0;
@@ -1636,9 +1651,12 @@ void zd_kick(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)
         if (!w) return;
         if (asked - tadr > 320) asked = tadr + 32;
         for (; asked - tadr < 288; asked += 32) __builtin_prefetch((const char *)w + (asked - tadr));
-        if (w[0] == 0x10000012 && w[3] == 0x6C060000 && ch == 1 && !m && (chcr & 0x40)) {
+        if (w[0] == ZOE_SHORT || (w[0] == 0x10000012 && w[3] == 0x6C060000 && ch == 1 && !m && (chcr & 0x40))) {
+            if (w[0] != ZOE_SHORT) whole = tadr;
             uint32_t k = sprites(tadr);
             if (k) { tadr += k * SPRITE; lone.at = 0; continue; }
+            if (w[0] == ZOE_SHORT) fill_in((uint32_t *)(uintptr_t)w);
+            whole = tadr;
             if (lone_sprite(tadr, w)) { tadr += SPRITE; continue; }
             lone.at = tadr; lone.on = 0;
         } else if (tadr - lone.at > SPRITE || (tadr - lone.at == SPRITE && (w[0] != 0x70000000 || w[2] || w[3]))) lone.at = 0;     /* neither its own tags nor the end */

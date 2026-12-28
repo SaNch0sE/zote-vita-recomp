@@ -313,3 +313,6 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
   walks it helps late or not at all. So nobody waits for it: a bunch that is not done is judged again. It writes only to memory of its own, so a late one spoils nothing
 - By itself that won nothing: 1 ms from the mate, 1 ms lost by keeping the results. What then helped: the links are checked by both too, a part that is clearly inside the picture needs no
   eight corners (the test for "clearly outside" knows), and a piece too small to draw is dropped before its matrix is made. 25.07 to 24.48 ms (`--mate 0`: 25.41); 116 states, 48 pictures the same
+- Fire and smoke are lists of single sprites, up to 870 a pass, each with some ten small functions and a packet of 336 bytes, of which all but 68 are as in the one before. Now the list is walked
+  natively (`zoe_effects.c`), and in a run only a short form is written, 96 bytes at the place where the whole packet would be: the matrix and where the corners are. The drawing takes it as it
+  is, or fills in the rest from the last whole one. 24.48 to 23.77 ms; 116 states, 48 pictures the same
