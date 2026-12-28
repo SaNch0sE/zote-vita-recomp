@@ -85,13 +85,35 @@ static uint32_t hash(const void *p, uint32_t n)          /* n: a multiple of 16 
  * another thread can do it: when a frame starts it goes through what the frame before used, in that order, and is soon ahead
  * of the drawing. The game's thread helps while it waits for the drawing: with this frame's from the end, then with those the next frame
  * will ask for. What nobody has reached is hashed here; the answer is the same. */
-typedef struct { uint32_t done, ahead, h, h_ahead; } Check;     /* frames in which it was hashed: here, by the other thread */
+/* Reading all of it each time took 1.5 MB a frame while a building falls, out of a cache of 2 MB that all cores share, and all of them waited for the memory. What was
+ * the same eight times has its four quarters hashed too (every fourth 64 bytes each), and from then on one quarter is looked at, each time the next. If that is not
+ * as it was, all is read as before. Memory that is used for something else is seen at once by any quarter; a change of a few bytes when their turn comes */
+typedef struct { uint32_t done, ahead, h, h_ahead; uint8_t same, split; uint32_t part[4]; } Check;     /* done, ahead: frames in which it was hashed, here or by the other
+                                                          * thread; split: 1 part is known, 2 too small for it */
 typedef struct { const uint8_t *p; uint32_t n; Check c; } Sent;
 static struct { uint32_t (*of)(const void *); const void *what; Check *c; } jobs[2][8192];
 static uint32_t njobs[2], njobs_out[2];                 /* out: as far as other threads may read them while they are written */
 static int recording;
 static volatile uint32_t frame_no = 1;
 static volatile int ahead_busy, ahead_stop, helping;
+static uint32_t hash_part(const void *p, uint32_t n, uint32_t which, uint32_t start)      /* the 64 bytes at every address whose bits 6 and 7 are `which` */
+{
+    const uint8_t *b = p, *e = b + n;
+    const V4 *w;
+    V4 h = {start, 0x9E3779B9u, 0x7F4A7C15u, 0x94D049BBu};
+    const uint32_t in = (uint32_t)(uintptr_t)b & 63;
+    w = (const V4 *)(const void *)(((uintptr_t)b >> 6 & 3) == which ? b : b - in + ((which - ((uint32_t)(uintptr_t)b >> 6)) & 3) * 64);
+    while ((const uint8_t *)w < e) {
+        const uint8_t *end = (const uint8_t *)(((uintptr_t)w & ~(uintptr_t)63) + 64), *next = end + 192;
+        __builtin_prefetch(next + 256); __builtin_prefetch(next + 288);
+        if (end > e) end = e;
+        for (; (const uint8_t *)w < end; w++) { h ^= *w * 0xCC9E2D51u; h = (h << 13 | h >> 19) * 5 + 0xE6546B64u; }
+        w = (const V4 *)(const void *)next;
+    }
+    uint32_t r = 0;
+    for (int k = 0; k < 4; k++) { r = (r ^ h[k]) * 0x85EBCA6Bu; r ^= r >> 15; }
+    return r;
+}
 static uint32_t sent_hash(const void *s) { return hash(((const Sent *)s)->p, ((const Sent *)s)->n); }
 static void job(uint32_t f, Check *c, uint32_t (*of)(const void *), const void *what)      /* for the next frame */
 {
@@ -101,13 +123,41 @@ static void job(uint32_t f, Check *c, uint32_t (*of)(const void *), const void *
 }
 static uint32_t contents(const void *what);
 static int due(const void *model, uint32_t f);
+static uint32_t part_of(uint32_t (*of)(const void *), const void *what, uint32_t which);
+static uint32_t size_of(uint32_t (*of)(const void *), const void *what);
+static uint32_t turn(uint32_t (*of)(const void *), const void *what, uint32_t f);
+static int quarters = 1;
+static uint32_t look(const Check *c, uint32_t (*of)(const void *), const void *what, uint32_t f)      /* by any thread; c->h if it is the same */
+{
+    if (c->split == 1) { const uint32_t k = turn(of, what, f); if (part_of(of, what, k) == c->part[k]) return c->h; }
+    return of(what);
+}
+static void settled(Check *c, uint32_t (*of)(const void *), const void *what, uint32_t h)      /* before c->h becomes h */
+{
+    static uint32_t f, bytes;                            /* read for this in one frame: not all at once */
+    if (h != c->h) { c->same = c->split = 0; return; }
+    if (c->split || !quarters || ++c->same < 8) return;
+    c->same = 7;
+    if (f != frame_no) { f = frame_no; bytes = 0; }
+    if (bytes >= 32768) return;
+    const uint32_t n = size_of(of, what);
+    if (n < (of == sent_hash ? 4096u : 1024u)) { c->split = 2; return; }      /* palettes change by a few colours, often: 985 times in 1.8 million looks at a quarter one was missed, nothing else */
+    bytes += n;
+    for (uint32_t k = 0; k < 4; k++) c->part[k] = part_of(of, what, k);
+    if (of(what) == h) __atomic_store_n(&c->split, 1, __ATOMIC_RELEASE);
+}
 static uint32_t check(Check *c, uint32_t (*of)(const void *), const void *what)
 {
-    uint32_t f = frame_no;
+    uint32_t f = frame_no, h;
     if (c->done == f) return c->h;
     job(f, c, of, what);
-    if (c->ahead == f) { __sync_synchronize(); c->h = c->h_ahead; zd_stats.ahead++; }
-    else { uint8_t was = zd_at; zd_at = ZD_AT_HASH; c->done = f; c->h = of(what); zd_stats.self++; zd_at = was; }
+    uint8_t was = zd_at;
+    zd_at = ZD_AT_HASH;
+    if (c->ahead == f) { __sync_synchronize(); h = c->h_ahead; zd_stats.ahead++; }
+    else { c->done = f; h = look(c, of, what, f); zd_stats.self++; }
+    settled(c, of, what, h);
+    zd_at = was;
+    c->h = h;
     c->done = f;
     return c->h;
 }
@@ -116,7 +166,7 @@ static void check_one(uint32_t k, uint32_t i, uint32_t f)
     Check *c = jobs[k][i].c;
     if (c->done == f || c->ahead == f) return;           /* the drawing was faster; or it was a big one */
     if (jobs[k][i].of == contents && !due(jobs[k][i].what, f)) return;
-    c->h_ahead = jobs[k][i].of(jobs[k][i].what);
+    c->h_ahead = look(c, jobs[k][i].of, jobs[k][i].what, f);
     __sync_synchronize();
     c->ahead = f;
 }
@@ -166,9 +216,10 @@ static int of_frame;                                     /* the list is one of a
 static uint32_t sent_check(const uint8_t *p, uint32_t n)
 {
     Sent *s = &sent[((uint32_t)(uintptr_t)p >> 4 ^ n >> 6) * 0x9E3779B1u >> 22];
+    if ((s->p != p || s->n != n) && (s->c.done == frame_no || s->c.done + 1 == frame_no)) s = &sent[(s - sent) ^ 1];      /* taken: the one beside it */
     if (s->p != p || s->n != n) {
         if (s->c.done == frame_no || s->c.done + 1 == frame_no) return hash(p, n);     /* another one has the place, and may be read by the other thread */
-        s->p = p; s->n = n; s->c.done = s->c.ahead = 0;
+        s->p = p; s->n = n; memset(&s->c, 0, sizeof s->c);
     }
     return check(&s->c, sent_hash, s);
 }
@@ -1241,7 +1292,27 @@ static void rec_begin(void)
 static int due(const void *model, uint32_t f)
 {
     const Model *m = model;
-    return f - m->since <= 64 || !((f + (uint32_t)(m - models)) & 3);
+    return f - m->since <= 64 || !((f + (uint32_t)(m - models)) & (m->c.split == 1 ? 1 : 3));      /* of a quarter every second time */
+}
+static uint32_t turn(uint32_t (*of)(const void *), const void *what, uint32_t f)      /* which quarter */
+{
+    return (of == contents && f - ((const Model *)what)->since > 64 ? f >> 1 : f) & 3;
+}
+static uint32_t size_of(uint32_t (*of)(const void *), const void *what)
+{
+    if (of == sent_hash) return ((const Sent *)what)->n;
+    const Model *m = what;
+    uint32_t n = 0;
+    for (const struct Range *t = refs + m->ref, *e = t + m->nref; t < e; t++) n += t->n;
+    return n;
+}
+static uint32_t part_of(uint32_t (*of)(const void *), const void *what, uint32_t which)
+{
+    if (of == sent_hash) return hash_part(((const Sent *)what)->p, ((const Sent *)what)->n, which, 1);
+    const Model *m = what;
+    uint32_t h = 1;
+    for (const struct Range *t = refs + m->ref, *e = t + m->nref; t < e; t++) h = hash_part(qmem(t->a), t->n, which, h);
+    return h;
 }
 static uint32_t contents(const void *what)
 {
@@ -1271,7 +1342,7 @@ static int leave_out(Model *m)                           /* what is read anew ea
     if (nrefs + n > NREF) { models_full = 1; return 0; }
     memcpy(refs + nrefs, t[w], n * sizeof *refs);
     m->ref = nrefs; m->nref = n; nrefs += n;
-    m->h = m->c.h = contents(m); m->c.done = frame_no;
+    m->h = m->c.h = contents(m); m->c.done = frame_no; m->c.same = m->c.split = 0;
     return 1;
 }
 static void rec_end(Model *m)
@@ -1456,7 +1527,7 @@ static Model *model(uint32_t a, int *draw)               /* the called list at a
     m->since = frame_no;
     m->len = list_len(a, m);
     if (!m->len) { m->tries = 255; return NULL; }
-    m->h = m->c.h = contents(m); m->c.done = frame_no;
+    m->h = m->c.h = contents(m); m->c.done = frame_no; m->c.same = m->c.split = 0;
     return m;
 }
 static void models_forget(void)

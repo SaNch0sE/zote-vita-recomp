@@ -296,3 +296,10 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
 - No gain, removed again: a thread on core 3 that reads the 500 KB of code of this scene again and again to keep it in the shared cache; sending core 2 only what is different from the draw before
   (comparing costs more, 4.1 to 5.2 ms); the packets of the 420 parts recognised as a whole on core 1
 - Core 0 without any drawing: 20.3 instead of 24.1 ms (profile). About 3.3 ms are the price of the memory and the cache it shares with the others
+- Who fills the memory's time showed valgrind on the PC build, with caches as the Vita's (`--tool=callgrind --cache-sim=yes --I1=32768,4,32 --D1=32768,4,32 --LL=2097152,16,32
+  --toggle-collect=zd_kick`; two runs, up to the scene and to its end, and the difference): of 78,000 lines a pass from the memory 49,000 were for "is it the same as before?", 1.5 MB a frame
+  through a cache of 2 MB that all cores share. The sampled time did not show it: most of it ran on other cores, and what it cost was everybody's next look at the memory
+- Now what was the same eight times has a quarter of it looked at in each frame, every time the next (`Check` in `zoe_draw.c`); if that differs all is read. 43,000 lines a pass. Passes 3345-3409:
+  a pass 26.8 to 25.8 ms, core 1 25.5 to 23.7, and core 0, whose code is the same, 1 ms less. With real sound 35.0-35.7 to 37.6-37.8 pictures a second. A change of a few bytes could be seen up
+  to three frames late (models older than 64 frames: about eight); in 4.5 million looks in eight runs (first level, outside, the ore, all parts of the Tempest fight) none was missed. Palettes
+  and all else under 4 KB that is sent are read in full: there 985 small changes would have been. 48 pictures and 116 states are the same
