@@ -52,10 +52,15 @@ uint16_t hle_dev_pad(uint8_t sticks[4])
     if (!on) return 0;
     unsigned p = (unsigned)hle_mainloop_iters, t = p % 100;
     int title = !strncmp((const char *)hle_ram + STAGE, "init", 4) || !strncmp((const char *)hle_ram + STAGE, "title", 5) || !hle_ram[STAGE];
-    if (title || (gb(SCENE) && on == 1)) return t % 50 < 8 ? START : 0;
+    if (title || (gb(SCENE) && on != 2)) return t % 50 < 8 ? START : 0;
     if (gb(SCENE)) return 0;
     if (gw(MENU)) return t % 50 < 8 ? TRIANGLE : 0;
     if (gw(OVER)) return t < 8 ? CIRCLE : 0;                 /* CONTINUE */
+    if (on == 3) {                                           /* there and back: 8 s each way, and a turn to whoever is there */
+        sticks[2] = p % 800 < 400 ? 0x80 : p % 800 < 600 ? 0xFF : 0x00;
+        sticks[3] = p % 1600 < 800 ? 0x00 : 0xFF;
+        return t >= 50 && t < 80 ? R1 : 0;
+    }
     p %= 600;
     int globe = !strncmp((const char *)hle_ram + STAGE, "gl1", 3);                               /* there CIRCLE goes to another place */
     if (p < 60) return p >= 20 && p < 26 ? DOWN : p >= 40 && p < 46 && !globe ? CIRCLE : 0;      /* the question; in a fight another weapon, and it is used */

@@ -19,7 +19,7 @@ import re
 import subprocess
 import sys
 
-PLACES = {                                               # name: (routine in init.scx, passes, robot, what)
+PLACES = {                                               # name: (routine in init.scx, passes, robot, what[, state of the story])
     "fa1": ("1ba4", 6000, 1, "Factory, garage: first fight"),
     "fa2": ("1b81", 6000, 1, "Factory 1"),
     "gl1": ("1bc7", 5000, 1, "the colony from above"),
@@ -52,13 +52,16 @@ PLACES = {                                               # name: (routine in ini
     "s-mt2": ("1542", 7000, 2, "Nebula, with its scenes"),
     "s-st1": ("142b", 7000, 2, "Storage, with its scenes"),
     "s-sh1": ("1416", 9000, 2, "Shaft and base, with their scenes"),
+    "first-tb1": ("1a9d", 6000, 1, "Town 2, the first visit: five squads", 10),
+    "crowd-tb1": ("1a9d", 6000, 3, "Town 2, the first visit, nobody is shot: a crowd", 10),
+    "s-tb1": ("1a9d", 8000, 2, "Town 2, the first visit, with its scene", 10),
 }
 FIRST, STEP = 2500, 500                                  # by then every place is loaded
 
 
 def args_of(place):
-    at, _, robot, _ = PLACES[place]
-    return ["--stage", at, "--robot", str(robot)]
+    at, _, robot, _, *story = PLACES[place]
+    return ["--stage", at, "--robot", str(robot)] + (["--story", str(story[0])] if story else [])
 
 
 def lines(log):
