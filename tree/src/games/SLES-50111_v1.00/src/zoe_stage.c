@@ -14,8 +14,9 @@ static uint32_t stage_pc;
 static uint32_t stage_calls, stage_runs;
 
 /* --stage OFFSET, a test aid: the script of `init` still holds the makers' list of stages, routines that set the state of the story, the
- * weapons and the stage. The one at OFFSET (hex) in init.scx is called instead of the start of a new game: docs/zoe/05-runtime.md. */
-static uint32_t stage_first;
+ * weapons and the stage. The one at OFFSET (hex) in init.scx is called instead of the start of a new game: docs/zoe/05-runtime.md.
+ * --story N: that routine sets the state of the story to N instead of its own number, for another version of the same place. */
+static uint32_t stage_first, stage_story;
 /* --script PASS:OFFSET[,PASS:OFFSET], a test aid too: the routine at OFFSET (hex) of the stage's script runs at the start of that pass, as
  * when the game calls it: what follows a won fight without winning it. 0x43C958 runs a routine. */
 static struct { uint64_t pass; uint32_t at; } script_run[4];
@@ -73,6 +74,7 @@ int zoe_stage_arg(int argc, char **argv, int *i)
         }
         return 1;
     }
+    if (!strcmp(argv[*i], "--story") && *i + 1 < argc) { stage_story = (uint32_t)strtoul(argv[++*i], NULL, 10); return 1; }
     if (strcmp(argv[*i], "--stage") || *i + 1 >= argc) return 0;
     stage_first = (uint32_t)strtoul(argv[++*i], NULL, 16);
     return 1;
@@ -89,6 +91,11 @@ static void stage_choose(void)
         memcpy(b + 8, &to, 4); b[12] = 0xAA; b[13] = 0xA9;      /* call it, then return */
         gcopy_out(a, b, 14);
         LOG("--stage %x: the init script at %08x changed\n", to, a);
+        if (stage_story) {                                       /* START is the script's first byte; the routine begins with: push N, drop, call 0x200CE0 */
+            gcopy_in(b, a + to, 8);
+            if (b[0] == 0xA0 && b[1] == 0xE0 && b[2] == 0xF1 && b[7] == 0xA3) gcopy_out(a + to + 3, &stage_story, 4);
+            else LOG("--story: the routine at %x does not begin with the state of the story\n", to);
+        }
         stage_first = 0;
     }
 }

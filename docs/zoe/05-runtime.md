@@ -66,6 +66,8 @@ Found by running the PC build and reading the modules on the disc. Addresses are
 - `--stage 1b42` (a test aid, PC and Vita) starts a new game in the Tempest fight: `init.scx` still has the makers' list of stages, routines that set the story,
   the weapons and the stage; the option makes it call the one at that offset. Others: 1ae9 `ta2`, 1b81 `fa2`, 1bc7 `gl1`, 11bc-1b80 the rest,
   all in `scripts/tour.py`
+- `--story N` (a test aid, with `--stage`): the state of the story the routine sets, instead of its own. A place picks its scene, squads and enemies by it (0x200D10 reads it): `--stage 1a9d --story 10`
+  is the first visit to Town 2, a scene of 64 s and 5 squads, up to 490 models a pass on the PC; the routine's own 16 gives 6 squads and at most about 390
 - `--script PASS:OFFSET` (a test aid too) runs a routine of the stage's script at that pass, as the game would (0x43C958): what follows a fight without
   winning it. In `ta1`: 476 the second half of the Tempest fight, 354 the scene after it. `scx` offsets are those the script passes as routines
 - `--robot 1` plays by itself (`zoe_robot.c`): skips scenes, answers questions, flies about and attacks, never loses energy; `--robot 2` watches the scenes.
