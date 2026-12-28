@@ -73,7 +73,8 @@ Found by running the PC build and reading the modules on the disc. Addresses are
 - `--script PASS:OFFSET` (a test aid too) runs a routine of the stage's script at that pass, as the game would (0x43C958): what follows a fight without
   winning it. In `ta1`: 476 the second half of the Tempest fight, 354 the scene after it. `scx` offsets are those the script passes as routines
 - `--robot 1` plays by itself (`zoe_robot.c`): skips scenes, answers questions, flies about and attacks, never loses energy; `--robot 2` watches the scenes; `--robot 3` never attacks, so a crowd gathers
-  (`crowd-tb1`: the first visit to Town 2, the heaviest fight known). `--robot 4`: the same, with the pause menu open from pass 5850 on (`menu-tb1`).
+  (`crowd-tb1`: the first visit to Town 2, the heaviest fight known). `--robot 4`: the same, with the pause menu open from pass 5850 on (`menu-tb1`). `--robot 5`: a crowd first, then
+  from pass 4600 on it is fired at, low over the houses (`war-tb1`): encounters, fire, houses that break.
   It goes by 0x48F870 (byte, 1: a scene runs), 0x49C01C (pause menu open), 0x49C884 (GAME OVER) and the player's object at 0x48F814 (energy: float at 0xCAC)
 - **All places at once, before every release and after every bigger change:** `docs/zoe/scripts/tour.py run` plays 32 places on the PC (84 s with 10 cores) and says
   which stop, stay black or never load; `compare` finds what is no longer the same as in an earlier run, bit by bit; `speed` makes the table of pictures a second
