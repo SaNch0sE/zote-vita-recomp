@@ -19,7 +19,12 @@ enum { ZOE_SPRITE = 0x150 };
 /* A tag of our own: word 2 packets of ZOE_SPRITE bytes each lie at word 1, then the list goes on behind it. Such places are no memory of the game's */
 #define ZOE_ELSEWHERE 0x10A60000u
 enum { ZOE_EXTRA = 0x0A000000, ZOE_EXTRA_SIZE = 3 * 900 * ZOE_SPRITE };
-extern uint8_t *zoe_extra;
+/* What the reader of the lists has to know of each: mat, the first packet of the pass with the same material (counted as all are), NO_SPRITE: it is something else;
+ * cls: zd_be_class() of its alpha; like: with the same corners of the texture and the same cls as the one before; off: not drawn */
+typedef struct { uint16_t mat; uint8_t cls, like : 1, off : 1; } ZoeNote;
+enum { ZOE_NO_SPRITE = 0xFFFF };
+extern ZoeNote zoe_note[ZOE_EXTRA_SIZE / ZOE_SPRITE];
+extern uint8_t *zoe_extra, *zoe_corners;                 /* and of each, if it is a sprite, a copy of its two corners, 96 bytes; both stay for two passes more */
 int zoe_effects_ahead(struct R5900Ctx *c);                      /* zoe_effects.c: before the first list of a pass; 1: there is something to do for the fourth core */
 void zoe_effects_mate(void);                             /* and this is it */
 extern int zoe_short_sprites;

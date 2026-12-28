@@ -80,6 +80,9 @@ void zd_check_help(int (*waiting)(void));                /* the game's thread, w
 void zd_check_none(void);                                /* ... or says that none will */
 void *zd_be_alloc(uint32_t size);                        /* memory the back end can draw from; NULL: full */
 void zd_be_alloc_reset(void);                            /* all of it is free again; called between two frames */
+int zd_be_class(int alpha) __attribute__((weak));        /* of what is the same to the back end */
+void zd_be_run(const ZdDraw *d, const float *m, const float *v, uint32_t n) __attribute__((weak));      /* as zd_be_sprites(): n of them, matrices ZOE_SPRITE bytes apart,
+                                                         * corners 96, all with the same corners of the texture; they stay where they are until the frame is done */
 typedef struct { const float *m, *v; } ZdSprite;         /* a matrix (constants 1 to 4); two corners of texture, colour, position, four numbers each */
 void zd_be_sprites(const ZdDraw *d, const ZdSprite *s, uint32_t n, int on) __attribute__((weak));     /* n quads (corner 0 1 2, 2 1 3), as d in all else;
                                                           * on: they follow those of the call before, nothing was drawn or sent since */

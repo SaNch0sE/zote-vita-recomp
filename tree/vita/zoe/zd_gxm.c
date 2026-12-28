@@ -7,6 +7,7 @@
  * Numbers: a GS colour or alpha of 128 is "1.0" when it multiplies. Alpha here is always twice the GS's (128 -> 1.0),
  * in palettes, blending and the frame buffer; colours stay 0..255 -> 0..1 and the texture program multiplies by 255/128.
  * Depth: 1 - z / 2^24, so smaller is nearer, unlike the GS's. */
+#include <stddef.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1361,7 +1362,7 @@ static void lay_sprites(const ZdDraw *d, const Found *f, const ZdSprite *s, uint
  * these functions keep between draws is core 2's while a frame is open and core 1's after carried_out(). */
 typedef struct { uint32_t size; uint8_t what, on, other, pad; uint32_t n, gen; uint64_t rows; uint32_t parts, more; } Job;       /* then what it needs, each part from a multiple of 16 on */
 _Static_assert(sizeof(Job) == 32, "Job");
-enum { JOB_SKIP, JOB_DRAW, JOB_SPRITES, JOB_DONE };
+enum { JOB_SKIP, JOB_DRAW, JOB_SPRITES, JOB_RUN, JOB_DONE };
 #define WORK (128u << 10)                                /* not more: it goes round through the second level cache that all share */
 #define UP(x) (((uint32_t)(x) + 15) & ~15u)
 static uint8_t work[WORK] __attribute__((aligned(64)));
@@ -1440,23 +1441,74 @@ static uint32_t parts_new(const ZdDraw *d)               /* a bit for each */
     a = vpadd_u8(a, a); a = vpadd_u8(a, a);
     return vget_lane_u16(vreinterpret_u16_u8(a), 0) & ((1u << PARTS) - 1);
 }
-static void later(const ZdDraw *d, const Found *f, const void *verts, const uint16_t *idx)
+static uint8_t *put_parts(Job *j, uint8_t *to, const ZdDraw *d, uint32_t parts)
 {
-    zd_at = ZD_AT_COPY;
-    uint32_t nv = d->fixed ? 0 : d->nverts * (d->is_float ? (uint32_t)sizeof(ZdVertF) : (uint32_t)sizeof(ZdVertI)), ni = d->fixed ? 0 : 2 * d->nidx;
-    const uint32_t parts = parts_new(d);
-    Job *j = job_new(JOB_DRAW, (uint32_t)sizeof *j + 16 * (uint32_t)__builtin_popcount(parts) + UP(sizeof *f) + rows_size(d) + (d->fixed ? 16 : UP(nv) + UP(ni)));
-    uint8_t *to = (uint8_t *)(j + 1);
     j->parts = parts;
     for (uint32_t m = parts; m; m &= m - 1, to += 16) {
         const int i = __builtin_ctz(m);
         const uint32x4_t q = vld1q_u32((const uint32_t *)(const void *)d + 4 * i);
         vst1q_u32((uint32_t *)(void *)to, q); told_d.q[i] = q;
     }
-    to = put(to, f, sizeof *f);
+    return to;
+}
+static const uint8_t *take_parts(const Job *j, const uint8_t *p)
+{
+    for (uint32_t m = j->parts; m; m &= m - 1, p += 16) know_d.q[__builtin_ctz(m)] = vld1q_u32((const uint32_t *)(const void *)p);
+    return p;
+}
+static void later(const ZdDraw *d, const Found *f, const void *verts, const uint16_t *idx)
+{
+    zd_at = ZD_AT_COPY;
+    uint32_t nv = d->fixed ? 0 : d->nverts * (d->is_float ? (uint32_t)sizeof(ZdVertF) : (uint32_t)sizeof(ZdVertI)), ni = d->fixed ? 0 : 2 * d->nidx;
+    const uint32_t parts = parts_new(d);
+    Job *j = job_new(JOB_DRAW, (uint32_t)sizeof *j + 16 * (uint32_t)__builtin_popcount(parts) + UP(sizeof *f) + rows_size(d) + (d->fixed ? 16 : UP(nv) + UP(ni)));
+    uint8_t *to = put(put_parts(j, (uint8_t *)(j + 1), d, parts), f, sizeof *f);
     to = put_rows(j, to, d);
     if (d->fixed) { const void *at[2] = {verts, idx}; memcpy(to, at, sizeof at); }
     else put(put(to, verts, nv), idx, ni);
+    job_end(j);
+    zd_at = ZD_AT_LISTS;
+}
+/* In an explosion a few materials take turns: what find() said of each is kept until the next frame or upload */
+static struct Told { uint64_t reg[14]; uint32_t prim, uploads, frame; int least, ok; float like[5]; Found f; } told_of[32];
+static struct Told *told(const ZdDraw *d, const float like[5], int least)
+{
+    const uint32_t *k = (const uint32_t *)(const void *)&d->tex0;
+    uint32_t a, b;
+    memcpy(&a, &like[0], 4); memcpy(&b, &like[1], 4);
+    struct Told *t = &told_of[((k[0] ^ k[1] * 0x85EBCA6Bu) + (a ^ b * 5) * 0xC2B2AE35u + (uint32_t)least) * 0x9E3779B1u >> 27];
+    _Static_assert(offsetof(ZdDraw, fba) + 8 - offsetof(ZdDraw, tex0) == sizeof t->reg, "the registers");
+    if (t->frame == S.frames && t->uploads == zd_uploads && t->prim == d->prim && t->least == least && !memcmp(t->like, like, sizeof t->like) && !memcmp(t->reg, &d->tex0, sizeof t->reg)) return t;
+    t->frame = ~0u; memcpy(t->reg, &d->tex0, sizeof t->reg); t->prim = d->prim; t->least = least; memcpy(t->like, like, sizeof t->like);
+    return t;
+}
+int zd_be_class(int alpha) { return least_of(alpha); }
+void zd_be_run(const ZdDraw *d, const float *m, const float *v, uint32_t n)
+{
+    if (pass_now < draw_from || !gxvi_in_frame()) return;
+    const float like[5] = {v[0], v[1], v[12], v[13], v[14]};
+    const int least = least_of((int)v[19] & 255);
+    struct Told *t = told(d, like, least);
+    if (t->frame != S.frames) {
+        ZdVertF q[4];
+        memset(q, 0, sizeof q);
+        for (int i = 0; i < 4; i++) { q[i].uv[0] = like[i & 1 ? 2 : 0]; q[i].uv[1] = like[i & 2 ? 3 : 1]; q[i].uv[2] = like[4]; q[i].c[3] = (uint8_t)(int)v[19]; }
+        t->ok = find(d, q, &t->f); t->uploads = zd_uploads; t->frame = S.frames;
+    }
+    if (!t->ok) return;
+    if (staged != 1) {
+        ZdSprite s[128];
+        for (uint32_t i = 0; i < n; i++) { s[i].m = m + i * ZOE_SPRITE / 4; s[i].v = v + i * 24; }
+        lay_sprites(d, &t->f, s, n, 0);
+        return;
+    }
+    zd_at = ZD_AT_COPY;
+    const uint32_t parts = parts_new(d);
+    Job *j = job_new(JOB_RUN, (uint32_t)sizeof *j + UP(sizeof t->f) + 16 * (uint32_t)__builtin_popcount(parts) + rows_size(d) + 16);
+    uint8_t *to = put_rows(j, put_parts(j, put((uint8_t *)(j + 1), &t->f, sizeof t->f), d, parts), d);
+    const void *at[2] = {m, v};
+    memcpy(to, at, sizeof at);
+    j->n = n;
     job_end(j);
     zd_at = ZD_AT_LISTS;
 }
@@ -1476,17 +1528,20 @@ void zd_be_sprites(const ZdDraw *d, const ZdSprite *s, uint32_t n, int on)
             memset(q, 0, sizeof q);
             for (int i = 0; i < 4; i++) { q[i].uv[0] = i & 1 ? b[0] : a[0]; q[i].uv[1] = i & 2 ? b[1] : a[1]; q[i].uv[2] = b[2]; q[i].c[3] = (uint8_t)(int)b[7]; }          /* what find() looks at */
             least = now;
-            ok = find(d, q, &f);
             known = 1; like[0] = a[0]; like[1] = a[1]; like[2] = b[0]; like[3] = b[1]; like[4] = b[2];
+            struct Told *t = told(d, like, now);
+            if (t->frame == S.frames) { ok = t->ok; f = t->f; }
+            else { ok = find(d, q, &f); t->ok = ok; t->f = f; t->uploads = zd_uploads; t->frame = S.frames; }
         }
         zd_at = ZD_AT_COPY;
         uint32_t k = 1;
         while (k < n && k < 128 && !memcmp(s[k].v, a, 8) && !memcmp(s[k].v + 12, b, 12) && least_of((int)s[k].v[19] & 255) == least) k++;
         if (ok) {
-            Job *j = job_new(JOB_SPRITES, (uint32_t)sizeof *j + UP(sizeof f) + (sent ? 0 : UP(sizeof *d) + rows_size(d)) + 160 * k);
+            const uint32_t parts = sent ? 0 : parts_new(d);
+            Job *j = job_new(JOB_SPRITES, (uint32_t)sizeof *j + UP(sizeof f) + (sent ? 0 : 16 * (uint32_t)__builtin_popcount(parts) + rows_size(d)) + 160 * k);
             uint8_t *to = put((uint8_t *)(j + 1), &f, sizeof f);
             j->n = k; j->on = (uint8_t)sent;
-            if (!sent) to = put_rows(j, put(to, d, sizeof *d), d);          /* those that follow have their own matrix, and need no other constant that is new */
+            if (!sent) to = put_rows(j, put_parts(j, to, d, parts), d);          /* those that follow have their own matrix, and need no other constant that is new */
             for (uint32_t i = 0; i < k; i++) to = put(put(to, s[i].m, 64), s[i].v, 96);
             job_end(j);
             sent = 1;
@@ -1510,8 +1565,7 @@ static void job_do(Job *j)
     uint8_t *p = (uint8_t *)(j + 1);
     if (j->what == JOB_DRAW) {
         ZdDraw *const d = &know_d.d;
-        for (uint32_t m = j->parts; m; m &= m - 1, p += 16) know_d.q[__builtin_ctz(m)] = vld1q_u32((const uint32_t *)(const void *)p);
-        const Found *f = (const Found *)(const void *)p;
+        const Found *f = (const Found *)(const void *)take_parts(j, p);
         const uint8_t *q = take_rows(j, (const uint8_t *)f + UP(sizeof *f), d);
         const void *at[2] = {q, q + UP(d->nverts * (d->is_float ? sizeof(ZdVertF) : sizeof(ZdVertI)))};
         if (d->fixed) memcpy(at, q, sizeof at);
@@ -1520,9 +1574,18 @@ static void job_do(Job *j)
         static ZdSprite s[256];
         const Found *f = (const Found *)(const void *)p;
         const uint8_t *q = p + UP(sizeof *f);
-        if (!j->on) { memcpy(&sd, q, sizeof sd); q = take_rows(j, q + UP(sizeof sd), &sd); }
+        if (!j->on) { q = take_parts(j, q); sd = know_d.d; q = take_rows(j, q, &sd); }
         for (uint32_t i = 0; i < j->n; i++, q += 160) { s[i].m = (const float *)(const void *)q; s[i].v = (const float *)(const void *)(q + 64); }
         lay_sprites(&sd, f, s, j->n, j->on);
+    } else if (j->what == JOB_RUN) {
+        ZdSprite s[128];
+        const Found *f = (const Found *)(const void *)p;
+        const uint8_t *q = take_parts(j, p + UP(sizeof *f));
+        const float *at[2];
+        sd = know_d.d;
+        memcpy(at, take_rows(j, q, &sd), sizeof at);
+        for (uint32_t i = 0; i < j->n; i++) { s[i].m = at[0] + i * ZOE_SPRITE / 4; s[i].v = at[1] + i * 24; }
+        lay_sprites(&sd, f, s, j->n, 0);
     }
 }
 static int work_loop(SceSize n, void *a)

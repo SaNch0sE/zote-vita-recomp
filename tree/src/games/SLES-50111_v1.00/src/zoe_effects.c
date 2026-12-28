@@ -85,7 +85,9 @@ HLE_FN(zoeParticle) { before.to = 0; particle(c, (uint32_t)c->r[4].d[0], (uint32
  * in a place of our own, and the game's thread only tells where they are (ZOE_ELSEWHERE). It reads the game's memory and writes none of it: what a particle notes about
  * itself is noted when its list is used, so one that is not leaves no trace. Nobody waits: of a list that is half done the first half is used. */
 enum { LISTS = 64, SPRITES = 900, HEAD = 192 };
-uint8_t *zoe_extra;
+uint8_t *zoe_extra, *zoe_corners;
+ZoeNote zoe_note[ZOE_EXTRA_SIZE / ZOE_SPRITE];
+int zd_be_class(int alpha) __attribute__((weak));        /* zoe_draw.h */
 static struct List { uint32_t head, kind, flags, first; volatile uint32_t n, taken; } lists[LISTS];      /* first: of its packets; n: how many are ready */
 static struct { uint32_t head, kind; } drawn[2][LISTS];  /* in the last pass and in this one: [seen_pass & 1] */
 static struct { uint32_t a, next, note, eye[6]; } done_of[SPRITES];      /* the particle, the one after it, its new word at KIND; eye: all ones, nothing */
@@ -111,7 +113,8 @@ int zoe_effects_ahead(R5900Ctx *c)
     nlists = 0;
     pass_is(pass);
     if (!zoe_short_sprites || !ndrawn[last]) return 0;
-    if (!zoe_extra && !(zoe_extra = calloc(1, ZOE_EXTRA_SIZE))) return 0;
+    if (!zoe_extra && !(zoe_extra = calloc(1, ZOE_EXTRA_SIZE + ZOE_EXTRA_SIZE / ZOE_SPRITE * 96))) return 0;
+    zoe_corners = zoe_extra + ZOE_EXTRA_SIZE;
     part_of = (part_of + 1) % 3;
     mine.ram = c->ram; mine.ram_mask = c->ram_mask; mine.fcr31 = c->fcr31; mine.vu0 = c->vu0;
     view_now(&view, c);
@@ -129,7 +132,9 @@ void zoe_effects_mate(void)
     R5900Reg128 *const vf = c->vu0.vf;
     const uint8_t *const eye = at(view.at);
     uint8_t *const all = zoe_extra + part_of * SPRITES * ZOE_SPRITE;
-    uint32_t k = 0;
+    uint32_t k = 0, nmat = 0;
+    uint16_t mat[32];                                    /* the materials so far: their first packet */
+    ZoeNote *const notes = zoe_note + part_of * SPRITES;
     for (uint32_t i = 0; i < nlists; i++) {
         struct List *const l = &lists[i];
         const uint8_t *const list = at(l->head);
@@ -169,6 +174,22 @@ void zoe_effects_mate(void)
                 if (flags & 0x80) memcpy(o + 32, m + OWN, 64);
                 else { zoe_vu0(c, (kind & 0xFFFF) == 1 ? 0x990 : 0x910); memcpy(o + 32, &vf[24], 64); }
             } else if (zoe_material(c, m, o) * 16 != ZOE_SPRITE) break;
+            ZoeNote note = {ZOE_NO_SPRITE, 0, 0, 0};
+            if (w(m, COUNT) == 2) {
+                uint8_t *const v = zoe_corners + (part_of * SPRITES + k) * 96;
+                memcpy(v, at(w(m, (int8_t)m[SIDE] ? CORNERS : CORNERS + 4)), 96);
+                note.cls = zd_be_class ? (uint8_t)zd_be_class((int)u2f(w(v, 76)) & 255) : (uint8_t)(int)u2f(w(v, 76)); note.off = (w(v, 92) & 0x8000) != 0;
+                if (w(o, 0) == ZOE_SHORT) note.mat = notes[k - 1].mat;
+                else {
+                    uint32_t j = 0;
+#define SAME(a, b, from, words) (!memcmp((a) + 4 * (from), (b) + 4 * (from), 4 * (words)))
+                    for (; j < nmat; j++) { const uint8_t *q = all + mat[j] * ZOE_SPRITE; if (SAME(o, q, 60, 2) && SAME(o, q, 0, 7) && SAME(o, q, 26, 1) && SAME(o, q, 28, 49) && SAME(o, q, 78, 3) && SAME(o, q, 82, 2)) break; }
+                    if (j == nmat && nmat < 32) mat[nmat++] = (uint16_t)k;
+                    if (j < nmat) note.mat = mat[j];
+                }
+                note.like = has && notes[k - 1].mat == note.mat && notes[k - 1].cls == note.cls && !memcmp(v, v - 96, 8) && !memcmp(v + 48, v - 48, 12);
+            }
+            notes[k] = note;
             memcpy(like, is, sizeof is); has = 1;
             done_of[k].a = t; done_of[k].next = next; done_of[k].note = w(m, KIND);
             k++;

@@ -1654,6 +1654,68 @@ static int lone_sprite(uint32_t a, const uint32_t *w)    /* 1: done, but for wha
     zd_at = ZD_AT_TAGS;
     return 1;
 }
+/* The sprites that lie elsewhere, one behind the other. Those of an explosion take turns with a few textures, so what each material comes to is found out once in a run,
+ * by the first that has it, and kept. The last two are read as always, for what they leave behind. Returns how many are done */
+enum { MATS = 32 };
+static struct Mat { const uint32_t *f; ZdDraw d; int seen; } mats[MATS];
+static void material_on(const struct Mat *m, uint32_t at, uint32_t k)      /* k sprites from `at` on, with the same corners of the texture */
+{
+    if (!k || !m->seen) return;
+    if (memcmp(K.m[0], m->f + 4, 16) || memcmp(&K.m[5][2], m->f + 26, 4)) {
+        memcpy(K.m[0], m->f + 4, 16); memcpy(K.m[0x34], m->f + 4, 16); memcpy(&K.m[5][2], m->f + 26, 4);
+        ROWS(0, 1); ROWS(5, 1); ROWS(0x34, 1); const_gen++;
+    }
+    ZdDraw d = m->d;
+    d.k = &K; d.const_gen = const_gen;
+    const float *const mx = (const float *)(const void *)(zoe_extra + at * SPRITE + 32), *const v = (const float *)(const void *)(zoe_corners + at * 96);
+    if (zd_be_run) { zd_be_run(&d, mx, v, k); return; }
+    ZdSprite s[128];
+    for (uint32_t i = 0; i < k; i++) { s[i].m = mx + i * SPRITE / 4; s[i].v = v + i * 24; }
+    zd_be_sprites(&d, s, k, 0);
+}
+static uint32_t run_of(uint32_t a, uint32_t n)
+{
+    const uint32_t at = (a - ZOE_EXTRA) / SPRITE;
+    if (n < 5 || a < ZOE_EXTRA || a - ZOE_EXTRA >= ZOE_EXTRA_SIZE || !zd_be_sprites || zd_no_models || recording) return 0;
+    const ZoeNote *const note = zoe_note + at;           /* nothing else of a sprite is looked at here: four bytes, not seven lines of the cache */
+    uint32_t nm = 0, k = 0, i = 0, quick = 0;            /* k: how many before i wait to be handed on */
+    uint16_t is[MATS];
+    struct Mat *m = NULL;
+    for (; i < n - 2; i++) {
+        const ZoeNote t = note[i];
+        if (k && (!t.like || t.off || k == 128)) { material_on(m, at + i - k, k); k = 0; }
+        if (t.mat == ZOE_NO_SPRITE) break;
+        if (!m || t.mat != is[m - mats]) {
+            uint32_t q = 0;
+            while (q < nm && is[q] != t.mat) q++;
+            if (q == nm) {                               /* the first with it in this run is a whole packet: a short one follows its like */
+                const uint32_t *w = qmem(a + i * SPRITE);
+                if (nm == MATS || w[0] == ZOE_SHORT || !is_sprite(w)) break;
+                lone.at = 0; lone.on = 0;
+                if (!lone_sprite(a + i * SPRITE, w)) break;
+                is[nm] = t.mat; mats[nm].f = w; mats[nm].d = last; mats[nm].seen = (int)last_seen; m = &mats[nm++];
+                whole = a + i * SPRITE;
+                continue;
+            }
+            m = &mats[q];
+        }
+        quick++;
+        if (!t.off) { k++; zd_stats.tris += 2; }
+    }
+    if (k) material_on(m, at + i - k, k);
+    if (quick & 1) { vif.dbf ^= 1; vif.tops = vif.base + (vif.dbf ? vif.ofst : 0); }
+    zd_stats.batches += quick; zd_stats.verts += 2 * quick; zd_stats.sprites += quick;
+    lone.at = 0; lone.on = 0; sprite_at = 0;
+    for (uint32_t j = i; j > 0 && quick; ) if (*qmem(a + --j * SPRITE) != ZOE_SHORT) { whole = a + j * SPRITE; break; }      /* what a short one that follows is like */
+    for (; i >= n - 2 && i < n; i++) {
+        uint32_t *w = (uint32_t *)(uintptr_t)qmem(a + i * SPRITE);
+        if (w[0] == ZOE_SHORT) fill_in(w); else whole = a + i * SPRITE;
+        lone.at = 0;
+        if (!lone_sprite(a + i * SPRITE, w)) break;
+    }
+    lone.at = 0;
+    return i;
+}
 void zd_kick(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)
 {
     uint32_t ret[2];
@@ -1673,7 +1735,7 @@ void zd_kick(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)
         if (run_end && tadr == run_end) { tadr = back; run_end = 0; }
         const uint32_t *w = qmem(tadr);
         if (!w) return;
-        if (w[0] == ZOE_ELSEWHERE) { back = tadr + 16; tadr = w[1]; run_end = tadr + w[2] * SPRITE; lone.at = 0; continue; }
+        if (w[0] == ZOE_ELSEWHERE) { back = tadr + 16; tadr = w[1]; run_end = tadr + w[2] * SPRITE; lone.at = 0; tadr += run_of(tadr, w[2]) * SPRITE; continue; }
         if (asked - tadr > 320) asked = tadr + 32;
         for (; asked - tadr < 288; asked += 32) __builtin_prefetch((const char *)w + (asked - tadr));
         if (w[0] == ZOE_SHORT || (w[0] == 0x10000012 && w[3] == 0x6C060000 && ch == 1 && !m && (chcr & 0x40))) {
