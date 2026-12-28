@@ -1172,7 +1172,7 @@ static int away(const ZdDraw *d, const void *verts)
 }
 
 /* What a draw needs of the GS's memory: looked up on core 1, where that is as the draw has to see it. */
-typedef struct { int tex, turned; const Pal *pal; const Outline *out; float uvs[2]; } Found;      /* turned: the second corner is below the first, not beside it */
+typedef struct { int tex, turned; const Pal *pal; const Outline *out; float uvs[2]; int within; } Found;      /* turned: the second corner is below the first, not beside it. within: no coordinate lies outside */
 static void look_round(const ZdDraw *d, const ZdVertF *v, ZdRect r, const Tx *t, Found *f)     /* a square, upright in its texture: what of it is to be seen? */
 {
     if (v[0].uv[2] != 1) return;
@@ -1214,7 +1214,7 @@ static int find(const ZdDraw *d, const void *verts, Found *f)        /* 0: not t
     zd_at = ZD_AT_TEXTURE;
     const Tx *t = texture(d->tex0, r, tiled);
     if (!t) { S.skipped++; return 0; }
-    f->tex = t->h;
+    f->tex = t->h; f->within = r.part == 2;
     zd_at = ZD_AT_PALETTE;
     if ((d->tex0 >> 20 & 63) >= 0x13 && !(f->pal = palette(d->tex0))) { S.skipped++; return 0; }
     if (d->kind == ZD_FLAT_CLIP && d->nidx == 6 && d->nverts == 4 && f->pal && (d->tex0 >> 34 & 1) && f->uvs[0] == 1 && f->uvs[1] == 1 && zd_unseen(d, 0, 0)) look_round(d, verts, r, t, f);      /* alpha 0 changes nothing */
@@ -1257,6 +1257,7 @@ static void lay(ZdDraw *d, const Found *f, const void *verts, const uint16_t *id
     if (tex == BEFORE) {
         tex = gxv_shown_tex(); d->clamp = 5; S.behind++;
     }
+    if (f->within) d->clamp = 5;                         /* the GPU repeats only powers of two */
     AT(ZD_AT_DRAW);
     unsigned colour = d->flat ? 3 : d->base == ZD_LIT ? 0 : d->base == ZD_TINT ? 1 : 2;
     unsigned vkey = d->is_float ? (d->kind == ZD_SCREEN && (d->prim & 0x20) ? VS_FLAT : VS_PLACED) : d->bones | colour << 2 | (d->kind == ZD_ENV_POS ? 1u : d->kind == ZD_ENV_NORMAL ? 2u : 0) << 4;
@@ -2115,6 +2116,7 @@ int zoe_ref_arg(int argc, char **argv, int *i)
     if (!strcmp(argv[*i], "--staged")) { staged = atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--ahead")) { ck_on = atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--shiny")) { zd_no_shiny = !atoi(argv[++*i]); return 1; }
+    if (!strcmp(argv[*i], "--sent")) { zd_no_sent = !atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--models")) { zd_no_models = !atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--shots")) { zd_gxm_shots(argv[++*i]); return 1; }
     return 0;

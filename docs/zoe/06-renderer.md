@@ -71,6 +71,8 @@ Three layers, so that each can be checked against the one before:
 - What is kept (models, their groups, lists, constants, vertices) stands on eight shelves (`shelf[]`), filled in turn. The shelf after the one being filled is emptied ahead of
   time: what is still in use there is recorded again, one model a frame, and the rest goes when nothing on it was used for four frames, so the GPU is done with it. Only if
   hundreds of new models leave no shelf free is everything forgotten, as it always was before. The `DRAW` lines say `moved` and `all forgotten`
+- A sheet is read only as large as it was sent (`sheet_sent[]`): 168x132 is called 512x512, too, and what lies behind it are other sheets, which change. This holds while all
+  coordinates of a draw stay inside. Such a texture is no power of two, so it is clamped, not repeated. `--sent 0`: as large as it is called
 
 ## Half a line up and down
 The game draws every second picture (buffer 0) half a line higher, by the fraction in XYOFFSET, for interlaced televisions. The Vita part

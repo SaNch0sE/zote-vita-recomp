@@ -49,6 +49,7 @@ enum { ZD_AT_LISTS, ZD_AT_UPLOAD, ZD_AT_BATCH, ZD_AT_DRAW, ZD_AT_TEXTURE, ZD_AT_
 extern uint64_t (*zd_bench)(void);
 extern volatile uint8_t zd_at;                           /* what the drawing thread is doing: read by a sampler */
 extern struct ZdStats { uint32_t batches, verts, tris, unknown, upload_bytes, blocks, models, groups, recorded, refused, ahead, self, sprites, trusted, again, moving, moved, forgot; } zd_stats;
+extern int zd_no_sent;                                   /* 1: a sheet is read as large as it is called, not as it was sent */
 extern int zd_no_shiny;                                  /* 1: a shiny part is drawn strip by strip */
 extern int zd_no_models;                                 /* 1: every list and every sprite is decoded each time */
 
@@ -58,7 +59,7 @@ void zd_alphas(const ZdDraw *d, const void *verts, int *lo, int *hi);
 int zd_unseen(const ZdDraw *d, int hi, int amax);
 
 /* textures, by TEX0 */
-typedef struct { uint32_t x, y, w, h, part; } ZdRect;    /* part: w and h are less than the texture's, no coordinate lies outside */
+typedef struct { uint32_t x, y, w, h, part; } ZdRect;    /* part: w and h are less than the texture's, no coordinate lies outside; 2: they are no powers of two */
 ZdRect zd_tex_rect(const ZdDraw *d, const void *verts);  /* the part used: a repeating tile of a sheet, or in 2D the lines down to the last one
                                                          * the vertices reach (below may be something else) */
 typedef struct { uint32_t at, n; } ZdBlocks;             /* where in GS memory something lies: from block `at` to the n-th after it, past the end to the start */

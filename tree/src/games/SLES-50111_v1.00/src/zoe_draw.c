@@ -475,6 +475,7 @@ static void touch(uint32_t ver)                          /* after a transfer don
         set_version(at, (zd_block_version[at] ^ ver ^ x << 16 ^ y) * 0x9E3779B1u + 1);
     }
 }
+static struct { uint32_t to; uint16_t w, h; } sheet_sent[256];       /* the size of what was sent there last */
 ZdLost zd_lost;
 static void image(const uint8_t *p, uint32_t n)
 {
@@ -497,6 +498,7 @@ static void image(const uint8_t *p, uint32_t n)
     }
     zd_stats.upload_bytes += n;
     zd_at = ZD_AT_UPLOAD;
+    if (!tx.x0 && !tx.y0) { const uint32_t to = tx.bp | tx.bw << 14 | (uint32_t)tx.psm << 20, i = to * 0x9E3779B1u >> 24; sheet_sent[i].to = to; sheet_sent[i].w = (uint16_t)tx.w; sheet_sent[i].h = (uint16_t)tx.h; }
     if (image_blocks(p, n)) { zd_at = ZD_AT_LISTS; return; }
     ver = (tx.x || tx.y ? ver : 0) * 31 + hash(p, n);
     while (n && tx.on) {
@@ -527,6 +529,7 @@ static int tile(uint64_t clamp, int v, uint32_t size, uint32_t *at, uint32_t *le
 }
 /* The steps of an animated texture are small pictures at one address after the other, each called 512x512: a quarter of a megabyte to read
  * for each, of which the model shows a corner. So of a large texture only the part is taken that the coordinates reach. */
+int zd_no_sent;
 static void uv_reach(const ZdVertI *v, uint32_t n, int16_t *to)
 {
     int lo = 0, a = 0, b = 0;
@@ -534,13 +537,21 @@ static void uv_reach(const ZdVertI *v, uint32_t n, int16_t *to)
     if (lo < 0 || a > 4096 || b > 4096) a = b = 0;
     to[0] = (int16_t)a; to[1] = (int16_t)b;
 }
+/* Better still: what was sent there. A sheet of 168 x 132 is called 512x512, too, and with what lies behind it, other sheets that change, it was read anew, 6 ms each time */
 static void only_part(const ZdDraw *d, const ZdVertI *v, ZdRect *r)
 {
     int16_t to[2] = {d->uv_to[0], d->uv_to[1]};
     uint32_t w, h;
+    const uint32_t from = (uint32_t)d->tex0 & 0x3FFFFFF, i = from * 0x9E3779B1u >> 24;
     if (r->w * r->h < 1u << 16 || d->kind > ZD_TINT_POINT || (d->clamp & 3) == 3 || (d->clamp >> 2 & 3) == 3) return;
     if (!d->fixed) uv_reach(v, d->nverts, to);
     if (!to[0] && !to[1]) return;
+    if (sheet_sent[i].to == from && !zd_no_sent && (((uint32_t)to[0] * r->w) >> 12) <= sheet_sent[i].w && (((uint32_t)to[1] * r->h) >> 12) <= sheet_sent[i].h) {
+        w = (sheet_sent[i].w + 32u) & ~31u; h = (sheet_sent[i].h + 16u) & ~15u;      /* one texel more, here too */
+        if (w > r->w) w = r->w;
+        if (h > r->h) h = r->h;
+        if (w * h < r->w * r->h) { r->w = w; r->h = h; r->part = 2; return; }
+    }
     w = 2u << (31 - __builtin_clz(((uint32_t)to[0] * r->w >> 12) + 1 | 32));       /* powers of two from 64: models that share a sheet share its parts; */
     h = 2u << (31 - __builtin_clz(((uint32_t)to[1] * r->h >> 12) + 1 | 32));       /* one texel more than reached, for the filtering */
     if (w > r->w) w = r->w;
