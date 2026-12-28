@@ -1,7 +1,7 @@
 /* zoe_mate_vita.c - a hand for the game's thread on the fourth core (src/zoe_parts.c says what it does).
  *
  * Only with the CapUnlocker plugin: without it the other cores have enough to do. Above the checks ahead of the drawing, which share the core and can wait,
- * and below the sound, which cannot. */
+ * and below the sound, which cannot. The system's own threads are at 160 there: whoever comes after them starts milliseconds late in every other pass. */
 #include <psp2/kernel/threadmgr.h>
 #include "hle.h"
 
@@ -27,7 +27,7 @@ int zoe_mate_run(void (*fn)(void))
         state = -1;
         if (vita_spare_core() == SCE_KERNEL_CPU_MASK_SYSTEM) {
             go = sceKernelCreateSema("zoe_mate", 0, 0, 1, NULL);
-            SceUID t = go < 0 ? go : sceKernelCreateThread("zoe_mate", loop, 0x10000100 + 4, 0x4000, 0, SCE_KERNEL_CPU_MASK_SYSTEM, NULL);
+            SceUID t = go < 0 ? go : sceKernelCreateThread("zoe_mate", loop, 96, 0x4000, 0, SCE_KERNEL_CPU_MASK_SYSTEM, NULL);
             if (t >= 0 && sceKernelStartThread(t, 0, NULL) >= 0) state = 1;
             LOG("vita: a mate for the game's thread: %s (%08x)\n", state > 0 ? "yes" : "no", (unsigned)t);
         }

@@ -350,3 +350,7 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
 - The fourth core was handed a walk at the moment the game's thread wanted it, so the two shared it at best. A pass walks the same trees as the one before, and all the game's own work is done before its
   first walk, a small one. So the large ones are handed over there: 0.5 ms before the city is wanted, 4 ms before the building that falls. What they were judged with is kept (the view, the eye, the
   lights, the matrix above them); a walk where any of it is another is done as before. Every part was judged again at the moment of use on the PC: 1.6 million, none differs. 21.59 to 20.81 ms on core 0
+- It still began 1.7 ms late on average, in half of the passes up to 6 ms. Its priority was 164, and the system's own threads on that core have 160. It is 96 now, after the sound (80). The test load that
+  stands for the sound has the sound's priority too, and its length of today: 950 of every 5000 us, it was 1560. With the real sound 37.4 to 38.2 pictures a second
+- Core 1's time was read wrongly for a while: it is noted when that core has nothing to do, and once it always has, the notes come in lumps of many passes. Over whole rounds it is 20.9 ms a pass, before
+  and after all of this: it is the limit now, as much as core 0
