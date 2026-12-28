@@ -29,7 +29,7 @@ The game can be played, with sound, saves and movies. An automatic test player h
 ## What you need
 
 - **The European version of the game** (SLES-50111), as an `.iso` of your own disc. The American version does not work yet
-- **A PS Vita that runs homebrew**, with VitaShell and 2.2 GB of free space
+- **A PS Vita that runs homebrew**, with VitaShell and 1 GB of free space
 - **A computer with Linux** to build it. Windows with WSL may work, but nobody has tried
 - *Optional:* the [CapUnlocker](https://github.com/GrapheneCt/CapUnlocker) plugin. With it the game also uses the Vita's fourth CPU core
 

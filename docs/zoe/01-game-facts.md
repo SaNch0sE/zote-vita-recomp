@@ -7,6 +7,8 @@
 - `SLES_501.11`, VER 1.00, PAL. 3,013,592 bytes,
   SHA-256 `1422981a965199f3b1bd43903c7336d0b0492ada5842e82fde1c072435de1830`
 - `ZOE.DAT` at LBA 298 (USA: 300 [ZR]): 783 files. 535 `.pss` = 1,681 MB, `.pak` 198 MB, `.sdx` 36 MB, 22 stage `.bin`
+- Of the `.pss`, 24 have a picture: 22 movies, 1,203 MB of MPEG-2. The others are voices only. The game itself never looks at the
+  MPEG-2 data, only Sony's library does, so the port leaves it out (`tools/cut.py`, `src/zoe_cut.c`)
 
 ## Executable [scan]
 - One segment 0x200000-0x4EB5CC, entry 0x200008, stripped, ee-gcc. `.text` 0x28F684 bytes (2.6 MB)

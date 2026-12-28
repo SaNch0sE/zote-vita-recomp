@@ -19,6 +19,9 @@ void hle_plat_disc_unlock(void) __attribute__((weak));
 #define DLOCK() do { if (hle_plat_disc_lock) hle_plat_disc_lock(); } while (0)
 #define DUNLOCK() do { if (hle_plat_disc_unlock) hle_plat_disc_unlock(); } while (0)
 const char *hle_disc_dir;
+/* a pack that keeps a file of the disc in another form reads it itself (always under the disc lock) */
+int64_t hle_pack_disc_pread(int h, const char *rel, uint64_t off, void *dst, uint32_t n) __attribute__((weak));
+#define PREAD(f, off, dst, n) (hle_pack_disc_pread ? hle_pack_disc_pread((f)->h, (f)->rel, off, dst, n) : hle_plat_pread((f)->h, off, dst, n))
 static uint64_t bytes_read, sector_reads;
 /* replacement files (host --disc-override ISO=PATH; the PSP stage simply holds the replacement in disc/): e.g. a
    settings file with a smaller heap size for the PSP's memory; same size, so the ISO metadata stays */
@@ -164,7 +167,7 @@ static int64_t hle_disc_read_fd_unlocked(int idx, uint64_t off, void *dst, uint3
     if (open_entry(f) < 0) return -1;
     if (off >= f->size) return 0;
     if (off + n > f->size) n = (uint32_t)(f->size - off);
-    int64_t r = hle_plat_pread(f->h, off, dst, n);
+    int64_t r = PREAD(f, off, dst, n);
     if (r > 0) {
         bytes_read += (uint64_t)r;
         f->bytes += (uint64_t)r;
@@ -283,7 +286,7 @@ int hle_disc_read_lsn_quiet(uint32_t lsn, uint32_t nsect, void *dst)
         if (f->h >= 0 && foff < f->size) {
             uint32_t n = cnt * 2048;
             if (foff + n > f->size) n = (uint32_t)(f->size - foff);
-            r = hle_plat_pread(f->h, foff, out + (size_t)s * 2048, n);
+            r = PREAD(f, foff, out + (size_t)s * 2048, n);
             if (r > 0) { f->bytes += (uint64_t)r; bytes_read += (uint64_t)r; }
             f->reads++;
         } else if (f->h >= 0) r = 0;

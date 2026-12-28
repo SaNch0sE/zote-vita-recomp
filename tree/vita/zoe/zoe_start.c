@@ -2,6 +2,7 @@
  * anything is loaded, with words on the screen instead of a program that ends without one. */
 #include <stdio.h>
 #include <string.h>
+#include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/processmgr.h>
 #include "hle.h"
@@ -22,6 +23,17 @@ void zoe_cannot_start(const char *what, const char *how)
     sceKernelExitProcess(4);
 }
 
+/* ZOE.DAT as tools/cut.py leaves it: its first 24 bytes say how long it has to be (src/zoe_cut.c) */
+static int cut_and_complete(const char *path, long long bytes, long long whole)
+{
+    uint32_t v[6] = {0};
+    SceUID f = sceIoOpen(path, SCE_O_RDONLY, 0);
+    if (f < 0) return 0;
+    int n = sceIoRead(f, v, sizeof v);
+    sceIoClose(f);
+    return n == (int)sizeof v && !memcmp(v, "ZOECUT1", 8) && v[2] == whole && (long long)v[3] + v[4] == bytes;
+}
+
 void bare_look_at_data(void)
 {
     static const struct { const char *name; long long bytes; } NEED[] = {        /* PAL, SLES-50111 1.00 */
@@ -33,7 +45,7 @@ void bare_look_at_data(void)
         SceIoStat st;
         snprintf(path, sizeof path, VITA_ROOT "%s", NEED[i].name);
         int r = sceIoGetstat(path, &st);
-        if (r >= 0 && st.st_size > 0 && (!NEED[i].bytes || st.st_size == NEED[i].bytes)) continue;
+        if (r >= 0 && st.st_size > 0 && (!NEED[i].bytes || st.st_size == NEED[i].bytes || cut_and_complete(path, st.st_size, NEED[i].bytes))) continue;
         snprintf(what, sizeof what, "%s: %s", r < 0 ? "FILE MISSING" : "FILE NOT COMPLETE", NEED[i].name);
         zoe_cannot_start(what, r < 0 ? "COPY THE FOLDER ZOE-VITA TO UX0:DATA/" : "COPY IT TO UX0:DATA/ZOE-VITA/ AGAIN");
     }

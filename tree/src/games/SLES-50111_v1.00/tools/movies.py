@@ -4,7 +4,7 @@
     python movies.py ZOE.DAT OUT_DIR [--ffmpeg PATH] [--crf 18] [--only NAME]
 
 The .pss files of ZOE.DAT carry MPEG-2 video next to voices, subtitles and cutscene data. Only the video is converted, to
-H.264; the game goes on reading the rest from the original files. One file per movie, named after its first 16 KB of
+H.264; the game goes on reading the rest from ZOE.DAT, which cut.py then makes shorter. One file per movie, named after its first 16 KB of
 video (src/zoe_movie.c recognises it by them; several movies share their first 4 KB). Needs an ffmpeg with libx264 (for
 example the one of the Python package imageio-ffmpeg).
 
@@ -42,18 +42,22 @@ def files(f):
     yield from walk(0)
 
 
-def video(d):
-    """the MPEG-2 video of a program stream"""
-    i, out = 0, []
+def payloads(d):
+    """(begin, end) of each piece of MPEG-2 video in a program stream"""
+    i = 0
     while i + 6 <= len(d) and d[i:i + 3] == b"\0\0\1" and d[i + 3] != 0xB9:
         if d[i + 3] == 0xBA:
             i += 14 + (d[i + 13] & 7)
             continue
         n = d[i + 4] << 8 | d[i + 5]
         if d[i + 3] == 0xE0:
-            out.append(d[i + 9 + d[i + 8]:i + 6 + n])
+            yield i + 9 + d[i + 8], min(i + 6 + n, len(d))
         i += 6 + n
-    return b"".join(out)
+
+
+def video(d):
+    """the MPEG-2 video of a program stream"""
+    return b"".join(d[a:b] for a, b in payloads(d))
 
 
 def key(v):
@@ -81,6 +85,39 @@ def convert(v, ffmpeg, crf):
     return w, h, units(r.stdout)
 
 
+def make(f, out, ffmpeg="ffmpeg", crf=18, only=None):
+    """f: ZOE.DAT, open for reading"""
+    os.makedirs(out, exist_ok=True)
+    done, total = {}, 0
+    for name, at, size in files(f):
+        if not name.endswith(".pss") or (only and only not in name):
+            continue
+        f.seek(at)
+        v = video(f.read(size))
+        if not v:
+            continue
+        k = key(v)
+        if k in done:
+            if done[k] != v:
+                sys.exit("%s: another movie begins with the same %d bytes" % (name, KEY_BYTES))
+            continue
+        done[k] = v
+        to = os.path.join(out, k + ".zmv")
+        if os.path.exists(to):
+            continue
+        pictures = v.count(b"\0\0\1\0")
+        w, h, u = convert(v, ffmpeg, crf)
+        if len(u) != pictures:
+            sys.exit("%s: %d pictures became %d" % (name, pictures, len(u)))
+        with open(to + ".part", "wb") as o:
+            o.write(b"ZMV1" + struct.pack("<4I", w, h, len(u), max(map(len, u))) + struct.pack("<%dI" % len(u), *map(len, u)))
+            o.writelines(u)
+        os.replace(to + ".part", to)
+        total += os.path.getsize(to)
+        print("%s: %s.zmv, %dx%d, %d pictures, %.1f MB (was %.1f)" % (name, k, w, h, len(u), os.path.getsize(to) / 1e6, len(v) / 1e6), flush=True)
+    print("%d movies, %.0f MB written" % (len(done), total / 1e6))
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("dat")
@@ -89,36 +126,8 @@ def main():
     p.add_argument("--crf", type=int, default=18)
     p.add_argument("--only", help="movies whose name contains this")
     a = p.parse_args()
-    os.makedirs(a.out, exist_ok=True)
-    done, total = {}, 0
     with open(a.dat, "rb") as f:
-        for name, at, size in files(f):
-            if not name.endswith(".pss") or (a.only and a.only not in name):
-                continue
-            f.seek(at)
-            v = video(f.read(size))
-            if not v:
-                continue
-            k = key(v)
-            if k in done:
-                if done[k] != v:
-                    sys.exit("%s: another movie begins with the same %d bytes" % (name, KEY_BYTES))
-                continue
-            done[k] = v
-            to = os.path.join(a.out, k + ".zmv")
-            if os.path.exists(to):
-                continue
-            pictures = v.count(b"\0\0\1\0")
-            w, h, u = convert(v, a.ffmpeg, a.crf)
-            if len(u) != pictures:
-                sys.exit("%s: %d pictures became %d" % (name, pictures, len(u)))
-            with open(to + ".part", "wb") as o:
-                o.write(b"ZMV1" + struct.pack("<4I", w, h, len(u), max(map(len, u))) + struct.pack("<%dI" % len(u), *map(len, u)))
-                o.writelines(u)
-            os.replace(to + ".part", to)
-            total += os.path.getsize(to)
-            print("%s: %s.zmv, %dx%d, %d pictures, %.1f MB (was %.1f)" % (name, k, w, h, len(u), os.path.getsize(to) / 1e6, len(v) / 1e6), flush=True)
-    print("%d movies, %.0f MB written" % (len(done), total / 1e6))
+        make(f, a.out, a.ffmpeg, a.crf, a.only)
 
 
 if __name__ == "__main__":

@@ -116,6 +116,22 @@ def open_disc(path):
     return D, d
 
 
+class Part:
+    """one file of the disc, open for reading"""
+    def __init__(self, d, f):
+        self.d, self.f, self.at = d, f, 0
+
+    def seek(self, at):
+        self.at = at
+
+    def read(self, n):
+        n = max(0, min(n, self.f.size - self.at))
+        first, last = self.at // 2048, (self.at + n + 2047) // 2048
+        b = self.d.iso.read_sectors(self.f.lsn + first, last - first)[self.at % 2048:][:n] if n else b""
+        self.at += n
+        return b
+
+
 def rel(f):
     return f.rel.replace("\\", "/")
 
@@ -123,9 +139,14 @@ def rel(f):
 def make_data(a, out):
     ffmpeg = find_ffmpeg(a.ffmpeg)
     D, d = open_disc(a.iso)
+    sys.path.insert(0, TOOLS)
+    import cut
+    import movies
     to = os.path.join(out, "zoe-vita")
-    say("1/3 the disc's files")
+    say("1/4 the disc's files")
     for f in d.files:
+        if rel(f) == "ZOE.DAT":
+            continue
         p = os.path.join(to, "disc", rel(f))
         if os.path.exists(p) and os.path.getsize(p) == f.size:
             continue
@@ -136,12 +157,19 @@ def make_data(a, out):
         o.write(d.discmap_text())
     with open(os.path.join(to, "iso_meta.bin"), "wb") as o:
         o.write(D.iso_meta(d, "real"))
-    say("2/3 the movies, for the Vita's decoder: some minutes")
-    r = subprocess.run([sys.executable, os.path.join(TOOLS, "movies.py"), os.path.join(to, "disc", "ZOE.DAT"),
-                        os.path.join(to, "movies"), "--ffmpeg", ffmpeg])
-    if r.returncode:
-        raise Stop("the movies were not made")
-    say("3/3 the zip")
+    big, whole = d.find("ZOE.DAT"), os.path.join(to, "disc", "ZOE.DAT")
+    say("2/4 the movies, for the Vita's decoder: some minutes")
+    try:
+        movies.make(Part(d, big), os.path.join(to, "movies"), ffmpeg)
+    except (SystemExit, OSError, subprocess.CalledProcessError) as e:
+        raise Stop("the movies were not made: %s" % e)
+    say("3/4 the big file, without the old movie pictures: about a minute")
+    if cut.size_of_whole(whole) != big.size:
+        try:
+            cut.cut(Part(d, big), big.size, os.path.join(to, "movies"), whole)
+        except ValueError as e:
+            raise Stop("%s" % e)
+    say("4/4 the zip")
     z = os.path.join(out, "zoe-vita-data-%s.zip" % VERSION)
     with zipfile.ZipFile(z + ".part", "w", zipfile.ZIP_STORED) as o:       # stored: the Vita unpacks it much faster
         for base, dirs, names in os.walk(to):
