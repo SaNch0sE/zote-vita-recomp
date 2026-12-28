@@ -334,3 +334,11 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
   of its 277 pieces, and to draw a piece costs the same either way. That is what is left to make cheaper: about 2,500 cycles for each piece drawn, most of it matrices, one number at a time
 - Two traps. The block that CAMERA points at is the start of the scratchpad, so what looks like a passing note of the box test is the next function's input. And the game now and then copies a word that
   a finished function left on the stack: the native code leaves the same words there, or no comparison of the memory would be worth anything
+- What only the packet of a part is made of (its matrix to the picture, the light and the eye as it sees them) is calculated four numbers at a time once there is a picture. NEON rounds another
+  way than the VU0: 262,000 parts were done both ways on the Vita, the largest difference is 5 in a million, no decision differs. It gained nothing at all, which was the lesson: a loop that does one
+  part 2,000 times has everything in the cache and measures the maths, the walk waits for the memory
+- So the city's walk reads less. Its 1,790 parts take four lines of the cache each, 200 KB in every pass, to find that nothing has changed. Now the box that is kept says first if a part can be in
+  view; one that cannot, and that was at rest, is looked at in every eighth pass. 22.96 to 22.32 ms
+- Late by up to eight passes was seen at once in the pictures: a building began to fall and was gone for a moment. It leaves the city by one link of a part with nothing to draw, and its pieces come as
+  a new tree in the same pass. So the links of such parts are looked at in every pass, one line each, and all of it is for a while after a new tree. All 48 pictures are the same again. Without a
+  picture everything is looked at every time, as before
