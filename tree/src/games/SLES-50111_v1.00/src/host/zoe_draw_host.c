@@ -128,7 +128,18 @@ void zd_be_draw(const ZdDraw *d, const void *verts, const uint16_t *idx)
         g.prim = (g.prim & ~7u) | 1;
         for (uint32_t i = 0; i + 1 < d->nidx; i += 2) {
             const ZdOut *t[2] = {&o[idx[i]], &o[idx[i + 1]]};
-            if (t[0]->clip[3] > 0 && t[1]->clip[3] > 0) emit(&g, t, 2);
+            ZdOut cut[2];
+            int seen = 1;
+            if (d->kind != ZD_FLAT) for (int p = 4; p >= 0 && seen; p--) {      /* what is behind the eye is cut off */
+                float da = dist(t[0], d, p), db = dist(t[1], d, p);
+                if (da < 0 && db < 0) seen = 0;
+                else if (da < 0 || db < 0) {
+                    ZdOut r;
+                    mix(&r, t[0], t[1], da / (da - db));
+                    cut[da >= 0] = r; t[da >= 0] = &cut[da >= 0];
+                }
+            }
+            if (seen && t[0]->clip[3] > 0 && t[1]->clip[3] > 0) emit(&g, t, 2);
         }
         return;
     }
