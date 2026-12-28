@@ -327,3 +327,10 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
 - The test over four parts now also says which are in view as a whole, which are far, and which are too small to be drawn, and takes parts that move too. Checked by doing every part again the
   old way: 3.4 million on the PC and 1.2 million on the Vita (its NEON half exists only there), no answer differed. Nothing reads the depth of the parts left out for their size either: with
   other numbers in it, the memory after 5,100 passes was the same but for those numbers. 23.30 to 23.14 ms
+- The robots are trees of limbs, 152 in the test scene: some fifteen small functions for each are one now (`zoe_limbs.c`), with the VU0's own routines and every callback in the old order. It saves
+  only 0.12 ms: what the profile showed as the function's own time was the VU0's maths, not the calls
+- Four large trees are walked in a pass and there was room for three: each pushed out the one that came next. There are six places now, pieces that are hidden and shown again no longer make a tree a
+  new one, a changed one is written down without a slow walk, and a walk no longer waits for the fourth core to finish the one before. 0.05 ms: a building that falls apart is in view with nearly all
+  of its 277 pieces, and to draw a piece costs the same either way. That is what is left to make cheaper: about 2,500 cycles for each piece drawn, most of it matrices, one number at a time
+- Two traps. The block that CAMERA points at is the start of the scratchpad, so what looks like a passing note of the box test is the next function's input. And the game now and then copies a word that
+  a finished function left on the stack: the native code leaves the same words there, or no comparison of the memory would be worth anything

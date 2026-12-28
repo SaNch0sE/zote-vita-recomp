@@ -353,7 +353,7 @@ static int tiny(const R5900Reg128 *to, const uint8_t *shape)
 
 /* The first half finds out all that can be known without writing anything of the game's: any core may do it, with a context of its own. The second half
  * writes it down, on the game's core and in the game's order: the packets follow each other. */
-enum { IS_OUT, IS_TINY, IS_LATER, IS_DRAWN, IS_GONE, IS_SPECK };      /* Found.how; gone: out of view, speck: too small, and how deep is not known */
+enum { IS_OUT, IS_TINY, IS_LATER, IS_DRAWN, IS_NOTHING, IS_GONE, IS_SPECK };      /* Found.how; nothing: it is hidden; gone: out of view, speck: too small, and how deep is not known */
 enum { LIT = 1, LOOKED = 2 };                            /* Found.light: there is one; it was looked for */
 typedef struct { R5900Reg128 to[4], turned[4], lit[4]; uint32_t light; } Kept;      /* the matrix to the picture (VF24-27), the turned one (VF08-11), its light (VF12-15) */
 static void judge(R5900Ctx *c, const uint8_t *n, const uint8_t *shape, Found *r, Kept *keep, int in)      /* in: all of it is in view; result, depth and far are known */
@@ -417,6 +417,7 @@ static void depth_too(uint8_t *n)
 static int put(R5900Ctx *c, uint32_t a, uint8_t *n, const Found *r, const Kept *keep)      /* 0: ask the original (the first part of an object also opens the packet) */
 {
     HLE_FID_SCOPE(9);
+    if (r->how == IS_NOTHING) return 1;
     if (r->how >= IS_GONE) {                             /* nothing asks how deep a part is that is not drawn: found out with other numbers there */
         if (r->how == IS_SPECK) { if (!gw(OPEN)) return 0; drawn.n++; }
         if (exact_too) depth_too(n);
@@ -467,7 +468,7 @@ static int put(R5900Ctx *c, uint32_t a, uint8_t *n, const Found *r, const Kept *
         to += q << 4; used += q;
         c->r[4].d[0] = SX32(obj + (uint32_t)(int32_t)(int16_t)h(at(t), 8)); c->r[5].d[0] = SX32(gw(PACKET) + 16); c->r[6].d[0] = SX32(a);
         rc_dispatch(c, w(at(t), 12));
-        if (!mate_busy) lamps_now();
+        lamps_now();
     }
     uint8_t *e = at(to);
     pw(e, 0, 0x50000000u); pw(e, 4, w(at(w(n, SHAPE)), 104)); pw(e, 8, 0x14000015u); pw(e, 12, 0x14000000u);
@@ -488,31 +489,36 @@ static int one(R5900Ctx *c, uint32_t a, uint8_t *n, const uint8_t *shape, Kind *
 
 /* Going from part to part waits for the memory each time: where the next one is stands in this one. The city's tree is the same every frame,
  * and all its parts have their matrix, so the order of the last walk is kept. It is only a guess: every link is looked at again, many at
- * once, before it is used. A second large object may be walked in the same frame, so a few trees are kept. A new one is written down in the
- * spare place, which only becomes a kept one if the tree is worth it: one that is not leaves the others alone. */
-enum { DEEP = 8192, KEEP = 4096, WORTH = 64, TREES = 4 };
-static struct Seen { uint32_t part, next, child, shape; } trees[TREES][KEEP], *seen = trees[0];      /* seen: the one in use */
-static struct { uint32_t first, n, used, kinds, full; } tree[TREES];  /* n 0: nothing kept; full: with something to draw; kinds 0: neither is known yet */
+ * once, before it is used. Four large objects may be walked in the same frame, so a few trees are kept, and one place more than that:
+ * with one too few each would push out the one that comes next. A new or changed tree's links are written down in the spare place, which only becomes a kept one
+ * if the tree is worth it: one that is not leaves the others alone. */
+enum { DEEP = 8192, KEEP = 4096, WORTH = 64, TREES = 6 };
+static struct Seen { uint32_t part, next, child, shape; }      /* next: its two lowest bits are HAS_NONE and IS_HIDDEN */
+    trees[TREES][KEEP], *seen = trees[0];      /* seen: the one in use */
+enum { HAS_NONE = 1, IS_HIDDEN = 2 };                   /* its matrix comes from the part above it, each time; it is skipped, with all below it */
+static uint16_t needs[TREES][KEEP], above[TREES][KEEP];  /* those with HAS_NONE, from the top down; of each part the one above it, KEEP: none */
+static struct { uint32_t first, n, used, kinds, full, needs, restless; } tree[TREES];  /* n 0: nothing kept; full: with something to draw; kinds 0: neither is known yet */
 enum { KINDS = 64 };                                     /* the last one: any other */
 static uint8_t kind_at[TREES][KEEP];
 static uint32_t nseen, spare, walks;
-static int plain;                                        /* so far every part of this walk had its matrix and was not hidden */
 static uint16_t order[TREES][KEEP];                      /* the parts with something to draw, then the others */
 static Kind last;                                        /* of the part before: many have the same */
 /* The parts of a kept tree are judged in bunches by the game's core and, if it can be had, the fourth one, each taking the next bunch that nobody has. The
  * system may take the fourth core away in the middle of one for milliseconds: nobody waits for it, a bunch that is not done when its turn comes is judged once
  * more. It writes to nothing but its own Exec. */
 enum { BUNCH = 24, LINKS = 96, FREE = 0, TAKEN = 1, DONE = 2 };      /* parts to judge, others whose links are looked at; DONE + who */
-typedef struct { R5900Ctx c; Kind kind[KINDS]; Found found[KEEP]; Kept kept[KEEP]; uint32_t nkept, bad; } Exec;
+struct Four { float b[6][4]; uint32_t sum[4][4]; };      /* of four parts: their boxes (CX to HZ below), a sum of each matrix */
+typedef struct { R5900Ctx c; Kind kind[KINDS]; Found found[KEEP]; Kept kept[KEEP]; uint32_t nkept, bad, nnews, news_done; uint16_t news_at[KEEP / 4]; float most[3]; struct Four news[KEEP / 4]; } Exec;
 static Exec *execs;                                      /* 0: the game's core, 1: its mate */
-static struct { const struct Seen *seen; const uint8_t *of; const uint16_t *order; struct Still *still; uint32_t n, all, kinds, next, first, end, turn; uint8_t state[KEEP / BUNCH + KEEP / LINKS + 2]; } job;      /* bunches first..end-1 are links */
+static struct Job { const struct Seen *seen; const uint8_t *of; const uint16_t *order; struct Still *still; uint32_t n, all, kinds, next, first, end, turn; uint8_t state[KEEP / BUNCH + KEEP / LINKS + 2]; } jobs[2], *theirs = jobs;      /* bunches first..end-1 are links */
+/* Two, because the fourth core may still be busy with a bunch of the walk before, one that nobody waits for: the next walk is then done without it */
 
 /* Most of a city stands still, and most of it is out of view. So for each part of a kept tree the box round it is kept, its sides along the world's axes, and
  * four at a time are held against the sides of the picture: a tenth of the work of out_of_view(). `sum` says if the matrix is still the one it was made for; the
  * shape of a part does not change, and an eighth of them is looked at each time to be sure. */
 enum { CX, CY, CZ, HX, HY, HZ };
 static struct Still {
-    struct Four { float b[6][4]; uint32_t sum[4][4]; } four[KEEP / 4] __attribute__((aligned(32)));      /* together: six long arrays would fight for the same places of the cache */
+    struct Four four[KEEP / 4] __attribute__((aligned(32)));      /* together: six long arrays would fight for the same places of the cache */
     float most[3];
     uint8_t box[KEEP][24];
 } *still;                                                /* one for each tree */
@@ -533,10 +539,9 @@ static inline void sum_of(uint32_t to[4], const float *m)
     for (int i = 0; i < 4; i++) to[i] = (a[(i + 1) & 3] + (a[i] << 5)) ^ (c[(i + 2) & 3] - (c[i] << 11));
 }
 #endif
-static void still_at(struct Still *s, uint32_t i, const float *world, const float *box)      /* or it has moved: where is it now? */
+static void still_at(struct Four *to, uint32_t k, float *most, const float *world, const float *box)      /* or it has moved: where is it now? */
 {
-    float (*const b)[4] = s->four[i / 4].b, c[4], h[4], big[4];
-    const uint32_t k = i & 3;
+    float (*const b)[4] = to->b, c[4], h[4], big[4];
     const V4 m0 = LD(world), m1 = LD(world + 4), m2 = LD(world + 8), m3 = LD(world + 12), lo = LD(box), hi = LAST3(box), mid = TIMES(ADD(lo, hi), .5f), half = ABS(TIMES(SUB(hi, lo), .5f)), sum = ADD(ABS(mid), half);
     const V4 a0 = ABS(m0), a1 = ABS(m1), a2 = ABS(m2);
     ST(c, MLA(MLA(MLA(m3, m0, mid, 0), m1, mid, 1), m2, mid, 2)); ST(h, MLA(MLA(MUL(a0, half, 0), a1, half, 1), a2, half, 2));
@@ -544,7 +549,7 @@ static void still_at(struct Still *s, uint32_t i, const float *world, const floa
     const int fine = all_finite(world, 4) && all_finite(box, 1) && all_finite(box + 2, 1) && big[0] < 1e15f && big[1] < 1e15f && big[2] < 1e15f;
     for (int a = 0; a < 3; a++) {
         b[CX + a][k] = fine ? c[a] : 0; b[HX + a][k] = fine ? h[a] : 1e30f;      /* that is neither out nor in */
-        if (fine && big[a] > s->most[a]) s->most[a] = big[a];
+        if (fine && big[a] > most[a]) most[a] = big[a];
     }
 }
 static float side_n[3][2][4], side_e[3][2], view_w[4], view_a[3][4], far_from, near_to;                   /* for x, y, z of the picture, + w and - w: above 0 both, or below 0 both, is out of view; what may be wrong */
@@ -641,53 +646,55 @@ static uint32_t moved4(const struct Four *t, uint32_t to[4][4], const float *con
     return bits;
 #endif
 }
-static void bunch(Exec *x, uint32_t b)
+static inline uint32_t marks(const uint8_t *n) { const uint32_t e = (h(n, FLAGS) & (HIDDEN | HAS_WORLD)) ^ HAS_WORLD; return (e & HIDDEN) | e >> 7; }
+static void bunch(Exec *x, struct Job *job, uint32_t b)
 {
-    const uint32_t n = job.n, end = (b + 1) * BUNCH < n ? (b + 1) * BUNCH : n;
-    const uint16_t *const full = job.order;
-#define LINKED(p, s) ((w(p, NEXT) ^ (s)->next) | (w(p, CHILD) ^ (s)->child) | (w(p, SHAPE) ^ (s)->shape) | ((h(p, FLAGS) & (HIDDEN | HAS_WORLD)) ^ HAS_WORLD))
-    if (b >= job.first) {
-        uint32_t bad = 0, i = n + (b - job.first) * LINKS;
-        const uint32_t to = i + LINKS < job.all ? i + LINKS : job.all;
+    const uint32_t n = job->n, end = (b + 1) * BUNCH < n ? (b + 1) * BUNCH : n;
+    const uint16_t *const full = job->order;
+#define LINKED(p, s) (((w(p, NEXT) | marks(p)) ^ (s)->next) | (w(p, CHILD) ^ (s)->child) | (w(p, SHAPE) ^ (s)->shape))
+    if (b >= job->first) {
+        uint32_t bad = 0, i = n + (b - job->first) * LINKS;
+        const uint32_t to = i + LINKS < job->all ? i + LINKS : job->all;
         for (; i < to; i++) {
-            if (i + 8 < job.all) { const struct Seen *s = &job.seen[full[i + 8]]; const uint8_t *p = at(s->part); __builtin_prefetch(p + CHILD); __builtin_prefetch(p + FLAGS); __builtin_prefetch(at(s->shape) + STRIPS); }
-            const struct Seen *s = &job.seen[full[i]];
-            bad |= LINKED(at(s->part), s) | h(at(s->shape), STRIPS);
+            if (i + 8 < job->all) { const struct Seen *s = &job->seen[full[i + 8]]; const uint8_t *p = at(s->part); __builtin_prefetch(p + CHILD); __builtin_prefetch(p + FLAGS); __builtin_prefetch(at(s->shape) + STRIPS); }
+            const struct Seen *s = &job->seen[full[i]];
+            bad |= LINKED(at(s->part), s) | (s->next & IS_HIDDEN ? 0 : h(at(s->shape), STRIPS));
         }
         if (bad) x->bad = 1;
         return;
     }
-    struct Still *const st = job.still;
+    struct Still *const st = job->still;
     for (uint32_t i = b * BUNCH; i < end; i += 4) {
-        struct Four *t = &st->four[i / 4];
+        struct Four *t = &st->four[i / 4];               /* the mate changes nothing in it: what has moved goes to `news`, for the game's core to write down */
         const uint32_t some = end - i < 4 ? end - i : 4;
         const float *m[4];
         uint32_t sum[4][4], bad = 0;
         for (int l = 0; l < 160; l += 32) __builtin_prefetch((const char *)(t + 1) + l);
         for (uint32_t k = 0; k < some; k++) {
-            if (i + k + 4 < job.all) { const struct Seen *s = &job.seen[full[i + k + 4]]; const uint8_t *p = at(s->part); __builtin_prefetch(p + WORLD); __builtin_prefetch(p + WORLD + 32); __builtin_prefetch(p + CHILD); __builtin_prefetch(p + FLAGS); }
-            const struct Seen *s = &job.seen[full[i + k]];
+            if (i + k + 4 < job->all) { const struct Seen *s = &job->seen[full[i + k + 4]]; const uint8_t *p = at(s->part); __builtin_prefetch(p + WORLD); __builtin_prefetch(p + WORLD + 32); __builtin_prefetch(p + CHILD); __builtin_prefetch(p + FLAGS); }
+            const struct Seen *s = &job->seen[full[i + k]];
             const uint8_t *p = at(s->part);
             bad |= LINKED(p, s);
             m[k] = (const float *)(p + WORLD);
-            if (!((i + k + job.turn) & 7)) { const uint8_t *shape = at(s->shape); bad |= !h(shape, STRIPS) || memcmp(shape + BOX, st->box[i + k], 24); }
+            if (!((i + k + job->turn) & 7)) { const uint8_t *shape = at(s->shape); bad |= !h(shape, STRIPS) || memcmp(shape + BOX, st->box[i + k], 24); }
         }
         if (bad) { x->bad = 1; return; }
         const uint32_t moved = moved4(t, sum, m, some);
+        if (moved && x == &execs[1]) { struct Four *mine = &x->news[x->nnews]; *mine = *t; x->news_at[x->nnews++] = (uint16_t)(i / 4); t = mine; }
         for (uint32_t q = moved; q; q &= q - 1) {
             const uint32_t k = (uint32_t)__builtin_ctz(q);
             float box[7];
             memcpy(box, st->box[i + k], 24);
-            still_at(st, i + k, m[k], box);
+            still_at(t, k, x == &execs[1] ? x->most : st->most, m[k], box);
             memcpy(t->sum[k], sum[k], 16);
         }
         const uint32_t is = four(t);
         for (uint32_t k = 0; k < some; k++) {
             Found *r = &x->found[i + k];
             const uint32_t me = is >> k & 0x11111;
-            r->result = 2; r->how = IS_GONE;
-            if (me & 1) continue;
-            const struct Seen *s = &job.seen[full[i + k]];
+            const struct Seen *s = &job->seen[full[i + k]];
+            r->result = 2; r->how = s->next & IS_HIDDEN ? IS_NOTHING : IS_GONE;
+            if (me & 1 || r->how == IS_NOTHING) continue;
             const uint8_t *p = at(s->part), *shape;
             int in = 0;
             if ((me & 0x10) && (me & 0x1100)) {
@@ -704,7 +711,7 @@ static void bunch(Exec *x, uint32_t b)
             shape = at(s->shape);
             if (!in) {
                 r->how = IS_OUT;
-                in = out_of_view(p, m[k], shape, &x->kind[job.of[full[i + k]]], 0, r);
+                in = out_of_view(p, m[k], shape, &x->kind[job->of[full[i + k]]], 0, r);
                 if (in == 1) continue;
             }
             r->more = x->nkept;
@@ -713,39 +720,47 @@ static void bunch(Exec *x, uint32_t b)
         }
     }
 }
-static void ready(Exec *x, const R5900Ctx *c)
+static void ready(Exec *x, const struct Job *job, const R5900Ctx *c)
 {
-    x->c.ram = c->ram; x->c.ram_mask = c->ram_mask; x->c.fcr31 = c->fcr31; x->c.vu0 = c->vu0; x->nkept = x->bad = 0;
-    for (uint32_t i = 0; i < job.kinds; i++) unused(&x->kind[i]);
+    x->c.ram = c->ram; x->c.ram_mask = c->ram_mask; x->c.fcr31 = c->fcr31; x->c.vu0 = c->vu0; x->nkept = x->bad = x->nnews = x->news_done = 0;
+    for (int i = 0; i < 3; i++) x->most[i] = 0;
+    for (uint32_t i = 0; i < job->kinds; i++) unused(&x->kind[i]);
     unused(&x->kind[KINDS - 1]);
 }
-static void take(int who, uint32_t most)
+static void take(int who, struct Job *job, uint32_t most)
 {
     Exec *x = &execs[who];
-    for (uint32_t b; most-- && (b = __atomic_fetch_add(&job.next, 1, __ATOMIC_ACQ_REL)) < job.end;) {
-        job.state[b] = TAKEN;
-        bunch(x, b);
-        __atomic_store_n(&job.state[b], (uint8_t)(DONE + who), __ATOMIC_RELEASE);
+    for (uint32_t b; most-- && (b = __atomic_fetch_add(&job->next, 1, __ATOMIC_ACQ_REL)) < job->end;) {
+        job->state[b] = TAKEN;
+        bunch(x, job, b);
+        __atomic_store_n(&x->news_done, x->nnews, __ATOMIC_RELEASE);      /* all of these are written: one of a bunch that is not done yet may be half there */
+        __atomic_store_n(&job->state[b], (uint8_t)(DONE + who), __ATOMIC_RELEASE);
     }
 }
-static void mate(void) { take(1, ~0u); __atomic_store_n(&mate_busy, 0, __ATOMIC_RELEASE); }
+static void mate(void) { take(1, theirs, ~0u); __atomic_store_n(&mate_busy, 0, __ATOMIC_RELEASE); }
 int zoe_mate_run(void (*fn)(void)) __attribute__((weak));      /* the Vita's: starts it on core 3; 0: there is none */
 
-static int again(R5900Ctx *c, uint32_t first, const uint8_t *now)
+static int again(R5900Ctx *c, uint32_t t, const uint8_t *now)      /* the kept tree t; 0: it has changed, nothing is done yet */
 {
-    uint32_t t = 0, n = 0, bad = 0;
-    while (t < TREES && !(tree[t].n && tree[t].first == first)) t++;
-    if (t == TREES) return 0;
+    uint32_t n = 0, bad = 0;
     seen = trees[t]; nseen = tree[t].n; tree[t].used = walks;
-    if (__atomic_load_n(&mate_busy, __ATOMIC_ACQUIRE)) return -1;      /* still with the walk before; what it reads has to stay */
+    for (uint32_t i = 0; i < tree[t].needs; i++) {       /* if a link has changed this is done again */
+        const struct Seen *s = &seen[needs[t][i]];
+        const uint32_t up = above[t][needs[t][i]];
+        uint8_t *p = at(s->part);
+        const uint8_t *from = up == KEEP ? now : at(seen[up].part) + WORLD;
+        float m[4][4];
+        if (LINKED(p, s) || !all_finite((const float *)from, 4) || !all_finite((const float *)(p + OWN), 4)) { tree[t].n = 0; return 0; }
+        product(m, from, p + OWN); memcpy(p + WORLD, m, 64);
+    }
     uint8_t *of = kind_at[t];
     uint16_t *const full = order[t];
     if (!tree[t].kinds) {
         const uint8_t *has[KINDS];
         uint32_t m = 0, q;
-        for (uint32_t i = 0; i < nseen; i++) if (h(at(seen[i].shape), STRIPS)) full[n++] = (uint16_t)i;
+        for (uint32_t i = 0; i < nseen; i++) if (!(seen[i].next & IS_HIDDEN && seen[i].child) && h(at(seen[i].shape), STRIPS)) full[n++] = (uint16_t)i;
         tree[t].full = n;
-        for (uint32_t i = 0; i < nseen; i++) if (!h(at(seen[i].shape), STRIPS)) full[n++] = (uint16_t)i;
+        for (uint32_t i = 0; i < nseen; i++) if ((seen[i].next & IS_HIDDEN && seen[i].child) || !h(at(seen[i].shape), STRIPS)) full[n++] = (uint16_t)i;
         for (uint32_t i = 0; i < tree[t].full; i++) {
             const uint8_t *p = at(seen[full[i]].part) + WORLD;
             for (q = 0; q < m && memcmp(has[q], p, 48); q++) {}
@@ -753,42 +768,51 @@ static int again(R5900Ctx *c, uint32_t first, const uint8_t *now)
             of[full[i]] = (uint8_t)q;                    /* KINDS - 1 if there was no room */
         }
         tree[t].kinds = m + 1;
-        if (!execs && !((execs = calloc(2, sizeof *execs)) && (still = calloc(TREES, sizeof *still)))) rt_fatal(c, "zoe_parts: no memory", first, n);
+        if (!execs && !((execs = calloc(2, sizeof *execs)) && (still = calloc(TREES, sizeof *still)))) rt_fatal(c, "zoe_parts: no memory", tree[t].first, n);
         memset(still[t].most, 0, sizeof still[t].most);
         for (uint32_t i = 0; i < tree[t].full; i++) {
             const struct Seen *s = &seen[full[i]];
             memcpy(still[t].box[i], at(s->shape) + BOX, 24);
             float box[7];
             memcpy(box, still[t].box[i], 24);
-            still_at(&still[t], i, (const float *)(at(s->part) + WORLD), box);
+            still_at(&still[t].four[i / 4], i & 3, still[t].most, (const float *)(at(s->part) + WORLD), box);
             sum_of(still[t].four[i / 4].sum[i & 3], (const float *)(at(s->part) + WORLD));
         }
     }
-    job.still = &still[t]; job.turn = walks;
-    sides_now(job.still);
+    const int idle = !__atomic_load_n(&mate_busy, __ATOMIC_ACQUIRE);
+    struct Job *const job = idle || theirs == &jobs[1] ? &jobs[0] : &jobs[1];
+    job->still = &still[t]; job->turn = walks;
+    sides_now(job->still);
     exact_too = !zoe_short_sprites && !fast_test;
     n = tree[t].full;
-    job.seen = seen; job.of = of; job.order = full; job.n = n; job.all = nseen; job.kinds = tree[t].kinds; job.next = 0;
-    job.first = (n + BUNCH - 1) / BUNCH; job.end = job.first + (nseen - n + LINKS - 1) / LINKS;
-    memset(job.state, FREE, job.end);
+    job->seen = seen; job->of = of; job->order = full; job->n = n; job->all = nseen; job->kinds = tree[t].kinds; job->next = 0;
+    job->first = (n + BUNCH - 1) / BUNCH; job->end = job->first + (nseen - n + LINKS - 1) / LINKS;
+    memset(job->state, FREE, job->end);
     tiny_pass();
     lamps_now();
-    ready(&execs[0], c);
-    if (with_mate && job.end >= 4) {
-        ready(&execs[1], c);
+    ready(&execs[0], job, c);
+    if (with_mate && idle && job->end >= 4) {
+        ready(&execs[1], job, c);
+        theirs = job;
         mate_busy = 1;
         __sync_synchronize();
-        if (!zoe_mate_run) { take(1, job.end / 2); mate_busy = 0; }      /* the PC's: half of them the mate's way */
+        if (!zoe_mate_run) { take(1, job, job->end / 2); mate_busy = 0; }      /* the PC's: half of them the mate's way */
         else if (!zoe_mate_run(mate)) mate_busy = 0;
     }
-    take(0, ~0u);
-    uint8_t who[sizeof job.state];
-    for (uint32_t b = 0; b < job.end; b++) {
-        who[b] = __atomic_load_n(&job.state[b], __ATOMIC_ACQUIRE);
-        if (who[b] < DONE) { bunch(&execs[0], b); who[b] = DONE; }
-        bad |= execs[who[b] - DONE].bad;
+    take(0, job, ~0u);
+    uint8_t who[sizeof job->state], theirs_too = 0;
+    for (uint32_t b = 0; b < job->end; b++) {
+        who[b] = __atomic_load_n(&job->state[b], __ATOMIC_ACQUIRE);
+        if (who[b] < DONE) { bunch(&execs[0], job, b); who[b] = DONE; }
+        bad |= execs[who[b] - DONE].bad; theirs_too |= who[b] == DONE + 1;
     }
     if (bad) { tree[t].n = 0; return 0; }
+    if (theirs_too) {
+        const Exec *x = &execs[1];
+        const uint32_t news = __atomic_load_n(&x->news_done, __ATOMIC_ACQUIRE);
+        for (uint32_t i = 0; i < news; i++) if (who[x->news_at[i] * 4u / BUNCH] == DONE + 1) job->still->four[x->news_at[i]] = x->news[i];
+        for (int a = 0; a < 3; a++) if (x->most[a] > job->still->most[a]) job->still->most[a] = x->most[a];
+    }
     for (uint32_t i = 0; i < n; i++) {
         if (i + 6 < n) __builtin_prefetch(at(seen[full[i + 6]].part) + FLAGS);
         const struct Seen *s = &seen[full[i]];
@@ -816,8 +840,6 @@ static void walk(R5900Ctx *c, uint32_t first, const uint8_t *now, uint32_t to)  
             __builtin_prefetch(q + BOX); __builtin_prefetch(q + STRIPS);
         }
         uint32_t flags = h(n, FLAGS), child = w(n, CHILD);
-        if ((flags & (HIDDEN | HAS_WORLD)) != HAS_WORLD || nseen == KEEP) plain = 0;
-        if (plain) seen[nseen++] = (struct Seen){a, w(n, NEXT), child, w(n, SHAPE)};
         if (flags & HIDDEN) continue;
         const uint8_t *shape = at(w(n, SHAPE));
         int empty = !h(shape, STRIPS), whole = 1;
@@ -829,6 +851,63 @@ static void walk(R5900Ctx *c, uint32_t first, const uint8_t *now, uint32_t to)  
         if (!whole || (!empty && !one(c, a, n, shape, &last, 1))) original(c, a, n, now);
         if (child) walk(c, child, n + WORLD, k);
     }
+}
+
+static int links(R5900Ctx *c, uint32_t t, uint32_t first, uint32_t up, uint32_t to)      /* writes the tree down as t, in walk()'s order; 0: it is too large */
+{
+    uint32_t k = to;
+    for (uint32_t n = first; n; n = w(at(n), NEXT)) {
+        if (k == DEEP) rt_fatal(c, "zoe_parts: too many parts", first, k);
+        line[k++] = n;
+    }
+    while (k > to) {
+        const uint32_t a = line[--k];
+        if (k >= to + 3) { const uint8_t *p = at(line[k - 3]); __builtin_prefetch(p + CHILD); __builtin_prefetch(p + FLAGS); }
+        const uint8_t *n = at(a);
+        const uint32_t child = w(n, CHILD), mark = marks(n), me = nseen;
+        if (me == KEEP) return 0;
+        seen[nseen++] = (struct Seen){a, w(n, NEXT) | mark, child, w(n, SHAPE)};
+        if (mark & IS_HIDDEN) continue;
+        above[t][me] = (uint16_t)up;
+        if (mark) needs[t][tree[t].needs++] = (uint16_t)me;
+        if (child && !links(c, t, child, me, k)) return 0;
+    }
+    return 1;
+}
+/* The pieces of a building that comes down are shown and hidden, a few of them in every other pass. For a piece with nothing below it that changes nothing else that is
+ * kept: a tree where it has happened is looked through before each walk. 0: something else has changed */
+static int marks_now(uint32_t t)
+{
+    struct Seen *const s = trees[t];
+    const uint32_t n = tree[t].n;
+    uint32_t other = 0, bad = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        if (i + 6 < n) { const uint8_t *q = at(s[i + 6].part); __builtin_prefetch(q + CHILD); __builtin_prefetch(q + FLAGS); }
+        const uint32_t x = LINKED(at(s[i].part), &s[i]), may = s[i].child ? HAS_NONE : HAS_NONE | IS_HIDDEN;
+        bad |= x & ~may;
+        if (x & may) { s[i].next ^= x & may; other = 1; }
+    }
+    if (bad) return 0;
+    if (other) { tree[t].needs = 0; for (uint32_t i = 0; i < n; i++) if ((s[i].next & (HAS_NONE | IS_HIDDEN)) == HAS_NONE) needs[t][tree[t].needs++] = (uint16_t)i; }
+    return 1;
+}
+static int fast(R5900Ctx *c, uint32_t first, const uint8_t *now)      /* 0: not a tree to keep */
+{
+    uint32_t t = 0, restless = 0;
+    while (t < TREES && !(tree[t].n && tree[t].first == first)) t++;
+    if (t < TREES) {
+        if (!(tree[t].restless && !marks_now(t)) && again(c, t, now)) return 1;
+        const uint32_t n = tree[t].n = nseen;            /* again() has let it go: was it only this? */
+        if (!tree[t].restless && n && marks_now(t)) { tree[t].restless = 1; if (again(c, t, now)) return 1; }
+        restless = tree[t].restless; tree[t].n = 0;
+    }
+    t = spare;
+    seen = trees[t]; nseen = tree[t].needs = 0;
+    if (!links(c, t, first, KEEP, 0) || nseen < WORTH) return 0;
+    tree[t].first = first; tree[t].n = nseen; tree[t].used = walks; tree[t].kinds = 0; tree[t].restless = restless;
+    for (uint32_t i = 0; i < TREES; i++) if (!tree[i].n) { spare = i; break; } else if (tree[i].used < tree[spare].used) spare = i;
+    tree[spare].n = 0;
+    return again(c, t, now);
 }
 
 HLE_FN(zoeParts)
@@ -848,16 +927,6 @@ HLE_FN(zoeParts)
     }
     uint32_t first = (uint32_t)c->r[4].d[0];
     walks++;
-    const int kept = again(c, first, (const uint8_t *)now);      /* 1: done; 0: another tree; -1: not now */
-    if (kept <= 0) {
-        nseen = 0; plain = !kept; unused(&last); tiny_pass(); lamps_now();
-        if (!kept) seen = trees[spare];
-        walk(c, first, (const uint8_t *)now, 0);
-        if (plain && nseen >= WORTH) {
-            tree[spare].first = first; tree[spare].n = nseen; tree[spare].used = walks; tree[spare].kinds = 0;
-            for (uint32_t t = 0; t < TREES; t++) if (!tree[t].n) { spare = t; break; } else if (tree[t].used < tree[spare].used) spare = t;
-            tree[spare].n = 0;
-        }
-    }
+    if (!fast(c, first, (const uint8_t *)now)) { unused(&last); tiny_pass(); lamps_now(); walk(c, first, (const uint8_t *)now, 0); }
     memcpy(&c->vu0.vf[28], now, 64);
 }
