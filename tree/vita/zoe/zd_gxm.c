@@ -2111,6 +2111,7 @@ int zoe_ref_arg(int argc, char **argv, int *i)
     if (!strcmp(argv[*i], "--behind")) { behind_on = atoi(argv[++*i]); return 1; }              /* 0: without blur and trails */
     if (!strcmp(argv[*i], "--staged")) { staged = atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--ahead")) { ck_on = atoi(argv[++*i]); return 1; }
+    if (!strcmp(argv[*i], "--shiny")) { zd_no_shiny = !atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--models")) { zd_no_models = !atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--shots")) { zd_gxm_shots(argv[++*i]); return 1; }
     return 0;

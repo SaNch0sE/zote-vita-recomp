@@ -49,6 +49,7 @@ enum { ZD_AT_LISTS, ZD_AT_UPLOAD, ZD_AT_BATCH, ZD_AT_DRAW, ZD_AT_TEXTURE, ZD_AT_
 extern uint64_t (*zd_bench)(void);
 extern volatile uint8_t zd_at;                           /* what the drawing thread is doing: read by a sampler */
 extern struct ZdStats { uint32_t batches, verts, tris, unknown, upload_bytes, blocks, models, groups, recorded, refused, ahead, self, sprites, trusted, again; } zd_stats;
+extern int zd_no_shiny;                                  /* 1: a shiny part is drawn strip by strip */
 extern int zd_no_models;                                 /* 1: every list and every sprite is decoded each time */
 
 /* the vertices' alphas, 128 = 1; and whether the draw changes nothing: blended by an alpha that is 0 everywhere, no depth. amax: the

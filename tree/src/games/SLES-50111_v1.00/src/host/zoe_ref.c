@@ -30,6 +30,8 @@ int zoe_ref_arg(int argc, char **argv, int *i)
         prims = atoi(argv[++*i]);
     } else if (!strcmp(o, "--census")) {
         gsr_census = atoi(argv[++*i]);
+    } else if (!strcmp(o, "--shiny")) {
+        zd_no_shiny = !atoi(argv[++*i]);
     } else if (!strcmp(o, "--models")) {                 /* 0: every list decoded each time */
         zd_no_models = !atoi(argv[++*i]);
     } else if (!strcmp(o, "--draw")) {                   /* pictures by zoe_draw.c instead */

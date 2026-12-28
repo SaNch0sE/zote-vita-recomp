@@ -1207,7 +1207,7 @@ typedef struct { uint32_t a, at, n; } Const;             /* n quadwords from the
 typedef struct {                                         /* what every replay reads comes first: three cache lines */
     uint32_t a, prog, len, h, first, n, since;           /* since: the frame it was written down in */
     uint8_t state, tries, dbf, cl, wl, skip, wrote[2];   /* state: 1 kept, 2 not possible with these contents. wrote: which of head */
-    uint8_t mask_set, regs_set;
+    uint8_t mask_set, regs_set, shiny;                   /* shiny: its groups are in the order of shiny(), right only while it is not see-through */
     uint32_t con, ncon, mask;
     uint32_t mat[2];                                     /* where the first two of each half of head are, as in Group */
     uint32_t ref, nref;                                  /* the list and what it points to: vertices, the materials' colours */
@@ -1388,6 +1388,42 @@ static int leave_out(Model *m)                           /* what is read anew ea
     m->h = m->c.h = contents(m); m->c.done = frame_no; m->c.same = m->c.split = 0;
     return 1;
 }
+/* Shiny metal comes strip by strip, each twice: the strip, then its reflection, blended. In that order nothing goes together, and a robot's part is up to 83 draws of five
+ * corners. But if every strip covers what is behind it, all strips may come first and the reflections after them: what is hidden in the end is so by its depth, and a
+ * reflection only passes where its own strip is seen. So few are left as there are textures. Strips are sent as blended, too; they cover if the alpha of all colours is 127
+ * or 128 (1), or 0 where the alpha test leaves them out, and the model's is 128, constant 39, which model() looks at each time: what fades away is drawn batch by batch. --shiny 0: as it comes */
+int zd_no_shiny;
+static int covers(const ZdDraw *d)                       /* but for the model's alpha */
+{
+    uint32_t c[256], n, psm = d->tex0 >> 20 & 63;
+    if (d->kind == ZD_ENV_POS || d->kind == ZD_ENV_NORMAL || d->flat || d->is_float || !(d->test >> 16 & 1) || (d->zbuf >> 32 & 1)) return 0;
+    if (!(d->prim & 0x40)) return 1;
+    if ((d->alpha & 0xFF) != 0x44) return 0;             /* (colour - picture) * alpha + picture */
+    if (!(d->prim & 0x10) || !(d->tex0 >> 34 & 1)) return 1;                                      /* no texture, or its alpha is not used */
+    if (psm != 0x13 && psm != 0x14) return 0;
+    n = zd_palette(d->tex0, c);
+    const uint32_t least = (d->test & 15) == 11 ? d->test >> 4 & 255 : 0;        /* drawn only if at least so much */
+    for (uint32_t i = 0; i < n; i++) if (c[i] >> 24 != 128 && c[i] >> 24 != 127 && (c[i] >> 24 || !least)) return 0;
+    return n != 0;
+}
+static int second_pass(uint32_t b) { return rec.d[b].kind == ZD_ENV_POS || rec.d[b].kind == ZD_ENV_NORMAL; }
+static int shiny(uint16_t *order)                        /* 1: the batches may be drawn in this order */
+{
+    static uint8_t is[RB];
+    uint32_t n = 0, second = 0;
+    if (zd_no_shiny) return 0;
+    for (uint32_t b = 0; b < rec.nb; b++) {
+        const ZdDraw *d = &rec.d[b];
+        uint32_t c = 0;
+        while (c < b && c < 16 && rec.d[b - 1 - c].tex0 != d->tex0) c++;      /* the same texture as one just before it: the same answer */
+        is[b] = d->kind == ZD_ENV_POS || d->kind == ZD_ENV_NORMAL ? 2 : c < b && c < 16 && is[b - 1 - c] == 1 && rec.d[b - 1 - c].prim == d->prim && rec.d[b - 1 - c].alpha == d->alpha && rec.d[b - 1 - c].test == d->test && !d->flat ? 1 : (uint8_t)covers(d);
+        if (!is[b] || rec.after[b] != rec.nc) return 0;      /* constants set in between */
+        second += is[b] == 2;
+    }
+    if (!second) return 0;
+    for (int k = 1; k < 3; k++) for (uint32_t b = 0; b < rec.nb; b++) if (is[b] == k) order[n++] = (uint16_t)b;
+    return 1;
+}
 static void rec_end(Model *m)
 {
     static uint16_t in[RB], first[RB];                   /* a batch's group, a group's first batch */
@@ -1405,8 +1441,12 @@ static void rec_end(Model *m)
     /* Solid ones may go to any group, the depth sorts them. What is blended, and the second passes of shiny things, which use what the
      * first has written, stay behind the batch they followed. */
     uint32_t ng = 0;
-    for (uint32_t b = 0; b < rec.nb; b++) {
+    static uint16_t order[RB];
+    m->shiny = (uint8_t)shiny(order);
+    for (uint32_t o = 0; o < rec.nb; o++) {
+        const uint32_t b = m->shiny ? order[o] : o;
         uint32_t g = !(rec.d[b].prim & 0x40) || !b ? 0 : in[b - 1];
+        if (m->shiny && !(b && second_pass(b) && second_pass(b - 1))) g = 0;      /* two reflections on the same strip stay one after the other */
         while (g < ng && (rec.k[first[g]] != rec.k[b] || rec.own[first[g]] != rec.own[b] || !same_group(first[g], b))) g++;
         if (g == ng) first[ng++] = (uint16_t)b;
         in[b] = (uint16_t)g;
@@ -1574,6 +1614,7 @@ static Model *model(uint32_t a, int *draw)               /* the called list at a
     if (m->state) {
         uint32_t f = frame_no;
         if (m->c.done + 1 == f && m->state == 1 && !due(m, f)) { job(f, &m->c, contents, m); m->c.done = f; zd_stats.trusted++; }     /* c.h is still its h */
+        if (m->shiny && K.m[0x39][3] != 128) return NULL;
         if (check(&m->c, contents, m) == m->h) { *draw = m->state == 1; return *draw ? m : NULL; }
         m->tries++;
     }
