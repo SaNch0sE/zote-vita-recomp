@@ -1613,7 +1613,7 @@ static int is_sprite(const uint32_t *w)
     static const struct { uint8_t at; uint32_t is; } T[] = {{0, 0x10000012}, {2, 0x01000101}, {3, 0x6C060000}, {28, 0}, {29, 0}, {30, 0}, {31, 0x6C010008}, {36, 0x14000015}, {37, 0x14000000}, {38, 0}, {39, 0x6C038002},
         {40, 2}, {41, 5}, {52, 0}, {53, 0}, {54, 0}, {55, 0x6C0580F0}, {76, 0x30000006}, {78, 0}, {79, 0x6C0680F5}, {80, 0x10000000}, {82, 0x13000000}, {83, 0x17000000}};
     for (uint32_t i = 0; i < sizeof T / sizeof *T; i++) if (w[T[i].at] != T[i].is) return 0;
-    return !(w[35] & 0x8000);
+    return !(w[35] & 0x8000) && (w[49] >> 15 & 7) == 6;      /* a line between two points is sent just the same (the guide to a place on the map) */
 }
 static uint32_t sprites(uint32_t a)                      /* a run's sprites from a on that are done, 0: read it as usual */
 {
