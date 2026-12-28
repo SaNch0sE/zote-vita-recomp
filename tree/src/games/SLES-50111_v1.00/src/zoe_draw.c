@@ -654,6 +654,8 @@ static int elsewhere(ZdDraw *d)                          /* 0: not to be drawn *
     d->frame = to | 0xFFFFFFFFull << 32; d->zbuf &= ~(1ull << 32); d->test = 0x30000; d->prim &= ~0x50u;
     return 1;
 }
+static void held_out(void);
+static int holding;                                      /* the batches of the list that is written down are not drawn yet */
 static int state(ZdDraw *d, uint32_t prim)               /* 0: not to be drawn */
 {
     int cx = prim >> 9 & 1;
@@ -661,6 +663,7 @@ static int state(ZdDraw *d, uint32_t prim)               /* 0: not to be drawn *
     d->tex0 = gr[6 + cx]; d->clamp = gr[8 + cx]; d->tex1 = gr[0x14 + cx]; d->alpha = gr[0x42 + cx]; d->test = gr[0x47 + cx];
     d->frame = gr[0x4C + cx]; d->zbuf = gr[0x4E + cx]; d->scissor = gr[0x40 + cx]; d->xyoffset = gr[0x18 + cx];
     d->texa = gr[0x3B]; d->fogcol = gr[0x3D]; d->colclamp = gr[0x46]; d->pabe = gr[0x49]; d->fba = gr[0x4A + cx];
+    if (holding && !is_picture(d->frame)) held_out();
     return aside || !is_picture(d->frame) ? elsewhere(d) : 1;
 }
 
@@ -684,6 +687,7 @@ static void gs_vertex(uint32_t x, uint32_t y, uint32_t z, int kick)
         int seen = state(&d, prim & ~0x100u);
         d.kind = d.base = ZD_SCREEN; d.is_float = 1; d.nverts = d.nidx = (uint32_t)need[type];
         d.hdr[0][0] = (float)pv.fog;
+        if (holding) held_out();
         if (seen) zd_be_draw(&d, pv.v, idx);
         zd_stats.batches++; zd_stats.verts += d.nverts;
     }
@@ -772,7 +776,7 @@ static void gif(Gif *g, const uint8_t *p, uint32_t n)
             }
         } else {
             uint32_t k = g->loop < n ? g->loop : n;
-            if (tx.on) image(p, 16 * k);
+            if (tx.on) { if (holding) held_out(); image(p, 16 * k); }
             g->loop -= k; n -= k - 1; p += 16 * (k - 1);
             if (!g->loop) g->active = 0;
         }
@@ -798,6 +802,7 @@ static uint32_t last_n, last_seen;
 
 static void rec_draw(const ZdDraw *d, const ZdVertI *v, int same);
 static void rec_material(uint32_t top);
+static int rec_failed(void);
 static void rec_reads(uint32_t at, uint32_t n);
 static void rec_bad(void);
 static void rec_unpack(uint32_t a, uint32_t num, uint32_t whole, int m, const uint8_t *s);
@@ -972,8 +977,8 @@ static void batch(uint32_t top, int bones, uint32_t b0, uint32_t b1, int morph)
     d.lines = type == 1 || type == 2;
     int seen = state(&d, prim);
     zd_stats.batches++; zd_stats.verts += n; zd_stats.tris += d.nidx / 3;
-    if (recording) { rec_material(top); rec_draw(&d, cur.i, 0); }
-    if (d.nidx && seen) zd_be_draw(&d, &cur, idx);
+    if (recording) { rec_material(top); rec_draw(&d, cur.i, 0); if (holding && rec_failed()) held_out(); }
+    if (d.nidx && seen && !holding) zd_be_draw(&d, &cur, idx);
     zd_at = ZD_AT_BATCH;
     union Verts *t = pcur;
     pcur = pprev; pprev = t;                             /* (9 KB: a copy of it for each batch was a quarter of all the time) */
@@ -998,8 +1003,8 @@ static void again(uint32_t top, int kind)                /* the previous batch w
     d.nidx = triangles(prim & 7, n, NULL);
     int seen = state(&d, prim);
     zd_stats.batches++; zd_stats.verts += n; zd_stats.tris += d.nidx / 3;
-    if (recording) rec_draw(&d, prev.i, 1);
-    if (d.nidx && seen) zd_be_draw(&d, &prev, idx);
+    if (recording) { rec_draw(&d, prev.i, 1); if (holding && rec_failed()) held_out(); }
+    if (d.nidx && seen && !holding) zd_be_draw(&d, &prev, idx);
 }
 
 static void start(uint32_t pc, int cont)
@@ -1218,17 +1223,23 @@ static struct {
     int bad;                                             /* why it cannot be kept */
     uint32_t serial, tops, dbf, nb, nv, ni, last_v, mem[1024], src[1024], reg[256];      /* src: where in the game's memory it came from, 0: elsewhere */
     ZdDraw d[RB];
-    uint32_t v0[RB], i0[RB], k[RB], own[RB], nc, mask_set, far;   /* far: constants other than those of the reflection are set */
+    uint32_t v0[RB], i0[RB], k[RB], after[RB], own[RB], nc, mask_set, far;   /* far: constants other than those of the reflection are set */
     Const c[RC], mats[RM];
     uint32_t nm, mat, m[RB];                             /* materials; that of the last batch; of each */
     ZdVertI v[RV];
     uint16_t i[RI];
+    struct { ZdConst k; uint64_t r[8]; } was;            /* before it: the constants, and the registers of KEPT */
 } rec;
 
 static void rec_bad(void) { if (!rec.bad) rec.bad = 1; }
 static void rec_mem(uint32_t at, uint32_t n, uint32_t src) { for (uint32_t i = 0; i < n; i++) { rec.mem[(at + i) & 1023] = rec.serial; rec.src[(at + i) & 1023] = src ? src + 16 * i : 0; } }
 static void rec_mask(void) { rec.mask_set = 1; }
-static void rec_reg(uint32_t r) { rec.reg[r] = rec.serial; }
+static int rec_failed(void) { return rec.bad; }
+static void rec_reg(uint32_t r)
+{
+    rec.reg[r] = rec.serial;
+    if (holding && !memchr(KEPT, (int)r, NKEPT)) held_out();       /* it cannot be kept, and this may be about where the next ones are drawn */
+}
 static uint32_t material(uint32_t top)                   /* where the first two constants of a batch came from, if together */
 {
     uint32_t a = rec.src[top & 1023];
@@ -1253,7 +1264,7 @@ static void rec_draw(const ZdDraw *d, const ZdVertI *v, int same)      /* same: 
     uint32_t cx = d->prim >> 9 & 1, own = 0;
     for (uint32_t r = cx; r < NKEPT; r += 2) if (rec.reg[KEPT[r]] == rec.serial) own |= 1u << r;
     rec.own[rec.nb] = own; rec.m[rec.nb] = rec.mat;
-    rec.k[rec.nb] = rec.far || d->kind == ZD_ENV_POS ? rec.nc : 0;
+    rec.k[rec.nb] = rec.far || d->kind == ZD_ENV_POS ? rec.nc : 0; rec.after[rec.nb] = rec.nc;
     rec.d[rec.nb] = *d; rec.v0[rec.nb] = rec.last_v; rec.i0[rec.nb++] = rec.ni;
     memcpy(rec.i + rec.ni, idx, 2 * d->nidx); rec.ni += d->nidx;
 }
@@ -1281,12 +1292,36 @@ static void rec_unpack(uint32_t a, uint32_t num, uint32_t whole, int m, const ui
         for (uint32_t i = 0; i < num; i++) { rec_reads(a + i * cl, 1); rec.src[(a + i * cl) & 1023] = 0; }
     }
 }
+/* A new model is not drawn batch by batch while it is written down, but once at the end, as in every frame after: where a building breaks there are two hundred of them
+ * in one frame, with 1,200 batches. If it turns out that it cannot be kept, or something comes that has its place among the draws, those so far are drawn as they came. */
+static int hold = 1;
+static void constants_were(void) { if (rec.nc) { K = rec.was.k; ROWS(0, 64); const_gen++; } }
+static void held_out(void)
+{
+    static ZdConst now;
+    const uint8_t was_at = zd_at;
+    uint32_t c = 0;
+    holding = 0;
+    if (!rec.nb) return;
+    now = K;
+    constants_were();
+    for (uint32_t b = 0; b < rec.nb; b++) {
+        ZdDraw d = rec.d[b];
+        for (; c < rec.after[b]; c++) { memcpy(K.m[rec.c[c].at], hle_ram + rec.c[c].a, 16 * rec.c[c].n); ROWS(rec.c[c].at, rec.c[c].n); const_gen++; }
+        d.k = &K; d.const_gen = const_gen;
+        if (!aside || elsewhere(&d)) zd_be_draw(&d, rec.v + rec.v0[b], rec.i + rec.i0[b]);      /* all of them are of the picture */
+    }
+    if (rec.nc) { K = now; ROWS(0, 64); const_gen++; }
+    zd_at = was_at;
+}
 static void rec_begin(void)
 {
     recording = 1; rec.bad = 0; rec.serial++;
     rec.nb = rec.nv = rec.ni = rec.nc = rec.nm = rec.mat = rec.mask_set = rec.far = 0;
     rec.tops = vif.tops; rec.dbf = vif.dbf;
     if (vif.mode || vif.cl != 1 || vif.wl != 1) rec.bad = 4;
+    holding = hold && !rec.bad;
+    if (holding) { rec.was.k = K; for (int r = 0; r < NKEPT; r++) rec.was.r[r] = gr[KEPT[r]]; }
 }
 /* A model that has stayed the same for 64 frames and was there in the last one too did not change once in 11800 passes, and a megabyte a
  * frame is a lot to read: it is looked at in every fourth frame. A change would be seen up to three frames late; what is drawn is a
@@ -1471,6 +1506,17 @@ static void replay(const Model *m)
     vif.cl = m->cl; vif.wl = m->wl; skip = m->skip;
     last_n = 0;
     zd_stats.models++; zd_stats.groups += m->n;
+}
+static void rec_draws(const Model *m)                    /* what was held back, at the end of its list */
+{
+    if (m->state != 1) { held_out(); return; }
+    holding = 0;
+    constants_were();
+    for (int r = 0; r < NKEPT; r++) gr[KEPT[r]] = rec.was.r[r];
+    vif.dbf = rec.dbf; vif.tops = rec.tops;
+    zd_at = ZD_AT_REPLAY;
+    replay(m);
+    zd_at = ZD_AT_TAGS;
 }
 static int by_address(const void *a, const void *b)
 {
@@ -1905,7 +1951,7 @@ static void kick(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t ta
         }
         if ((chcr >> 6 & 1) && ch == 1) vif_words(w + 2, 2);
         send(ch, data, n);
-        if (m && !asp) { rec_end(m); m = NULL; }
+        if (m && !asp) { rec_end(m); if (holding) rec_draws(m); m = NULL; }
         else if (ch == 1 && asp == 1 && (w[0] >> 28 & 7) == 5) {
             int draw;
             zd_at = ZD_AT_FIND;
