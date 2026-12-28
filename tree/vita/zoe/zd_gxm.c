@@ -707,7 +707,7 @@ static void bars_look(const ZdVertF *v, uint32_t n)       /* in clip space, quad
  * once: its colour is what the layers add, its alpha how much they cover, which comes to the same. A run is held back until it ends, so it
  * is known how much it covers; one below small.from is drawn as ever. */
 enum { SW = 480, SH = 272, NHELD = 256 };
-static struct { float from, most; int tex, kept, used; SceGxmFragmentProgram *depth, *over; ZdVertF *quad; unsigned frames; float peak; } small = {.from = 50};     /* kept: this frame's depth is stored */
+static struct { float from, most, last; int tex, kept, used, look; SceGxmFragmentProgram *depth, *over; ZdVertF *quad; unsigned frames; float peak; } small = {.from = 30};     /* last: when it was looked at; look: in this frame; kept: its depth is stored */
 static struct { Cmd c; SceGxmFragmentProgram *fp; } held_cmds[NHELD];
 static uint32_t nheld;
 static float held_area;
@@ -779,6 +779,7 @@ static float covers(const ZdVertF *v, const uint16_t *idx, uint32_t n)         /
     float sum = 0;
     for (; n >= 3; n -= 3, idx += 3) {
         float a[2][8][2], q[3] = {v[idx[0]].uv[2], v[idx[1]].uv[2], v[idx[2]].uv[2]};
+        if (q[0] <= 0 && q[1] <= 0 && q[2] <= 0) continue;
         if (q[0] <= 0 || q[1] <= 0 || q[2] <= 0) { sum += 2; continue; }       /* partly behind the eye: a guess */
         int k = 3, w = 0, out = 0;
         for (int i = 0; i < 3; i++) for (int j = 0; j < 2; j++) { float x = a[0][i][j] = v[idx[i]].p[j] / q[i]; out |= (x > 1) << j | (x < -1) << (2 + j); }
@@ -904,7 +905,7 @@ static void one_pass(const ZdDraw *d, Vs *v, unsigned vkey, int tex, const Pal *
     c->fp = fp; c->vp = v->vp; c->pal = pal; c->ub = vkey == VS_PLACED ? NULL : UK.at; c->n = d->nidx;
     c->tex = p->fk & 1 ? tex : 0; c->zfunc = p->zfunc; c->fog = (uint32_t)d->fogcol & 0xFFFFFF; memcpy(c->test, p->test, sizeof c->test);
     uint32_t at = to2.own % NCMD;
-    ring_small[at].fp = small.from > 0 && d->kind == ZD_FLAT_CLIP && vkey == VS_PLACED && !d->lines && !p->zwrite && (p->mask & 1) && (p->blend == B_LERP || p->blend == B_ADD) ?
+    ring_small[at].fp = small.look && d->kind == ZD_FLAT_CLIP && vkey == VS_PLACED && !d->lines && !p->zwrite && (p->mask & 1) && (p->blend == B_LERP || p->blend == B_ADD) ?
         fragment_program(p->fk, p->blend == B_LERP ? B_LERP_SMALL : B_ADD_SMALL, 3, vkey) : NULL;
     if (ring_small[at].fp) ring_small[at].area = covers(verts, idx, d->nidx);
     c->fk = (uint8_t)p->fk; c->tmode = (uint8_t)((d->clamp & 15) | (d->tex1 >> 5 & 1) << 4); c->zwrite = (uint8_t)p->zwrite; c->cull = d->cull ? 1 : 0; c->lines = d->lines;
@@ -1704,7 +1705,9 @@ static void load_picture(void)
 static void begin(void)
 {
     if (with_sampler) look_at_frame();
-    small.kept = small.from > 0 && small.most >= .66f * small.from;       /* storing the depth costs a little: only when the last frame came near */
+    if (small.look) small.last = small.most;
+    small.kept = small.from > 0 && small.last >= .9f * small.from;        /* storing the depth slows all cores, by a millisecond and more: only when the last frame came near */
+    small.look = small.from > 0 && (small.last >= .5f * small.from || S.frames % 4 == 0);     /* another one, on core 2: far below, every fourth will do */
     if (small.most > small.peak) small.peak = small.most;
     small.most = 0; small.used = 0; clip_now.on = 0;
     gxv_rt_keep_depth(small.kept);
