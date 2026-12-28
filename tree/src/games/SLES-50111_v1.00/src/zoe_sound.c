@@ -271,6 +271,18 @@ void zoe_snd_send(uint32_t fno, uint32_t data)
     stat.sent++;
 }
 
+/* The game sends a block of a voice, or a movie's, and looks at PENDING until the driver has taken it: up to 5 ms, as on the PS2. In real time the driver is on another
+ * core, no event says when it has, and the jump to the next one took until the next VBlank: a picture was lost with every few blocks. */
+void zoe_disc_wait(void) __attribute__((weak));          /* a moment */
+uint64_t zoe_disc_us(void) __attribute__((weak));
+uint64_t hle_pack_wait_other(uint32_t loop)
+{
+    if (!zoe_snd_real_time || (loop != 0x00437EB8 && loop != 0x00437EE8) || !zoe_disc_wait) return 0;
+    const uint64_t t = zoe_disc_us();
+    zoe_disc_wait();
+    return (zoe_disc_us() - t + 1) * (EE_HZ / 1000000u);
+}
+
 static void put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
 static void wav_head(void)
 {

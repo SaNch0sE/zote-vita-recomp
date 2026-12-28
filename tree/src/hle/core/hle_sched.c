@@ -663,6 +663,7 @@ volatile uint32_t hle_where;            /* guest address of the last loop back-e
 int hle_opt_idle_skip = 1;
 uint64_t hle_stat_idle_skips, hle_stat_idle_skipped_cycles;
 static uint32_t last_slow_where;
+uint64_t hle_pack_wait_other(uint32_t loop) __attribute__((weak));      /* a wait loop whose answer comes from another real core: waits a moment, returns how long in cycles; 0: it is none */
 static int is_wait_loop(uint32_t a) { return HLE_PACK_IS_WAIT_LOOP(a); }   /* the pack's [runtime] wait_loops */
 
 void hle_backedge_slow(R5900Ctx *c)
@@ -677,8 +678,9 @@ void hle_backedge_slow(R5900Ctx *c)
     int skip = hle_opt_idle_skip && w == last_slow_where && is_wait_loop(w);
     last_slow_where = w;
     if (!skip) return;
-    uint64_t t = next_event_time();
-    if (t > hle_vtime) {
+    uint64_t t = next_event_time(), other = hle_pack_wait_other ? hle_pack_wait_other(w) : 0;
+    if (other) { if (t > hle_vtime + other) t = hle_vtime + other; hle_vtime = t > hle_vtime ? t : hle_vtime; }      /* another core will answer, and no event tells of it: that long was waited */
+    else if (t > hle_vtime) {
         { PZ_SCOPE(pace); HLE_FID_SCOPE(8); hle_bootpace_pace(t); if (hle_pack_pace) hle_pack_pace(t); hle_plat_pace(t); }   /* never ahead of real time (PAL frame pacing) */
         hle_stat_idle_skipped_cycles += t - hle_vtime;
         hle_vtime = t;
