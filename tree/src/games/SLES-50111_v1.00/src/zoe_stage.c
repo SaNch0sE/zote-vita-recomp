@@ -20,8 +20,33 @@ static uint32_t stage_first;
  * when the game calls it: what follows a won fight without winning it. 0x43C958 runs a routine. */
 static struct { uint64_t pass; uint32_t at; } script_run[4];
 static int script_n, script_i;
+/* --loop FROM-TO, a test aid: the passes FROM to TO over and over, so that a building falls for as long as it is to be measured. At this place the main
+ * thread always stands at the same spot of its loop, so its registers and the memory (with the scratchpad, which lies in it) are all that has to be put
+ * back; the buttons of --pad come again, too. What the kernel, the sound and the drawing keep goes on: it is a test, not a saved game. */
+static uint64_t loop_from, loop_to, loop_time;
+static uint8_t *loop_mem;
+static R5900Ctx loop_ctx;
+void zd_be_drain(void) __attribute__((weak));
+static void loop(R5900Ctx *c)
+{
+    if (!loop_to || hle_mainloop_iters < loop_from) return;
+    if (!loop_mem) {
+        loop_mem = hle_plat_prof_alloc(HLE_RAM_SIZE);
+        if (!loop_mem) { LOG("--loop: no memory\n"); loop_to = 0; return; }
+        if (zd_be_drain) zd_be_drain();
+        memcpy(loop_mem, hle_ram, HLE_RAM_SIZE);
+        loop_ctx = *c; loop_time = hle_vtime;
+    } else if ((hle_mainloop_iters - loop_from) % (loop_to - loop_from) == 0) {
+        if (zd_be_drain) zd_be_drain();
+        memcpy(hle_ram, loop_mem, HLE_RAM_SIZE);
+        *c = loop_ctx;
+        hle_pad_shift = hle_vtime - loop_time;
+        LOG("LOOP %llu\n", (unsigned long long)hle_mainloop_iters);
+    }
+}
 void hle_pack_loop_start(R5900Ctx *c)
 {
+    loop(c);
     if (script_i >= script_n || hle_mainloop_iters < script_run[script_i].pass) return;
     R5900Ctx was = *c;
     LOG("--script: routine %x at pass %llu\n", script_run[script_i].at, (unsigned long long)hle_mainloop_iters);
@@ -33,6 +58,12 @@ void hle_pack_loop_start(R5900Ctx *c)
 }
 int zoe_stage_arg(int argc, char **argv, int *i)
 {
+    if (!strcmp(argv[*i], "--loop") && *i + 1 < argc) {
+        unsigned a = 0, b = 0;
+        if (sscanf(argv[++*i], "%u-%u", &a, &b) != 2 || b <= a) return 0;
+        loop_from = a; loop_to = b;
+        return 1;
+    }
     if (!strcmp(argv[*i], "--script") && *i + 1 < argc) {
         for (char *s = argv[++*i]; *s && script_n < 4; script_n++) {
             script_run[script_n].pass = strtoull(s, &s, 10);

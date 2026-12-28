@@ -72,3 +72,4 @@ static void trace_leave(const char *name, uint32_t addr, R5900Ctx *c, int flags,
         trace_leave(#name, 0x##addr, c, flags, &returned);                                                          \
     }
 #include "hooks.def"
+uint64_t hle_pad_shift;

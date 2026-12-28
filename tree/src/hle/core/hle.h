@@ -283,6 +283,7 @@ void hle_pack_trace(const char *name, uint32_t addr, R5900Ctx *c, int flags, int
 int hle_pack_host_arg(int argc, char **argv, int *i) __attribute__((weak));   /* host harness options of the pack */
 void hle_pack_hitch_report(void) __attribute__((weak));   /* hitch report lines of the pack's timed hooks */
 void hle_pack_frame_tick(void) __attribute__((weak));      /* a main-loop iteration starts */
+extern uint64_t hle_pad_shift;                           /* the buttons of --pad come this much (vtime) later */
 void hle_pack_loop_start(R5900Ctx *c) __attribute__((weak));   /* the same moment, for what runs the game's own functions */
 void hle_pack_timing_report(void) __attribute__((weak));  /* end of run: after the main-loop timing lines */
 void hle_pack_crash_report(R5900Ctx *c) __attribute__((weak));   /* crash dump, the pack's lines */

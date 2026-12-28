@@ -303,3 +303,7 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
   a pass 26.8 to 25.8 ms, core 1 25.5 to 23.7, and core 0, whose code is the same, 1 ms less. With real sound 35.0-35.7 to 37.6-37.8 pictures a second. A change of a few bytes could be seen up
   to three frames late (models older than 64 frames: about eight); in 4.5 million looks in eight runs (first level, outside, the ore, all parts of the Tempest fight) none was missed. Palettes
   and all else under 4 KB that is sent are read in full: there 985 small changes would have been. 48 pictures and 116 states are the same
+- `--loop FROM-TO` (test aid, `zoe_stage.c`) plays the passes FROM to TO over and over: at the start of the main loop the main thread always stands at the same spot, so its registers and the
+  32 MB of memory are all that is put back, and the buttons of `--pad` come again. With `--loop 3345-3409` the building falls for as long as it is to be measured. Two runs of ten rounds, the last
+  five measured, without the passes that rewind: 25.07 and 25.07 ms (single runs through the scene: 25.8, and up to half a millisecond apart). Models and textures are all known by then, so it
+  is 0.7 ms better than the first time through

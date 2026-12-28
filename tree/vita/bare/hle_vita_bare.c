@@ -250,7 +250,7 @@ static void pokes_apply(double t)
 }
 uint16_t hle_plat_pad_read(uint8_t sticks[4])
 {
-    double t = (double)hle_vtime / EE_HZ;
+    double t = (double)(hle_vtime - hle_pad_shift) / EE_HZ;
     if (n_pokes) pokes_apply(t);
     if (!scripted && hle_live_pad) return hle_live_pad(sticks);
     uint16_t m = 0;
