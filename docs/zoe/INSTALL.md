@@ -19,7 +19,8 @@ pip install -r docs/zoe/requirements.txt
 python3 zoe.py check
 python3 zoe.py all "path/to/your disc.iso"
 ```
-`check` says what is still missing. `all` took about ten minutes on a PC with 16 threads, and leaves in `out/`:
+`check` says what is still missing. `all` took about ten minutes on a PC with 16 threads, running 10 compilers
+at a time. It uses 5 of every 8 threads unless you say otherwise: `--jobs 6` runs six at a time and takes longer. It leaves in `out/`:
 
 | | |
 | --- | --- |
