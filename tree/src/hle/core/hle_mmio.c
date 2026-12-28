@@ -277,6 +277,18 @@ void hle_dma_kick(R5900Ctx *c, int ch)
 /* what a game's scratchpad flush does with registers: D_STAT.CIS8 cleared, SADR, MADR, QWC, CHCR.STR */
 void hle_dma_from_spr(R5900Ctx *c, uint32_t sadr, uint32_t madr, uint32_t qwc)
 {
+    const uint32_t from = sadr & 0x3FF0u, ram = madr & 0x1FFFFFF0u, size = 16 * qwc;
+    if (madr < 0x40000000u && ram >= 0x4000u && ram + size <= hle_ram_end && from + size <= 0x4000u && !(R(0xD000) & 0xCu)) {      /* nearly always: one piece of RAM */
+        memcpy(hle_ram + ram, hle_spr + from, size);
+        dma_kicks[8]++; dma_qwords[8] += qwc;
+        R(0xD000) &= ~0x100u;
+        R(0xD010) = madr + size;
+        R(0xD020) = 0;
+        R(0xD080) = sadr + size;
+        hle_dmac_stat &= ~0x100u;
+        hle_dmac_raise(8);
+        return;
+    }
     hle_dmac_stat &= ~0x100u;
     R(0xD080) = sadr;
     R(0xD010) = madr;

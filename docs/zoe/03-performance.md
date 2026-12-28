@@ -345,3 +345,5 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
 - The game keeps its 200 drawing lists of a pass in a queue, and the interrupt of one that is done starts the next: six accesses to registers of the DMA controller, each through the general way that
   first finds out what the address is. In an interrupt no virtual time passes for them, so `sceDmaSend` does all six at once there. 22.32 to 21.75 ms on core 0. That the third core has to be woken for the
   lists was the first guess, and wrong: to let it look for them by itself gained nothing
+- The 500 packets of a pass that are built in the scratchpad went through the general DMA code, made for every kind of transfer. One piece to plain RAM is now one copy: 21.76 to 21.59 ms. To fetch the
+  place of the next packet into the cache ahead of time made it 0.3 ms slower and is not in
