@@ -9,6 +9,8 @@ int zoe_pace_arg(int argc, char **argv, int *i);      /* zoe_pace.c */
 unsigned zoe_pace_told(void);                         /* passes told they are late, so far */
 int zoe_wide_arg(int argc, char **argv, int *i);      /* zoe_wide.c */
 int zoe_stage_arg(int argc, char **argv, int *i);     /* zoe_stage.c */
+int zoe_robot_arg(int argc, char **argv, int *i);     /* zoe_robot.c */
+void zoe_robot_tick(void);
 struct R5900Ctx;
 void zoe_ran(struct R5900Ctx *c, uint32_t n, uint32_t where);        /* zoe_debris.c: n loop turns of the original at `where`, its time */
 void zoe_ref_tick(void) __attribute__((weak));

@@ -64,9 +64,15 @@ Found by running the PC build and reading the modules on the disc. Addresses are
 - 0x20E678 changes the stage: name buffers 0x48FCE0 (current), 0x48FD00 (before), 0x48FD20 (next). File lists per stage at
   0x48FDA0. New game: `title`, `init`, `fa1`, then `vr1`. `ta1` is the Tempest stage (it loads `tmpst_arm.mts`)
 - `--stage 1b42` (a test aid, PC and Vita) starts a new game in the Tempest fight: `init.scx` still has the makers' list of stages, routines that set the story,
-  the weapons and the stage; the option makes it call the one at that offset. Others: 1ae9 `ta2`, 1b81 `fa2`, 1bc7 `gl1`, 11bc-1b80 the rest
+  the weapons and the stage; the option makes it call the one at that offset. Others: 1ae9 `ta2`, 1b81 `fa2`, 1bc7 `gl1`, 11bc-1b80 the rest,
+  all in `scripts/tour.py`
 - `--script PASS:OFFSET` (a test aid too) runs a routine of the stage's script at that pass, as the game would (0x43C958): what follows a fight without
   winning it. In `ta1`: 476 the second half of the Tempest fight, 354 the scene after it. `scx` offsets are those the script passes as routines
+- `--robot 1` plays by itself (`zoe_robot.c`): skips scenes, answers questions, flies about and attacks, never loses energy; `--robot 2` watches the scenes.
+  It goes by 0x48F870 (byte, 1: a scene runs), 0x49C01C (pause menu open), 0x49C884 (GAME OVER) and the player's object at 0x48F814 (energy: float at 0xCAC)
+- **All places at once, before every release and after every bigger change:** `docs/zoe/scripts/tour.py run` plays 32 places on the PC (84 s with 10 cores) and says
+  which stop, stay black or never load; `compare` finds what is no longer the same as in an earlier run, bit by bit; `speed` makes the table of pictures a second
+  from logs of the Vita. Not covered: what only a won mission leads to, and the movies between places
 - Putting another name in 0x48FD20 loads that stage, but the story still plays the first scene: a later fight also needs
   the story state. Stages that expect earlier textures stop at 0x45A2F8 ("Cannot Find Texture")
 - Stage programs are straight-line registration code loaded from the disc; a small strict interpreter runs them

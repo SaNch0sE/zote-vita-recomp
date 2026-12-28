@@ -23,7 +23,7 @@ int hle_pack_host_arg(int argc, char **argv, int *i)
 {
     if (zoe_ref_arg && zoe_ref_arg(argc, argv, i)) return 1;
     if (!strcmp(argv[*i], "--vu0-hook")) { zoe_vu0_hook_only = 1; return 1; }
-    if (zoe_snd_arg(argc, argv, i) || zoe_movie_arg(argc, argv, i) || zoe_pace_arg(argc, argv, i) || zoe_parts_arg(argc, argv, i) || zoe_wide_arg(argc, argv, i) || zoe_stage_arg(argc, argv, i)) return 1;
+    if (zoe_snd_arg(argc, argv, i) || zoe_movie_arg(argc, argv, i) || zoe_pace_arg(argc, argv, i) || zoe_parts_arg(argc, argv, i) || zoe_wide_arg(argc, argv, i) || zoe_stage_arg(argc, argv, i) || zoe_robot_arg(argc, argv, i)) return 1;
     if (!strcmp(argv[*i], "--date") && *i + 1 < argc) { hle_real_clock = atoi(argv[++*i]); return 1; }      /* 1: the console's date */
     if (!strcmp(argv[*i], "--timing") && *i + 1 < argc) {
         window = (unsigned)atoi(argv[++*i]);
@@ -55,6 +55,7 @@ static int by_value(const void *a, const void *b)
 void hle_pack_frame_tick(void)
 {
     if (zoe_ref_tick) zoe_ref_tick();
+    zoe_robot_tick();
     if (dump_to && hle_mainloop_iters == dump_at) {
         FILE *f = fopen(dump_to, "wb");
         if (f) { fwrite(hle_ram, 1, HLE_RAM_SIZE, f); fclose(f); }
