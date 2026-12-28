@@ -38,7 +38,7 @@ extern const GxvShaderSrc GXV_SHADER_SRC[];              /* gxv_shader_src.c */
 static uint8_t gs_memory[0x400000] __attribute__((aligned(16)));
 uint8_t *zd_gsm = gs_memory;
 
-static struct { unsigned frames, merged, tex_new, pal_new, no_memory, no_program, skipped, unseen, away, empty, late, outside; unsigned us_wait, us_busy, us_tex, us_tail; } S;
+static struct { unsigned frames, merged, tex_new, pal_new, no_memory, no_program, skipped, unseen, away, empty, cut, late, outside; unsigned us_wait, us_busy, us_tex, us_tail; } S;
 int vita_spare_core(void);                               /* hle_vita_bare.c */
 static int alive, with_sampler;                          /* with_sampler: --draw 2 */
 static uint32_t pass_now;                                /* the game's, when it sent the list being read */
@@ -1616,7 +1616,12 @@ static void job_do(Job *j)
         const uint8_t *q = take_rows(j, (const uint8_t *)f + UP(sizeof *f), d);
         const void *at[2] = {q, q + UP(d->nverts * (d->is_float ? sizeof(ZdVertF) : sizeof(ZdVertI)))};
         if (d->fixed || d->stays) memcpy(at, q, sizeof at);
+        const uint32_t nv = d->nverts, ni = d->nidx;
+        static int cut_was;                              /* lay() leaves out corners: what core 1 took for told has to stay */
+        if (cut_was && !(j->parts >> offsetof(ZdDraw, nverts) / 16 & 1)) S.cut++;
         if (!beyond(d, at[0])) lay(d, f, at[0], at[1]);
+        cut_was = d->nverts != nv || d->nidx != ni;
+        d->nverts = nv; d->nidx = ni;
     } else if (j->what == JOB_SPRITES) {
         static ZdSprite s[256];
         const Found *f = (const Found *)(const void *)p;
@@ -1986,7 +1991,7 @@ static void report(void)
     static unsigned ez, r0, tl, aw;
     LOG("DRAW   the GPU told by core %d: %.2f ms per frame, core 1 waits for that %.2f ms\n", split || staged == 1 ? 2 : 1, (float)(tl2.us_busy + wk2.us_busy - r0) / 1000.f / (float)f, (float)(S.us_tail - tl) / 1000.f / (float)f);
     r0 = tl2.us_busy + wk2.us_busy; tl = S.us_tail;
-    LOG("DRAW   left out: out of view %u per frame, nothing to see %u, and %u triangles; bars: %d, %d\n", (S.away - aw) / f, (S.unseen - uz) / f, (S.empty - ez) / f, bars.was_top, bars.was_bottom);
+    LOG("DRAW   left out: out of view %u per frame, nothing to see %u, and %u triangles; corners wrong but for the copy: %u; bars: %d, %d\n", (S.away - aw) / f, (S.unseen - uz) / f, (S.empty - ez) / f, S.cut, bars.was_top, bars.was_bottom);
     uz = S.unseen; ez = S.empty; aw = S.away;
     LOG("DRAW   core 0 waits for core 1: %.2f ms per frame\n", (float)(us_held - h0) / 1000.f / (float)f);
     h0 = us_held;
