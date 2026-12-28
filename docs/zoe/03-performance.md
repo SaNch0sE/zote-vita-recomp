@@ -307,3 +307,9 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
   32 MB of memory are all that is put back, and the buttons of `--pad` come again. With `--loop 3345-3409` the building falls for as long as it is to be measured. Two runs of ten rounds, the last
   five measured, without the passes that rewind: 25.07 and 25.07 ms (single runs through the scene: 25.8, and up to half a millisecond apart). Models and textures are all known by then, so it
   is 0.7 ms better than the first time through
+- The walk over the parts was 5 to 6 ms of core 0 in the falling building: 2 or 3 objects of 1,200 to 1,500 parts in all, 300 to 700 of them not clearly out of view. Now what is found out
+  about a part is apart from what is written: bunches of 24 parts are judged by core 0 and a thread on core 3 (`zoe_mate_vita.c`, only with CapUnlocker), each taking the next one; then core 0
+  writes packets and results in the old order. The mate starts within 20 us, is as fast as core 0, but the system has the core for about a millisecond now and then: in a third of the
+  walks it helps late or not at all. So nobody waits for it: a bunch that is not done is judged again. It writes only to memory of its own, so a late one spoils nothing
+- By itself that won nothing: 1 ms from the mate, 1 ms lost by keeping the results. What then helped: the links are checked by both too, a part that is clearly inside the picture needs no
+  eight corners (the test for "clearly outside" knows), and a piece too small to draw is dropped before its matrix is made. 25.07 to 24.48 ms (`--mate 0`: 25.41); 116 states, 48 pictures the same
