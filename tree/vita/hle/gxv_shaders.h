@@ -36,5 +36,6 @@ int gxv_shaders_from_cache(unsigned *ms);
 /* full-screen text without GXM (sceDisplay + own 8x8 font): msg (and the fixed hint lines); waits until a button is pressed
  * or timeout_ms elapses (0 = wait for a button), then returns - the caller exits */
 void gxv_shaders_fatal_screen(const char *msg, unsigned timeout_ms);
+void gxv_text_screen(const char *title, const char *const *lines, unsigned n, unsigned timeout_ms);     /* the same with other words: capitals, digits, .:/-_(),!' */
 
 #endif

@@ -220,18 +220,15 @@ static void put_text(uint32_t *fb, int x, int y, const char *t, uint32_t col)
 	}
 }
 
-void gxv_shaders_fatal_screen(const char *msg, unsigned timeout_ms)
+void gxv_text_screen(const char *title, const char *const *lines, unsigned n, unsigned timeout_ms)
 {
 	SceUID u = sceKernelAllocMemBlock("gxv_err", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, 2u << 20, NULL);
 	void *base = NULL;
 	if (u < 0 || sceKernelGetMemBlockBase(u, &base) < 0) return;
 	uint32_t *fb = base;
 	for (unsigned i = 0; i < 960 * 544; i++) fb[i] = 0xff301010u;
-	put_text(fb, 40, 60, "PS2RC-VITA CANNOT START", 0xff40c0ffu);
-	put_text(fb, 40, 130, msg ? msg : "", 0xffffffffu);
-	put_text(fb, 40, 200, "THE SHADERS ARE COMPILED ON YOUR VITA AT THE", 0xffc0c0c0u);
-	put_text(fb, 40, 230, "FIRST START WITH LIBSHACCCG.SUPRX. INSTALL IT", 0xffc0c0c0u);
-	put_text(fb, 40, 260, "TO UR0:DATA/LIBSHACCCG.SUPRX (SEE README).", 0xffc0c0c0u);
+	put_text(fb, 40, 60, title, 0xff40c0ffu);
+	for (unsigned i = 0; i < n && i < 10; i++) put_text(fb, 40, 130 + 30 * (int)i, lines[i], i ? 0xffc0c0c0u : 0xffffffffu);
 	put_text(fb, 40, 460, "PRESS ANY BUTTON TO EXIT", 0xff80ff80u);
 	SceDisplayFrameBuf d;
 	memset(&d, 0, sizeof d);
@@ -247,4 +244,10 @@ void gxv_shaders_fatal_screen(const char *msg, unsigned timeout_ms)
 		sceKernelDelayThread(50000);
 	}
 	sceKernelFreeMemBlock(u);
+}
+void gxv_shaders_fatal_screen(const char *msg, unsigned timeout_ms)
+{
+	const char *const lines[] = {msg ? msg : "", "", "THE SHADERS ARE COMPILED ON YOUR VITA AT THE",
+		"FIRST START WITH LIBSHACCCG.SUPRX. INSTALL IT", "TO UR0:DATA/LIBSHACCCG.SUPRX (SEE README)."};
+	gxv_text_screen("PS2RC-VITA CANNOT START", lines, 5, timeout_ms);
 }

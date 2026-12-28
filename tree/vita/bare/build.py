@@ -60,6 +60,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--title-id", default="PS2RCB001")
     ap.add_argument("--title", default="PS2RC logic test")
+    ap.add_argument("--version", default="01.00", help="as the console shows it, NN.NN")
     ap.add_argument("--root", default="ux0:data/ps2rc-bare")
     ap.add_argument("--gen-opt", default="-O2")
     ap.add_argument("--jobs", type=int, default=8)
@@ -95,7 +96,7 @@ def main():
     inc = ["-I" + rt, "-I" + gen, "-I" + hle, "-I" + os.path.join(VITA, "inc")]
     cflags = {"gen": a.gen_opt.split() + ["-w"],
               "hle": ["-O2", "-g", "-Wall", "-Wno-unused-function", "-Wno-unused-variable", "-Wno-format-truncation",
-                      "-include", os.path.join(VITA, "inc", "vita_compat.h"), '-DVITA_ROOT="%s/"' % a.root.rstrip("/")]
+                      "-include", os.path.join(VITA, "inc", "vita_compat.h"), '-DVITA_ROOT="%s/"' % a.root.rstrip("/"), "-ffile-prefix-map=%s=." % out]
               + (["-DHLE_FIDST"] if a.fidst else [])
               + [d for d in open(os.path.join(host, "hle_defs.txt")).read().split() if "HLE_TRANSLATION" not in d]
               if os.path.exists(os.path.join(host, "hle_defs.txt")) else None}
@@ -154,7 +155,7 @@ def main():
     velf, eboot = os.path.join(out, "bare.velf"), os.path.join(out, "eboot.bin")
     step([sdk.tool("vita-elf-create"), "-e", os.path.join(VITA, "module_config.yml"), elf, velf], "vita-elf-create")
     step([sdk.tool("vita-make-fself"), "-c", velf, eboot], "vita-make-fself")
-    app = {"title": a.title, "title_id": a.title_id, "app_ver": "01.00", "version": "01.00", "category": "gd",
+    app = {"title": a.title, "title_id": a.title_id, "app_ver": a.version, "version": a.version, "category": "gd",
            "content_id": "EP9000-%s_00-PS2RCBARE0000000" % a.title_id}
     vpk = os.path.join(out, "bare.vpk")
     art = {}

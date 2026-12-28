@@ -484,6 +484,9 @@ static int load_elf(const char *path, uint32_t *entry)
 /* ------------------------------------------------------------------ arguments: <root>args.txt or defaults */
 #define MAX_ARGS 128                             /* 64 was nearly full (59 used) */
 static char *argv_buf[MAX_ARGS];
+extern const char *const bare_play_args[] __attribute__((weak));     /* the pack's settings for playing, up to NULL */
+void bare_look_at_data(void) __attribute__((weak));      /* the pack's: does not return if files are missing */
+static int playing;
 static int load_args(void)
 {
     int n = 0;
@@ -502,7 +505,18 @@ static int load_args(void)
             if (*s && n < MAX_ARGS - 1) argv_buf[n++] = strdup(s);
         }
         fclose(f);
-        return n;
+        int whole = !bare_play_args;
+        for (int i = 1; i < n; i++) whole |= !strcmp(argv_buf[i], "--elf");
+        if (whole) return n;
+    }
+    if (bare_play_args) {                                    /* these first, then those of args.txt: the later one counts */
+        int k = 0;
+        while (bare_play_args[k]) k++;
+        if (n + k > MAX_ARGS) n = MAX_ARGS - k;
+        memmove(argv_buf + 1 + k, argv_buf + 1, (size_t)(n - 1) * sizeof argv_buf[0]);
+        for (int i = 0; i < k; i++) argv_buf[1 + i] = (char *)bare_play_args[i];
+        playing = 1;
+        return n + k;
     }
     static const char *def[] = {
         "--elf", VITA_ROOT HLE_PACK_BOOT_ELF, "--disc", VITA_ROOT "disc", "--discmap", VITA_ROOT "discmap.txt",
@@ -559,6 +573,11 @@ int main(void)
         else { early_note("unknown argument: "); early_note(argv[i]); sceKernelExitProcess(2); }
     }
     if (!hle_elf_path || !disc || !discmap) { early_note("missing --elf/--disc/--discmap\n"); sceKernelExitProcess(2); }
+    if (playing) {
+        sceIoRemove(VITA_ROOT "log_before.txt");             /* a start after a crash must not take its log away */
+        sceIoRename(VITA_ROOT "log.txt", VITA_ROOT "log_before.txt");
+        if (hle_mc_host_dir) sceIoMkdir(hle_mc_host_dir, 0777);
+    }
     logf_ = fopen(logpath ? logpath : VITA_ROOT "session.log", "w");
     if (!logf_) { early_note("cannot open the log\n"); sceKernelExitProcess(4); }
     setvbuf(logf_, NULL, _IOFBF, 64 << 10);
@@ -577,6 +596,7 @@ int main(void)
     __asm__ volatile("vmrs %0, fpscr" : "=r"(s));
     s |= (3u << 22) | (1u << 24);
     __asm__ volatile("vmsr fpscr, %0" : : "r"(s));
+    if (playing && bare_look_at_data) bare_look_at_data();
     if (bare_gfx_early) bare_gfx_early();
     sampler_start();
     if ((rc = vita_uc_init()) < 0) { LOG("SceFiber: %08x\n", (unsigned)rc); hle_plat_exit(4); }

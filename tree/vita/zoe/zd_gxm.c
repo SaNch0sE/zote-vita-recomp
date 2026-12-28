@@ -25,6 +25,7 @@
 #include <arm_neon.h>
 #include "zoe_movie.h"
 #include "zoe_load.h"
+#include "zoe_start.h"
 #include "zoe_draw.h"
 #include "zoe.h"
 
@@ -1843,7 +1844,13 @@ static int draw_thread(SceSize n, void *a)
         if (u >= 0 && sceKernelGetMemBlockBase(u, &b) >= 0 && sceGxmMapMemory(b, KEPT, SCE_GXM_MEMORY_ATTRIB_READ) >= 0) kept = b;
         else LOG("zd_gxm: no memory for models: %08x\n", (unsigned)u);
     }
-    if (r < 0) { LOG("zd_gxm: no picture: %08x %s\n", (unsigned)r, err); alive = -1; return 0; }
+    if (r < 0) {
+        LOG("zd_gxm: no picture: %08x %s\n", (unsigned)r, err);
+        hle_plat_log_flush();
+        if (!cfg.vp_gxp || !cfg.fp_gxp) zoe_cannot_start("FILE MISSING: UR0:DATA/LIBSHACCCG.SUPRX", "THE FIRST START NEEDS IT TO MAKE THE SHADERS");
+        alive = -1;
+        return 0;
+    }
     small_init();
     if (staged < 0) staged = vita_spare_core() != SCE_KERNEL_CPU_MASK_USER_2;
     if (staged) {
