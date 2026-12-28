@@ -308,14 +308,19 @@ static inline uint32_t block_of(int psm, uint32_t bp, uint32_t bw, uint32_t x, u
 /* A piece laid over a part of a block changes nothing if it did not the last time and the block is still the same. */
 static struct { uint32_t at, piece, version; } nothing_new[2048];
 
-/* The same few transfers come in every frame: the blocks they go to, and the state of that memory after the last time. */
+/* The same few transfers come in every frame: the blocks they go to, and the state of that memory after the last time. Two may take turns at the same place, so
+ * where they come from counts, too. Text is sent letter by letter, 45 transfers a frame of a few blocks each: those of fewer than SMALL have a table of their own, or they would
+ * push the sheets out, which are worth more. */
+enum { NPLACE = 48, NSMALL = 256, SMALL = 16 };
 typedef struct {
+    const uint8_t *from;
     uint32_t place, size, to, ver, state, used; ZdBlocks in;
     uint32_t before, kept, sheet, changed, edges, nedges, room, sums[64];          /* for again_as_before() */
-    uint16_t at[2048];
+    uint16_t *at;
 } Place;
-static Place places[32];
-static Place *place(const Block *b, uint32_t cols, uint32_t rows)
+static Place places[NPLACE], small[NSMALL];
+static uint16_t places_at[NPLACE][2048], small_at[NSMALL][SMALL];
+static Place *place(const uint8_t *from, const Block *b, uint32_t cols, uint32_t rows)
 {
     static Place big;
     Place *const all = places;
@@ -323,13 +328,20 @@ static Place *place(const Block *b, uint32_t cols, uint32_t rows)
     uint32_t to = tx.bp | tx.bw << 14 | (uint32_t)tx.psm << 20 | 1u << 31, pl = tx.x0 | tx.y0 << 16, size = tx.w | tx.h << 16;
     if (cols * rows > 2048) return &big;
     Place *p = all;
-    now++;
-    for (Place *q = all; q < all + 32; q++) {
-        if (q->to == to && q->place == pl && q->size == size) { q->used = now; return q; }
-        if (q->used < p->used) p = q;
+    if (cols * rows < SMALL) {
+        const uint32_t i = ((uint32_t)(uintptr_t)from ^ to * 0x85EBCA6Bu ^ pl * 0xC2B2AE35u ^ size) * 0x9E3779B1u >> 24;
+        p = &small[i];
+        if (p->from == from && p->to == to && p->place == pl && p->size == size) return p;
+        p->at = small_at[i];
+    } else {
+        now++;
+        for (Place *q = all; q < all + NPLACE; q++) {
+            if (q->from == from && q->to == to && q->place == pl && q->size == size) { q->used = now; return q; }
+            if (q->used < p->used) p = q;
+        }
+        p->used = now; p->at = places_at[p - all];
     }
-    p->used = now;
-    p->to = to; p->place = pl; p->size = size; p->ver = p->state = p->kept = 0;
+    p->from = from; p->to = to; p->place = pl; p->size = size; p->ver = p->state = p->kept = 0;
     p->in.at = block_at(tx.psm, b, tx.bp, tx.bw, tx.x0 - tx.x0 % b->w, tx.y0 - tx.y0 % b->h) & ~31u; p->in.n = 0;
     for (uint32_t y = 0, k = 0; y < rows; y++) for (uint32_t x = 0; x < cols; x++, k++) {
         uint32_t at = block_at(tx.psm, b, tx.bp, tx.bw, tx.x0 - tx.x0 % b->w + x * b->w, tx.y0 - tx.y0 % b->h + y * b->h), n = (at - p->in.at) & 16383;
@@ -342,7 +354,7 @@ static Place *place(const Block *b, uint32_t cols, uint32_t rows)
 /* Sheets that lie over each other push each other out in every frame, 2600 blocks in a heavy one, and all comes out as in the frame before. So what a
  * transfer leaves is kept: if it is the same one, and the memory was before it as it was before it the last time, then the blocks only get their numbers
  * again, and those that are more than "in that sheet, there" (at its edges, mostly) their bytes. */
-enum { EDGES = 512, EDGES_OF_ONE = 128 };
+enum { EDGES = 1024, EDGES_OF_ONE = 128 };
 static struct { uint32_t ver; uint16_t k; uint8_t lines, bytes[256]; } edge[EDGES];
 static void keep(Place *pl, uint32_t before, uint32_t in, uint32_t changed, const uint16_t *ks, uint32_t n)
 {
@@ -353,7 +365,7 @@ static void keep(Place *pl, uint32_t before, uint32_t in, uint32_t changed, cons
     if (n > pl->room) {
         if (taken + n > EDGES) {                         /* another scene: all anew, but not in every frame */
             if (frame_no - since < 64) return;
-            for (Place *q = places; q < places + 32; q++) q->kept = q->room = 0;
+            for (Place *q = places; q < places + NPLACE; q++) q->kept = q->room = 0;
             taken = 0; since = frame_no;
         }
         pl->edges = taken; pl->room = n; taken += n;
@@ -387,6 +399,15 @@ static void again_as_before(const Place *pl, const Block *b, uint32_t cols, uint
     zd_stats.again++;
 }
 
+static void nibbles(uint8_t *d, uint32_t to, const uint8_t *p, uint32_t from, uint32_t n)      /* n texels of four bits, two at a time */
+{
+    if (n && (to & 1)) { d[to >> 1] = (uint8_t)((d[to >> 1] & 15) | (p[from >> 1] >> 4 * (from & 1) & 15) << 4); from++; to++; n--; }
+    uint8_t *o = d + (to >> 1);
+    const uint8_t *s = p + (from >> 1);
+    if (from & 1) for (; n > 1; n -= 2, s++) *o++ = (uint8_t)(s[0] >> 4 | s[1] << 4);
+    else for (; n > 1; n -= 2) *o++ = *s++;
+    if (n) *o = (uint8_t)((*o & 0xF0) | (s[0] >> 4 * (from & 1) & 15));
+}
 /* a whole transfer in one piece, at any place; 0: not that */
 static int image_blocks(const uint8_t *p, uint32_t n)
 {
@@ -397,7 +418,7 @@ static int image_blocks(const uint8_t *p, uint32_t n)
     if (tx.x || tx.y || tx.nrest || n < bytes || tx.x0 + tx.w > 2048 || tx.y0 + tx.h > 2048) return 0;
     uint32_t ver = (of_frame && p >= hle_ram && p + bytes <= hle_ram + hle_ram_end ? sent_check(p, bytes) : hash(p, bytes)) ^ (uint32_t)psm * 0x10001u ^ tx.w << 8 ^ (ox << 6 | oy) * 0x85EBCA6Bu;
     uint32_t cols = (ox + tx.w + b->w - 1) / b->w, rows = (oy + tx.h + b->h - 1) / b->h;
-    Place *pl = place(b, cols, rows);
+    Place *pl = place(p, b, cols, rows);
     int listed = cols * rows <= 2048;
     const uint32_t before = listed ? zd_state_of(pl->in) : 0;
     if (listed && pl->ver == ver && pl->state == before) { tx.on = 0; return 1; }       /* it is all there still */
@@ -430,10 +451,7 @@ static int image_blocks(const uint8_t *p, uint32_t n)
         for (uint32_t y = t; y < e; y++) {
             uint32_t from = (by + y - oy) * tx.w + bx + l - ox, to = y * b->w + l, len = r - l;            /* in pixels */
             if (bits > 4 || !((from | to | len) & 1)) memcpy(d + to * (uint32_t)bits / 8, p + from * (uint32_t)bits / 8, len * (uint32_t)bits / 8);
-            else for (; len; len--, from++, to++) {
-                uint32_t c = p[from >> 1] >> 4 * (from & 1) & 15;
-                d[to >> 1] = (uint8_t)((d[to >> 1] & 0xF0 >> 4 * (to & 1)) | c << 4 * (to & 1));
-            }
+            else nibbles(d, to, p, from, len);
         }
         if (part) {
             uint32_t was = zd_block_version[at];
@@ -443,7 +461,7 @@ static int image_blocks(const uint8_t *p, uint32_t n)
         }
     }
     zd_uploads += changed;
-    if (listed) { keep(pl, before, (uint32_t)in, changed, slow, nslow); pl->ver = ver; pl->state = zd_state_of(pl->in); }
+    if (listed) { if (cols * rows >= SMALL) keep(pl, before, (uint32_t)in, changed, slow, nslow); pl->ver = ver; pl->state = zd_state_of(pl->in); }
     tx.on = 0;
     return 1;
 }
