@@ -62,6 +62,13 @@ Three layers, so that each can be checked against the one before:
 - The strips are sent as blended, too. They cover all the same: the palettes' alpha is 127 or 128 of 128, or 0, which the alpha test leaves out. 127 is at most 2 of 255 off
 - While a model fades (alpha of constant 39 below 128) it is drawn in its own order. `--shiny 0`: always
 
+## What core 1 leaves out
+- A list is kept as a model while its contents stay the same. If only its texture changes, as in a film, TEX0 is read anew each time (`moves`, after the third change)
+- Sprites go to core 2 in runs: smoke (3db) and fire (399). 399 without a texture, or drawn elsewhere than into the picture, is read command by command
+- The transfers of a frame are remembered (`place()`): where from, where to, size. Those under 16 blocks, mostly the letters of a text, have a table of their own
+- A model's leftovers in the VU's memory are written when something reads or writes there (`tail_put()`): the next model mostly covers them. New code that touches `vum`
+  from 0x40 on has to call it first
+
 ## Half a line up and down
 The game draws every second picture (buffer 0) half a line higher, by the fraction in XYOFFSET, for interlaced televisions. The Vita part
 drops the fraction, so nothing trembles there. The PC's pictures have it: compare only passes that are an even number apart

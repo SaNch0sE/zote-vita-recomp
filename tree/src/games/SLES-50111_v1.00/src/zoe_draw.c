@@ -723,6 +723,7 @@ static void gs_vertex(uint32_t x, uint32_t y, uint32_t z, int kick)
 }
 static void rec_reg(uint32_t r);
 static void models_forget(void);
+static void tail_put(void);
 static int models_full;
 static void gsreg(uint32_t r, uint64_t v)
 {
@@ -1034,6 +1035,7 @@ static void again(uint32_t top, int kind)                /* the previous batch w
 static void start(uint32_t pc, int cont)
 {
     uint32_t top = vif.tops;
+    if (pc || cont) tail_put();
     vif.dbf ^= 1;
     vif.tops = vif.base + (vif.dbf ? vif.ofst : 0);
     if (cont) { if (skip) skip--; else batch(top, 0, 0, 0, 0); return; }
@@ -1099,6 +1101,7 @@ static void unpack(uint32_t code, const uint8_t *s)
     uint32_t vn = code >> 26 & 3, vl = code >> 24 & 3, num = code >> 16 & 255, a = code & 0x3FF, usn = code >> 14 & 1, m = code >> 28 & 1;
     if (!num) num = 256;
     if (code >> 15 & 1) a += vif.tops;
+    if (a + num > 0x40) tail_put();
     if (recording) rec_unpack(a, num, vif.cl == vif.wl && !m && !vif.mode && vn == 3 && vl == 0, (int)m, s);
     if (vif.cl == vif.wl && !m && !vif.mode && a + num <= 1024) {
         if (vn == 3 && vl == 0) {
@@ -1345,6 +1348,7 @@ static void held_out(void)
 }
 static void rec_begin(int moves)                         /* moves: its texture changes, as in a film */
 {
+    tail_put();
     recording = 1; rec.bad = 0; rec.serial++;
     rec.nb = rec.nv = rec.ni = rec.nc = rec.nm = rec.mat = rec.mask_set = rec.far = 0;
     rec.tops = vif.tops; rec.dbf = vif.dbf;
@@ -1558,6 +1562,29 @@ static void coming(const Model *m)
         for (uint32_t i = 0; i < o->n && i < 2; i++) if (groups[o->first + i].mat) __builtin_prefetch(hle_ram + groups[o->first + i].mat);
     }
 }
+/* What a model leaves in the VU's memory is up to ten quadwords, from lines no cache has, and mostly the next model writes over them unread. So they are put there
+ * when something looks: tail_put() comes before all that reads or writes there from 0x40 on */
+static struct { const Model *m; uint32_t at[2]; } tail;
+static void tail_put(void)
+{
+    const Model *m = tail.m;
+    if (!m) return;
+    tail.m = NULL;
+    for (int k = 0; k < 2; k++) for (uint32_t i = 0, t = tail.at[k]; i < 5; i++) if (m->wrote[k] >> i & 1) {
+        if (i < 2 && m->mat[k]) memcpy(&vum[(t + i) & 1023], hle_ram + m->mat[k] + 16 * i, 16); else vum[(t + i) & 1023] = m->head[k][i];
+        if (((t + i) & 1023) < 0x40) k_old = 1;
+    }
+}
+static void tail_is(const Model *m, uint32_t a, uint32_t b)
+{
+    const Model *o = tail.m;
+    if (o) {
+        const int turned = tail.at[0] == b && tail.at[1] == a;
+        if ((!turned && (tail.at[0] != a || tail.at[1] != b)) || (o->wrote[0] & ~m->wrote[turned]) || (o->wrote[1] & ~m->wrote[!turned])) tail_put();
+    }
+    tail.m = m; tail.at[0] = a; tail.at[1] = b;
+    if (a < 0x40 || b < 0x40) tail_put();                /* constants: not here */
+}
 static void replay(const Model *m)
 {
     uint32_t nk = 0;
@@ -1584,10 +1611,7 @@ static void replay(const Model *m)
     if (m->mask_set) vif.mask = m->mask;
     for (int r = 0; r < NKEPT; r++) if (m->regs_set >> r & 1) gr[KEPT[r]] = m->regs[r];
     for (int r = 0; r < 2; r++) if (m->tex[r]) memcpy(&gr[6 + r], hle_ram + m->tex[r], 8);
-    for (int k = 0; k < 2; k++) {
-        uint32_t t = k ? vif.base + (vif.dbf ? 0 : vif.ofst) : vif.tops;
-        for (uint32_t i = 0; i < 5; i++) if (m->wrote[k] >> i & 1) { if (i < 2 && m->mat[k]) memcpy(&vum[(t + i) & 1023], hle_ram + m->mat[k] + 16 * i, 16); else vum[(t + i) & 1023] = m->head[k][i]; if (((t + i) & 1023) < 0x40) k_old = 1; }
-    }
+    tail_is(m, vif.tops, vif.base + (vif.dbf ? 0 : vif.ofst));
     vif.dbf ^= m->dbf; vif.tops = vif.base + (vif.dbf ? vif.ofst : 0);
     vif.cl = m->cl; vif.wl = m->wl; skip = m->skip;
     last_n = 0;
@@ -1668,6 +1692,7 @@ static Model *model(uint32_t a, int *draw)               /* the called list at a
 static void models_forget(void)
 {
     ahead_end();
+    tail_put();
     njobs[0] = njobs[1] = njobs_out[0] = njobs_out[1] = 0;
     memset(models, 0, sizeof models);
     nmodels = ngroups = nrefs = nconsts = 0; models_full = 0;
@@ -1765,6 +1790,7 @@ static int lone_sprite(uint32_t a, const uint32_t *w)    /* 1: done, but for wha
         && (brief ? lone.at + SPRITE == a : !(memcmp(w, p, 28) || w[26] != p[26] || memcmp(w + 28, p + 28, 49 * 4) || memcmp(w + 78, p + 78, 12) || w[82] != p[82] || w[83] != p[83]));
     if (brief && !same) return 0;
     zd_at = ZD_AT_BATCH;
+    tail_put();
     memcpy(vum[0].w, f + 4, 96); memcpy(vum[1].w, w + 8, 64); memcpy(K.m[0], vum[0].w, 96);
     memcpy(vum[0x34].w, f + 4, 16); memcpy(K.m[0x34], f + 4, 16);
     ROWS(0, 6); ROWS(0x34, 1); const_gen++;
@@ -1886,6 +1912,7 @@ static void mesh_leave(void)
 {
     nlook = 0;
     if (!left[0].f && !left[1].f) return;
+    tail_put();
     const uint32_t newer = vif.base + (vif.dbf ? 0 : vif.ofst), older = vif.base + (vif.dbf ? vif.ofst : 0);
     if (left_head.f) { half_of(&left_head, newer); head_of(&left_head); packets(newer); }      /* n is 0 in it: no corners */
     if (left[0].f) half_of(&left[0], older);
@@ -1955,6 +1982,7 @@ static uint32_t mesh(uint32_t a, const uint32_t *w)      /* where the list goes 
     zd_at = ZD_AT_BATCH;
     const struct Mesh *const m = mesh_of(f, v, more, n, type);
     if (!m) return 0;
+    tail_put();
     /* the constants */
     if (memcmp(K.m[0], f + 4, 16) || memcmp(K.m[5], f + 24, 16) || memcmp(K.m[8], f + 32, 16) || memcmp(K.m[0x34], f + 4, 16) || memcmp(K.m[0x35], vum[9].w, 80)) {
         memcpy(K.m[0], f + 4, 16); memcpy(K.m[5], f + 24, 16); memcpy(K.m[8], f + 32, 16); memcpy(K.m[0x34], f + 4, 16); memcpy(K.m[0x35], vum[9].w, 80);
@@ -2004,6 +2032,7 @@ void zd_kick(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)
     if (frame != mesh_frame) { mesh_frame = frame; mesh_n = 0; mesh_forget(); }
     if (ch == 1) half = h;
     kick(ch, chcr, madr, qwc, tadr);
+    tail_put();
     if (!stays) { mesh_leave(); mesh_forget(); }
 }
 static void kick(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)
