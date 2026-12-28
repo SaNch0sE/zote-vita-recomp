@@ -8,6 +8,8 @@ Found by running the PC build and reading the modules on the disc. Addresses are
 ## IOP
 - No SIF RPC for the game's own modules: SIF commands plus status blocks in EE memory. Disc service and stream clock:
   comments in `src/zoe_jsif.c`
+- On the Vita a thread (`zoe_read`, `zoe_snd_vita.c`) reads each piece of a file from the moment the game asks for it; when it is due, `disc_piece()` only copies it. With real sound a piece
+  that is not there yet comes a millisecond later, again and again; with `--snd 2` the game waits, so that it stays the same each time. Reads over 50 ms are in the log (`disc: ... took`)
 - Sound status block, 32 bytes, sent every 5 ms (IOP_MAIN 0x1000): +4 flags, +12 bytes played per channel, +20 ticks of
   5 ms played. Flags: 0x80000000 set by the game with every command and gone when the driver has taken it; 0x2000 a
   stream block is being fetched, 0x40 a stream plays, 0x4000 a bank is being loaded

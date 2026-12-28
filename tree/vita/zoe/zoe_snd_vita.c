@@ -62,6 +62,27 @@ static int run(const char *name, SceKernelThreadEntry fn, int priority, unsigned
     return t < 0 ? t : sceKernelStartThread(t, 0, NULL);
 }
 
+/* What the game itself reads: zoe_jsif.c */
+static SceUID read_sema = -1;
+static int read_thread(SceSize n, void *p)
+{
+    (void)n; (void)p;
+    for (;;) { sceKernelWaitSema(read_sema, 1, NULL); zoe_disc_load(); }
+    return 0;
+}
+void zoe_disc_wake(void)
+{
+    if (read_sema < 0) {
+        int core = vita_spare_core(), r;
+        read_sema = sceKernelCreateSema("zoe_read", 0, 0, 4, NULL);
+        if (read_sema < 0 || (r = run("zoe_read", read_thread, core != SCE_KERNEL_CPU_MASK_USER_2 ? 112 : 0x10000100 - 8, 0x4000, core)) < 0) { LOG("FATAL: no thread to read with\n"); hle_exit(4); }
+    }
+    sceKernelSignalSema(read_sema, 1);
+}
+void zoe_disc_wait(void) { sceKernelDelayThread(100); }
+int zoe_disc_may_be_late(void) { return zoe_snd_real_time && !vita_hurry; }
+uint64_t zoe_disc_us(void) { return sceKernelGetProcessTimeWide(); }
+
 int zoe_snd_platform_start(void)
 {
     if (svc_audio_out_init(0x10000100 - 32) < 0) { LOG("sound: no audio port; the game goes on without it\n"); return 0; }

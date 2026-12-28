@@ -437,5 +437,5 @@ fights, but not as well as a person: a player can meet heavier moments, such as 
 | vr1 | vr1 play | 50.1 | 100 % | 0.0 % | 22 |
 
 The longest passes are mostly those in which many models and textures are new, often just after an area starts: core 1 has several hundred to get ready at once,
-and core 0 waits for it (rescue-tc: 137 of 168 ms). The one in the ending (222 ms) is something else, core 1 does nothing in it. Not looked at yet: the 221 to 239 ms
-in s-ta1, s-st1 and s-sh1. To make the table again: `args PLACE` for the settings, then `speed` with the logs.
+and core 0 waits for it (rescue-tc: 137 of 168 ms). The one in the ending (222 ms) is something else, core 1 does nothing in it. The 221 ms in s-ta1 are a black screen: an area is
+loaded or a film begins (3 draws, no batches); those in s-st1 and s-sh1 are as long and probably the same. To make the table again: `args PLACE` for the settings, then `speed` with the logs.

@@ -111,3 +111,4 @@ The game runs on a real Vita, with sound, saves, movies and controls. A robot pl
 | 2026-12-28 | the same place, passes 2400-6099, the same game twice (--snd 2) | fire, changing textures, text, corners asked for ahead, leftovers | core 1 14.3 to 11.8 ms | passes 5900-6099: 21.5 to 17.4 ms; 41 to 23 passes over 25 ms |
 | 2026-12-28 | the same | kept models go shelf by shelf, not all at once when a table is full | two passes of 109 and 67 ms gone | 23 to 19 passes over 25 ms; this happened 9 times in a player's hour |
 | 2026-12-28 | the same | texture sheets read as large as they were sent, not as they are called | 184 to 90 ms for all new textures | 19 to 15 passes over 25 ms |
+| 2026-12-28 | the same | files are read by another thread before they are due | game stood still 6-10 ms for each 32 KB, now not | 11 to 7 passes over 25 ms; with real sound 40 to 23, together with the two above |

@@ -33,7 +33,7 @@ enum { D_STATE = 0, D_RUN = 4, D_SEEK = 12, D_LSN = 16, D_DST = 20, D_DONE = 24,
 static uint32_t disc;                                    /* its status block */
 static uint32_t game_gp;
 static int disc_alarm = -1, disc_stop;
-static struct { uint32_t reads, callbacks, stops; uint64_t bytes; } stat;
+static struct { uint32_t reads, callbacks, stops, late; uint64_t bytes; } stat;
 
 HLE_FN(sceSifGetSreg) { RET(ARG(0) == 8 ? 1u << CID_JSIFMAN | 1u << CID_SOUND | 1u << CID_DISC : 0); }
 
@@ -45,8 +45,37 @@ static uint32_t next_piece(void)
     return left < D_CHUNK ? left : D_CHUNK;
 }
 
+/* The platform may have a thread for reading: a piece is read into `data` from the moment it is asked for, and only copied when it is due. Else the game's thread reads
+ * it then, and everything stands still for as long as the card takes: 6 to 10 ms on the Vita, and now and then much more */
+#define LOAD(x) __atomic_load_n(&(x), __ATOMIC_ACQUIRE)
+#define STORE(x, v) __atomic_store_n(&(x), v, __ATOMIC_RELEASE)
+static struct { uint32_t state, lsn, sectors, us, us_most, pieces; uint64_t us_all; uint8_t data[D_CHUNK] __attribute__((aligned(64))); } ahead;       /* state: 0 nothing, 1 asked for, 2 there, 3 failed */
+void zoe_disc_wake(void) __attribute__((weak));          /* something was asked for: that thread is to call zoe_disc_load() */
+void zoe_disc_wait(void) __attribute__((weak));          /* a moment */
+int zoe_disc_may_be_late(void) __attribute__((weak));    /* 1: time goes on by itself, so a piece may come later; 0: the same game each time, or its start */
+uint64_t zoe_disc_us(void) __attribute__((weak));
+int hle_disc_read_lsn_quiet(uint32_t lsn, uint32_t nsect, void *dst);          /* hle_disc.c: for other threads */
+void zoe_disc_load(void)
+{
+    if (LOAD(ahead.state) != 1) return;
+    const uint64_t t = zoe_disc_us();
+    const int bad = hle_disc_read_lsn_quiet(ahead.lsn, ahead.sectors, ahead.data);
+    ahead.us = (uint32_t)(zoe_disc_us() - t);
+    ahead.us_all += ahead.us; ahead.pieces++;
+    if (ahead.us > ahead.us_most) ahead.us_most = ahead.us;
+    STORE(ahead.state, bad ? 3 : 2);
+}
+static void ask(uint32_t lsn, uint32_t sectors)
+{
+    while (LOAD(ahead.state) == 1) zoe_disc_wait();
+    ahead.lsn = lsn; ahead.sectors = sectors;
+    STORE(ahead.state, 1);
+    zoe_disc_wake();
+}
+
 static void disc_schedule(uint32_t bytes)
 {
+    if (zoe_disc_wake) ask(gw(disc + D_LSN), (bytes + SECTOR - 1) / SECTOR);
     uint64_t when = hle_vtime + (uint64_t)(bytes / SECTOR + 1) * DISC_CYCLES_PER_SECTOR;
     disc_alarm = hle_alarm_add(when, HLE_ADDR(jsifNotice), CID_DISC, game_gp, ALARM_TIMER, 0);
 }
@@ -63,12 +92,28 @@ static void disc_piece(R5900Ctx *c)
     uint32_t n = next_piece(), lsn = gw(disc + D_LSN), dst = gw(disc + D_DST), limit = gw(disc + D_LIMIT);
     int by_limit = limit - 1u < D_CHUNK;
     uint8_t *p = gptr(PHYS(dst), n);
+    if (zoe_disc_wake) {
+        const uint32_t sectors = (n + SECTOR - 1) / SECTOR;
+        if (LOAD(ahead.state) == 0 || ahead.lsn != lsn || ahead.sectors != sectors) ask(lsn, sectors);     /* the game changed its mind since */
+        if (LOAD(ahead.state) == 1 && zoe_disc_may_be_late()) {
+            stat.late++;
+            disc_alarm = hle_alarm_add(hle_vtime + EE_HZ / 1000u, HLE_ADDR(jsifNotice), CID_DISC, game_gp, ALARM_TIMER, 0);
+            return;
+        }
+        while (LOAD(ahead.state) == 1) zoe_disc_wait();
+        if (ahead.us > 50000) LOG("disc: %u bytes of %s took %u ms, pass %u\n", n, hle_disc_name_of_lsn(lsn), ahead.us / 1000, (unsigned)hle_mainloop_iters);
+        if (LOAD(ahead.state) == 3) hle_die(c, "disc: sector %u (%u bytes) is not on the disc", lsn, n);
+        STORE(ahead.state, 0);
+        memcpy(p, ahead.data, n);
+        goto there;
+    }
     if (hle_disc_read_lsn(lsn, n / SECTOR, p)) hle_die(c, "disc: sector %u (%u bytes) is not on the disc", lsn, n);
     if (n % SECTOR) {
         uint8_t last[SECTOR];
         if (hle_disc_read_lsn(lsn + n / SECTOR, 1, last)) hle_die(c, "disc: sector %u is not on the disc", lsn + n / SECTOR);
         memcpy(p + n / SECTOR * SECTOR, last, n % SECTOR);
     }
+there:
     stat.bytes += n;
     if ((int32_t)limit > 0) sw_(disc + D_LIMIT, limit - n);
     sw_(disc + D_LSN, lsn + (n + SECTOR - 1) / SECTOR);
@@ -183,6 +228,7 @@ void hle_pack_iop_report(void)
 {
     LOG("JSIF: %u disc reads, %llu bytes, %u callbacks, %u stops\n", stat.reads, (unsigned long long)stat.bytes,
         stat.callbacks, stat.stops);
+    if (ahead.pieces) LOG("JSIF: %u pieces read by another thread, %u ms, at most %u ms; the game was told to wait %u times\n", ahead.pieces, (unsigned)(ahead.us_all / 1000), ahead.us_most / 1000, stat.late);
     zoe_snd_report();
     zoe_movie_report();
 }
