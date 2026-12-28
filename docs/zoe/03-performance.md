@@ -318,3 +318,9 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
   is, or fills in the rest from the last whole one. 24.48 to 23.77 ms; 116 states, 48 pictures the same
 - Most of those sprites come in pairs, the second as the first, then a pair with another texture: 490 of 800 in a pass went through all twenty commands, three programs and `batch()`. The
   layout of such a packet is fixed, so `lone_sprite()` now sets what they would have set: core 1 22.2 to 21.2 ms, 48 pictures the same
+- Judging a part was calculation, not waiting for memory: a second go at the same bunch, all of it in the cache, took 52 of 66 us. In cycles: 600 to find that a part is out of view, 3,400 for one
+  that is drawn, 1,150 to 1,600 of them to look through 13 lights in a list. Of the city's 954 parts none moves and 830 are out of view. So the box round each part is kept with a number made of
+  its matrix, and four at a time are held against the sides of the picture; the lights are written down before a walk and looked through four at a time (300 to 400 cycles). 23.64 to 23.30 ms
+- How deep a part out of view is and whether it is far is then not written. Is that ever asked? With other numbers put there in every pass (4 million times) the game's memory after 9,000
+  passes of the Tempest fight and 12,000 of the first level was the same but for those numbers. The tests without a picture still have them right, to compare all of the memory
+- `--loop` found a mistake that the PC could not: the draws in a pass were 1706.6, not 1714.7, because the NEON version read a table that had changed its shape. The number of draws has to stay
