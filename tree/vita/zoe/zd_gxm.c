@@ -1447,7 +1447,8 @@ static void lay_sprites(const ZdDraw *d, const Found *f, const ZdSprite *s, uint
         ZdVertF o[4];
         for (int i = 0; i < 4; i++) {
             r = vmlaq_n_f32(vmlaq_n_f32(t[i & 1], c[1], i & 2 ? b[9] : a[9]), c[2], b[10]);
-            if (da != 0) r = vsetq_lane_f32(vgetq_lane_f32(r, 2) - db / (vgetq_lane_f32(r, 3) + da), r, 2);
+            if (d->kind == ZD_FLAT) r = vsetq_lane_f32((vgetq_lane_f32(r, 2) + db) / (vgetq_lane_f32(r, 3) + da) * vgetq_lane_f32(r, 3), r, 2);
+            else if (da != 0) r = vsetq_lane_f32(vgetq_lane_f32(r, 2) - db / (vgetq_lane_f32(r, 3) + da), r, 2);
             float32x2_t w = vget_high_f32(r);
             vst1q_f32(o[i].p, vmlaq_lane_f32(vmulq_f32(r, zs), zo, w, 1));       /* its fourth word is written over */
             o[i].uv[0] = u[i & 1]; o[i].uv[1] = v[i >> 1];

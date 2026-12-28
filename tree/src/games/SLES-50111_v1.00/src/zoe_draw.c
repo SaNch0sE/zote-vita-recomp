@@ -1661,6 +1661,14 @@ static int is_sprite(const uint32_t *w)
     for (uint32_t i = 0; i < sizeof T / sizeof *T; i++) if (w[T[i].at] != T[i].is) return 0;
     return !(w[35] & 0x8000) && (w[49] >> 15 & 7) == 6;      /* a line between two points is sent just the same (the guide to a place on the map) */
 }
+/* The kind of a sprite that the back end can take without batch(), or -1. Fire on walls is ZD_FLAT, smoke ZD_FLAT_CLIP; the first is also what clears a buffer or a part of the
+ * picture: elsewhere() looks at the matrix of those, and the ones without a texture may be the bars of a scene */
+static int quick_kind(const uint32_t *f)
+{
+    const int kind = kind_of(f[4] & 0x7FF);
+    if (kind == ZD_FLAT) return (f[49] >> 15 & 0x10) && is_picture(gr[0x4C + (f[49] >> 24 & 1)]) ? kind : -1;
+    return kind == ZD_FLAT_CLIP ? kind : -1;
+}
 static uint32_t sprites(uint32_t a)                      /* a run's sprites from a on that are done, 0: read it as usual */
 {
     static ZdSprite s[256];
@@ -1669,7 +1677,7 @@ static uint32_t sprites(uint32_t a)                      /* a run's sprites from
     if (!zd_be_sprites || zd_no_models || recording || part.need || vif.mode || !is_sprite(brief ? f : w)) return 0;
     int next = sprite_at + SPRITE == a;
     sprite_at = a;
-    if (!next || last.kind != ZD_FLAT_CLIP || !qmem(a - SPRITE)) return 0;
+    if (!next || !qmem(a - SPRITE) || last.kind != quick_kind(brief ? f : w)) return 0;
     if (!brief) f = qmem(a - SPRITE);
     uint32_t n = 0, k = 0;
     for (; n < 256 + 2; n++, w += SPRITE / 4) {
@@ -1709,9 +1717,11 @@ static int lone_sprite(uint32_t a, const uint32_t *w)    /* 1: done, but for wha
     const int brief = w[0] == ZOE_SHORT;
     const uint32_t *p = qmem(whole), *f = brief ? p : w, *v = qmem(brief ? w[1] : w[77]);      /* f: where all but the matrix is */
     uint32_t adc, at = brief ? w[1] : w[77];
-    if (!zd_be_sprites || zd_no_models || recording || part.need || vif.mode || skip || k_old || !v || !qmem(at + 80) || !qmem(a + SPRITE - 16) || !is_sprite(f) || kind_of(f[4] & 0x7FF) != ZD_FLAT_CLIP) return 0;
+    if (!zd_be_sprites || zd_no_models || recording || part.need || vif.mode || skip || k_old || !v || !qmem(at + 80) || !qmem(a + SPRITE - 16) || !is_sprite(f)) return 0;
+    const int kind = quick_kind(f);
+    if (kind < 0) return 0;
     for (int i = 0; i < SPRITE; i += 32) __builtin_prefetch((const char *)w + 0x180 + i);
-    const int same = lone.at && last.kind == ZD_FLAT_CLIP && kind_of(main_prog) == ZD_FLAT_CLIP
+    const int same = lone.at && last.kind == kind && kind_of(main_prog) == kind
         && (brief ? lone.at + SPRITE == a : !(memcmp(w, p, 28) || w[26] != p[26] || memcmp(w + 28, p + 28, 49 * 4) || memcmp(w + 78, p + 78, 12) || w[82] != p[82] || w[83] != p[83]));
     if (brief && !same) return 0;
     zd_at = ZD_AT_BATCH;
@@ -1732,7 +1742,7 @@ static int lone_sprite(uint32_t a, const uint32_t *w)    /* 1: done, but for wha
         main_prog = w[4] & 0x7FF;
         const Q *tag = packets(top);
         memset(&last, 0, sizeof last);
-        last.kind = last.base = ZD_FLAT_CLIP; last.is_float = 1; last.to_clip = main_prog == 0x3db;
+        last.kind = last.base = (uint8_t)kind; last.is_float = 1; last.to_clip = main_prog == 0x3db;
         memcpy(last.hdr, vum[top].f, 48);
         last_seen = (uint32_t)state(&last, tag->w[1] >> 15 & 0x7FF);
         last_n = 2; lone.on = 0;
