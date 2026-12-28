@@ -347,3 +347,6 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
   lists was the first guess, and wrong: to let it look for them by itself gained nothing
 - The 500 packets of a pass that are built in the scratchpad went through the general DMA code, made for every kind of transfer. One piece to plain RAM is now one copy: 21.76 to 21.59 ms. To fetch the
   place of the next packet into the cache ahead of time made it 0.3 ms slower and is not in
+- The fourth core was handed a walk at the moment the game's thread wanted it, so the two shared it at best. A pass walks the same trees as the one before, and all the game's own work is done before its
+  first walk, a small one. So the large ones are handed over there: 0.5 ms before the city is wanted, 4 ms before the building that falls. What they were judged with is kept (the view, the eye, the
+  lights, the matrix above them); a walk where any of it is another is done as before. Every part was judged again at the moment of use on the PC: 1.6 million, none differs. 21.59 to 20.81 ms on core 0
