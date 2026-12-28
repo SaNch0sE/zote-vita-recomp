@@ -21,8 +21,9 @@ static inline void pw(uint8_t *p, int o, uint32_t v) { memcpy(p + o, &v, 4); }
 static inline void pd(uint8_t *p, int o, uint32_t lo, uint32_t hi) { pw(p, o, lo); pw(p, o + 4, hi); }
 static inline void pf(uint8_t *p, int o, float v) { memcpy(p + o, &v, 4); }
 
-uint32_t zoe_material(R5900Ctx *c, const uint8_t *m, uint8_t *o);
-uint32_t zoe_material(R5900Ctx *c, const uint8_t *m, uint8_t *o)      /* the packet for m to o; its length in quadwords */
+uint32_t zoe_material(R5900Ctx *c, const uint8_t *m, uint8_t *o, uint8_t *more);
+uint32_t zoe_material(R5900Ctx *c, const uint8_t *m, uint8_t *o, uint8_t *more)       /* the packet for m to o; its length in quadwords. more: where the pieces after the
+                                                          * first go, for the fourth core, which has no turns to give; NULL: behind it, as the game has them */
 {
     uint32_t count = w(m, 140), n = count > 47 ? 48 : count, flags = h(m, 2), prim = w(m, 128), extra = h(m, 164);
 
@@ -103,6 +104,7 @@ uint32_t zoe_material(R5900Ctx *c, const uint8_t *m, uint8_t *o)      /* the pac
     pw(q, 8, 0x13000000u);
     pw(q, 12, 0x17000000u);
     q += 16;
+    if (more) q = more;
     for (uint32_t done = n; done < count; quads += 6) {
         done -= gw(OVERLAP + 4 * (prim & 7));
         n = count - done > 47 ? 48 : count - done;
@@ -123,7 +125,7 @@ uint32_t zoe_material(R5900Ctx *c, const uint8_t *m, uint8_t *o)      /* the pac
         pw(q, 92, 0);
         q += 96;
         done += n;
-        if (done < count) RC_BACKEDGE_AT(c, 0x00459E10u);
+        if (done < count && !more) RC_BACKEDGE_AT(c, 0x00459E10u);
     }
     return quads;
 }
@@ -131,6 +133,6 @@ HLE_FN(zoeMaterial)
 {
     const uint8_t *m = at((uint32_t)c->r[4].d[0]);
     HLE_CALL(zoeSprBuffer)(c);
-    c->r[4].d[0] = zoe_material(c, m, at((uint32_t)c->r[2].d[0]));
+    c->r[4].d[0] = zoe_material(c, m, at((uint32_t)c->r[2].d[0]), NULL);
     HLE_CALL(zoeSprFlush)(c);
 }

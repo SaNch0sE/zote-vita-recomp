@@ -1753,9 +1753,9 @@ static void left_is(const uint32_t *f, const uint32_t *w, const uint32_t *v, uin
 static const struct Mesh *mesh_of(const uint32_t *f, const uint32_t *v, const uint32_t *more, uint32_t n, uint32_t type)      /* more: the further pieces, or NULL */
 {
     uint32_t all = n, pieces = 1;
-    for (const uint32_t *q = more; q && q[0] == 0x10000003 && !q[2] && q[3] == 0x6C038002; q += 24) {
+    for (const uint32_t *q = more; q && q[0] == 0x10000003 && !q[2] && q[3] == 0x6C038002; q = q[20] == 0x10000000 ? q + 24 : NULL) {
         const uint32_t k = q[4], *c = qmem(q[17]);
-        if (!k || k > 48 || q[5] || q[13] != f[49] || q[16] != (0x30000000u | 3 * k) || q[18] || q[19] != (0x6C0080F0u | 3 * k << 16) || q[20] != 0x10000000 || q[22] != 0x17000000 || q[23]) return NULL;
+        if (!k || k > 48 || q[5] || q[13] != f[49] || q[16] != (0x30000000u | 3 * k) || q[18] || q[19] != (0x6C0080F0u | 3 * k << 16) || (q[20] != 0x10000000 && q[20] != 0x20000000) || q[22] != 0x17000000 || q[23]) return NULL;
         if (!c || !qmem(q[17] + 48 * k - 16)) return NULL;
         all += k; pieces++;
     }
@@ -1785,20 +1785,21 @@ static const struct Mesh *mesh_of(const uint32_t *f, const uint32_t *v, const ui
     nmesh++;
     return m;
 }
-static uint32_t mesh(uint32_t a, const uint32_t *w)      /* bytes of the list that are done; 0: none, read it as usual */
+static uint32_t mesh(uint32_t a, const uint32_t *w)      /* where the list goes on; 0: it is not done, read it as usual */
 {
     static const struct { uint8_t at; uint32_t is; } T[] = {{0, 0x10000012}, {2, 0x01000101}, {3, 0x6C060000}, {28, 0}, {29, 0}, {30, 0}, {31, 0x6C010008}, {36, 0x14000015}, {37, 0x14000000}, {38, 0}, {39, 0x6C038002},
-        {41, 5}, {52, 0}, {53, 0}, {54, 0}, {55, 0x6C0580F0}, {78, 0}, {80, 0x10000000}, {82, 0x13000000}, {83, 0x17000000}};
+        {41, 5}, {52, 0}, {53, 0}, {54, 0}, {55, 0x6C0580F0}, {78, 0}, {82, 0x13000000}, {83, 0x17000000}};
     const int brief = w[0] == ZOE_SHORT;
     const uint32_t *f = brief ? qmem(whole) : w;
     if (zd_no_models || recording || part.need || vif.mode || skip || k_old || !f) return 0;
     const uint32_t n = f[40], type = f[49] >> 15 & 7;
-    if (n < 2 || n > 48 || type == 6 || !type || type == 7 || (f[35] & 0x8000) || f[76] != (0x30000000u | 3 * n) || f[79] != (0x6C0080F5u | 3 * n << 16)) return 0;
+    if (n < 2 || n > 48 || type == 6 || !type || type == 7 || (f[35] & 0x8000) || (f[80] != 0x10000000 && f[80] != 0x20000000) || f[76] != (0x30000000u | 3 * n) || f[79] != (0x6C0080F5u | 3 * n << 16)) return 0;
     for (uint32_t i = 0; i < sizeof T / sizeof *T; i++) if (f[T[i].at] != T[i].is) return 0;
     const int kind = kind_of(f[4] & 0x7FF);
-    const uint32_t va = brief ? w[1] : w[77], *v = qmem(va), *more = brief ? NULL : qmem(a + SPRITE);
+    const uint32_t va = brief ? w[1] : w[77], *v = qmem(va), *more = brief ? NULL : qmem(f[80] == 0x20000000 ? f[81] : a + SPRITE);      /* the fourth core has put the pieces elsewhere */
     if ((kind != ZD_FLAT && kind != ZD_FLAT_CLIP) || !v || !qmem(va + 48 * n - 16)) return 0;
     if (more && (more[0] != 0x10000003 || more[2] || more[3] != 0x6C038002)) more = NULL;
+    if (!more && f[80] == 0x20000000) return 0;
     zd_at = ZD_AT_BATCH;
     const struct Mesh *const m = mesh_of(f, v, more, n, type);
     if (!m) return 0;
@@ -1838,7 +1839,7 @@ static uint32_t mesh(uint32_t a, const uint32_t *w)      /* bytes of the list th
     if (!brief) whole = a;
     zd_stats.batches += m->pieces; zd_stats.verts += m->nv; zd_stats.tris += m->ni / 3;
     zd_at = ZD_AT_TAGS;
-    return SPRITE + 96 * (m->pieces - 1);
+    return f[80] == 0x20000000 ? more[24 * (m->pieces - 1) - 3] : a + SPRITE + 96 * (m->pieces - 1);
 }
 static void kick(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr);
 void zd_kick(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)
@@ -1877,7 +1878,7 @@ static void kick(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t ta
         for (; asked - tadr < 288; asked += 32) __builtin_prefetch((const char *)w + (asked - tadr));
         if (w[0] == ZOE_SHORT || (w[0] == 0x10000012 && w[3] == 0x6C060000 && ch == 1 && !m && (chcr & 0x40))) {
             uint32_t k = (w[0] == ZOE_SHORT || w[40] != 2) && ch == 1 && !m ? mesh(tadr, w) : 0;
-            if (k) { tadr += k; continue; }
+            if (k) { tadr = k; continue; }
             const int after = left[0].f || left[1].f;    /* a mesh: a sprite or two fill the halves as well */
             k = after ? 0 : sprites(tadr);
             if (k) { tadr += k * SPRITE; lone.at = 0; continue; }
