@@ -316,3 +316,5 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
 - Fire and smoke are lists of single sprites, up to 870 a pass, each with some ten small functions and a packet of 336 bytes, of which all but 68 are as in the one before. Now the list is walked
   natively (`zoe_effects.c`), and in a run only a short form is written, 96 bytes at the place where the whole packet would be: the matrix and where the corners are. The drawing takes it as it
   is, or fills in the rest from the last whole one. 24.48 to 23.77 ms; 116 states, 48 pictures the same
+- Most of those sprites come in pairs, the second as the first, then a pair with another texture: 490 of 800 in a pass went through all twenty commands, three programs and `batch()`. The
+  layout of such a packet is fixed, so `lone_sprite()` now sets what they would have set: core 1 22.2 to 21.2 ms, 48 pictures the same

@@ -1611,24 +1611,43 @@ static uint32_t sprites(uint32_t a)                      /* a run's sprites from
 static struct { uint32_t at; int on; } lone;             /* the sprite before, if nothing came after it; on: the back end had it from here */
 static int lone_sprite(uint32_t a, const uint32_t *w)    /* 1: done, but for what follows its 0x150 bytes */
 {
-    const uint32_t *p = qmem(lone.at), *v = qmem(w[77]);
-    uint32_t adc;
-    if (!lone.at || !zd_be_sprites || zd_no_models || part.need || vif.mode || skip || last.kind != ZD_FLAT_CLIP || kind_of(main_prog) != ZD_FLAT_CLIP || !v || !qmem(w[77] + 80) || !qmem(a + SPRITE - 16) || !is_sprite(w)) return 0;
-    if (memcmp(w, p, 28) || w[26] != p[26] || memcmp(w + 28, p + 28, 49 * 4) || memcmp(w + 78, p + 78, 12) || w[82] != p[82] || w[83] != p[83]) return 0;
+    const int brief = w[0] == ZOE_SHORT;
+    const uint32_t *p = qmem(whole), *f = brief ? p : w, *v = qmem(brief ? w[1] : w[77]);      /* f: where all but the matrix is */
+    uint32_t adc, at = brief ? w[1] : w[77];
+    if (!zd_be_sprites || zd_no_models || recording || part.need || vif.mode || skip || k_old || !v || !qmem(at + 80) || !qmem(a + SPRITE - 16) || !is_sprite(f) || kind_of(f[4] & 0x7FF) != ZD_FLAT_CLIP) return 0;
     for (int i = 0; i < SPRITE; i += 32) __builtin_prefetch((const char *)w + 0x180 + i);
+    const int same = lone.at && last.kind == ZD_FLAT_CLIP && kind_of(main_prog) == ZD_FLAT_CLIP
+        && (brief ? lone.at + SPRITE == a : !(memcmp(w, p, 28) || w[26] != p[26] || memcmp(w + 28, p + 28, 49 * 4) || memcmp(w + 78, p + 78, 12) || w[82] != p[82] || w[83] != p[83]));
+    if (brief && !same) return 0;
     zd_at = ZD_AT_BATCH;
-    memcpy(vum[0].w, w + 4, 96); memcpy(K.m[0], w + 4, 96);
-    memcpy(vum[0x34].w, w + 4, 16); memcpy(K.m[0x34], w + 4, 16);
+    memcpy(vum[0].w, f + 4, 96); memcpy(vum[1].w, w + 8, 64); memcpy(K.m[0], vum[0].w, 96);
+    memcpy(vum[0x34].w, f + 4, 16); memcpy(K.m[0x34], f + 4, 16);
     ROWS(0, 6); ROWS(0x34, 1); const_gen++;
     vif.dbf ^= 1;                                        /* three programs, the last with the sprite */
     uint32_t top = vif.base + (vif.dbf ? 0 : vif.ofst);
     vif.tops = vif.base + (vif.dbf ? vif.ofst : 0);
-    memcpy(vum[top + 2].w, w + 40, 48); memcpy(vum[top + 0xF0].w, w + 56, 80); memcpy(vum[top + 0xF5].w, v, 96);
+    memcpy(vum[top + 2].w, f + 40, 48); memcpy(vum[top + 0xF0].w, f + 56, 80); memcpy(vum[top + 0xF5].w, v, 96);
     memcpy(&adc, v + 23, 4);
+    if (!same) {                                         /* with another texture, or after something else: what commands, programs and batch() would have done */
+        vif.cl = vif.wl = 1;
+        memcpy(vum[8].w, w + 32, 16);
+        if (memcmp(K.m[8], w + 32, 16)) { memcpy(K.m[8], w + 32, 16); ROWS(8, 1); }
+        memcpy(vum[0x35].w, vum[9].w, 80);
+        if (memcmp(K.m[0x35], vum[9].w, 80)) { memcpy(K.m[0x35], vum[9].w, 80); ROWS(0x35, 5); }
+        main_prog = w[4] & 0x7FF;
+        const Q *tag = packets(top);
+        memset(&last, 0, sizeof last);
+        last.kind = last.base = ZD_FLAT_CLIP; last.is_float = 1; last.to_clip = main_prog == 0x3db;
+        memcpy(last.hdr, vum[top].f, 48);
+        last_seen = (uint32_t)state(&last, tag->w[1] >> 15 & 0x7FF);
+        last_n = 2; lone.on = 0;
+        zd_at = ZD_AT_BATCH;
+    }
     last.nverts = 4; last.nidx = 6; last.lines = 0; last.k = &K; last.const_gen = const_gen;
     ZdSprite s = {(const float *)(const void *)(w + 8), (const float *)(const void *)v};
     if (!(adc & 0x8000) && last_seen) { zd_be_sprites(&last, &s, 1, lone.on); lone.on = 1; }
     lone.at = a;
+    if (!brief) whole = a;
     zd_stats.batches++; zd_stats.verts += 2; zd_stats.tris += 2; zd_stats.sprites++;
     zd_at = ZD_AT_TAGS;
     return 1;
@@ -1652,12 +1671,11 @@ void zd_kick(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)
         if (asked - tadr > 320) asked = tadr + 32;
         for (; asked - tadr < 288; asked += 32) __builtin_prefetch((const char *)w + (asked - tadr));
         if (w[0] == ZOE_SHORT || (w[0] == 0x10000012 && w[3] == 0x6C060000 && ch == 1 && !m && (chcr & 0x40))) {
-            if (w[0] != ZOE_SHORT) whole = tadr;
             uint32_t k = sprites(tadr);
             if (k) { tadr += k * SPRITE; lone.at = 0; continue; }
+            if (lone_sprite(tadr, w)) { tadr += SPRITE; continue; }
             if (w[0] == ZOE_SHORT) fill_in((uint32_t *)(uintptr_t)w);
             whole = tadr;
-            if (lone_sprite(tadr, w)) { tadr += SPRITE; continue; }
             lone.at = tadr; lone.on = 0;
         } else if (tadr - lone.at > SPRITE || (tadr - lone.at == SPRITE && (w[0] != 0x70000000 || w[2] || w[3]))) lone.at = 0;     /* neither its own tags nor the end */
         uint32_t n = w[0] & 0xFFFF, a = w[1], data = tadr + 16;
