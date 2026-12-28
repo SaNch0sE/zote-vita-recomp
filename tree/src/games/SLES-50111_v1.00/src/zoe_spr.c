@@ -25,3 +25,10 @@ HLE_FN(zoeSprBuffer)
     if (!hle_in_intr) hle_safe_point(c, 50);
     RET(buffer(gw(HLE_SYM_spr_index)));
 }
+
+/* The game keeps its drawing lists in a queue, 200 a pass, and starts the next one when the interrupt says that the last is done */
+void GUEST_FN(sceDmaSend)(R5900Ctx *c);
+HLE_FN(sceDmaSend)
+{
+    if (!hle_dma_send(c, (uint32_t)c->r[4].d[0], (uint32_t)c->r[5].d[0])) GUEST_FN(sceDmaSend)(c);
+}

@@ -342,3 +342,6 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
 - Late by up to eight passes was seen at once in the pictures: a building began to fall and was gone for a moment. It leaves the city by one link of a part with nothing to draw, and its pieces come as
   a new tree in the same pass. So the links of such parts are looked at in every pass, one line each, and all of it is for a while after a new tree. All 48 pictures are the same again. Without a
   picture everything is looked at every time, as before
+- The game keeps its 200 drawing lists of a pass in a queue, and the interrupt of one that is done starts the next: six accesses to registers of the DMA controller, each through the general way that
+  first finds out what the address is. In an interrupt no virtual time passes for them, so `sceDmaSend` does all six at once there. 22.32 to 21.75 ms on core 0. That the third core has to be woken for the
+  lists was the first guess, and wrong: to let it look for them by itself gained nothing

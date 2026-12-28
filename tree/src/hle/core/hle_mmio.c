@@ -286,6 +286,21 @@ void hle_dma_from_spr(R5900Ctx *c, uint32_t sadr, uint32_t madr, uint32_t qwc)
 }
 
 /* ------------------------------------------------------------------ EE register file */
+/* sceDmaSend(channel, tag) as an interrupt handler does it: six register accesses at once. 0: not that simple, nothing is done */
+int hle_dma_send(R5900Ctx *c, uint32_t chan, uint32_t tag)
+{
+    const uint32_t b = chan & 0xFFFF;
+    const int ch = chan >> 16 == 0x1000 ? chan_of(b) : -1;
+    if (!hle_in_intr || ch < 0 || b != chan_base[ch] || R(b) & 0x100) return 0;
+    hle_stat_mmio += 6;
+    if (R(b + 0x30) != 0xFFFFFFFFu) R(b + 0x30) = tag;
+    R(b + 0x20) = 0;
+    R(b) = (R(b) & ~0xCu) | 0x105u;
+    c->r[2].d[0] = R(b);
+    hle_dma_kick(c, ch);
+    return 1;
+}
+
 static uint32_t eereg_read(uint32_t off)
 {
     if (off < 0x2000) {                              /* timers */
