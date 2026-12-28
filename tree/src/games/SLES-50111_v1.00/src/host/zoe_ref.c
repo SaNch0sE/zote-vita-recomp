@@ -65,7 +65,7 @@ void zoe_ref_tick(void)
         if (use_draw) {
             LOG("zoe_draw: batches %u, vertices %u, triangles %u, unknown %u\n", zd_stats.batches, zd_stats.verts, zd_stats.tris, zd_stats.unknown);
             zd_check_report();
-            LOG("zoe_draw: models drawn %u in %u groups, recorded %u, refused %u\n", zd_stats.models, zd_stats.groups, zd_stats.recorded, zd_stats.refused);
+            LOG("zoe_draw: models drawn %u in %u groups, recorded %u (%u with a changing texture), refused %u; sprites past the batches %u\n", zd_stats.models, zd_stats.groups, zd_stats.recorded, zd_stats.moving, zd_stats.refused, zd_stats.sprites);
             LOG("zoe_draw: uploads %u KB, blocks changed %u\n", zd_stats.upload_bytes >> 10, zd_stats.blocks);
             memset(&zd_stats, 0, sizeof zd_stats);
         }

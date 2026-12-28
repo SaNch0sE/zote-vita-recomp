@@ -2049,8 +2049,8 @@ static void report(void)
     static uint32_t zm, zg, za, zs, zr, zt;
     LOG("DRAW   contents checked per frame: on core 2 %u, on core 1 %u; models not looked at %u\n", (zd_stats.ahead - za) / f, (zd_stats.self - zs) / f, (zd_stats.trusted - zt) / f);
     zt = zd_stats.trusted; za = zd_stats.ahead; zs = zd_stats.self;
-    LOG("DRAW   per frame: batches %u, vertices %u; models %u in %u groups; sprites in runs %u; so far recorded %u, refused %u, %u KB\n", (zd_stats.batches - zb) / f, (zd_stats.verts - zv) / f,
-        (zd_stats.models - zm) / f, (zd_stats.groups - zg) / f, (zd_stats.sprites - zr) / f, zd_stats.recorded, zd_stats.refused, kept_n >> 10);
+    LOG("DRAW   per frame: batches %u, vertices %u; models %u in %u groups; sprites in runs %u; so far recorded %u (%u with a changing texture), refused %u, %u KB\n", (zd_stats.batches - zb) / f, (zd_stats.verts - zv) / f,
+        (zd_stats.models - zm) / f, (zd_stats.groups - zg) / f, (zd_stats.sprites - zr) / f, zd_stats.recorded, zd_stats.moving, zd_stats.refused, kept_n >> 10);
     zm = zd_stats.models; zg = zd_stats.groups; zr = zd_stats.sprites;
     static unsigned h0;
     static unsigned uz;
