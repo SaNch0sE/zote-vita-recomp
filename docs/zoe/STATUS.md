@@ -2,7 +2,7 @@
 
 *Updated 2026-12-28. Made from `status.json` by `scripts/status.py`.*
 
-The game runs on a real Vita (test build) through the first fight and the training, out of the hangar and into the first fight outside. With sound. At or near full speed (50 fps) in most places tried so far, 49 pictures a second in the heaviest part of the first fight outside, a third of its passes a little over the 20 ms; controls since 2026-12-26; movies, the pause menu, saving and loading since the same day; nothing to install.
+The game runs on a real Vita, with sound, saves, movies and controls. A robot player went through all 32 places on 2026-12-28 without a crash: 49.9 pictures a second on average, at full speed. The heaviest part, a building that falls down in the Tempest fight, has 48 to 49; when many new things come into view there are single hitches of up to a quarter of a second. A person has played the first areas and the Tempest fight, not yet the whole game.
 
 **12 of 22 areas done, 9 in progress, 1 to do.** Areas are not equal in size, so this is no percentage of the work.
 
@@ -106,3 +106,4 @@ The game runs on a real Vita (test build) through the first fight and the traini
 | 2026-12-28 | the same loop with sound in real time, pictures a second | all of that | 44.3 to 49.0 | 20 of 63 passes are still over 20 ms, most by less than one |
 | 2026-12-28 | first half of the Tempest fight as played, sound in real time, passes 2800-4500, pictures a second | all of that | 49.8, full speed | passes 3256-3489: 46.4 to 49.2; 3345-3409, the building falls: 37.7 to 47.4, 4 of 64 pictures left out |
 | 2026-12-28 | the same as played, passes 3345-3409, pictures a second | a new model drawn once; new models watched for 8 frames, not 64 | 47.4 to 48.2-48.8 | 2 of 64 left out; passes 3256-3489: 49.2 to 49.4-49.6 |
+| 2026-12-28 | all 32 places, played by the robot, with sound | haze, blur, glow and trails drawn | 49.9 pictures a second, full speed | 1.2 % of the passes over 25 ms, longest 239 ms; see 03-performance.md |

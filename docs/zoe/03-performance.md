@@ -384,3 +384,58 @@ shorter, up to a third fewer draws in them; pictures a second unchanged.
 New models are compared in full for 8 frames, not 64: of 5,912 changes counted
 in 1.9 million looks one came later than the first frame. Falling building as
 played: 47.4 to 48.2-48.8 pictures a second, 62 of 64 drawn instead of 60.
+
+## All places (2026-12-28)
+Each of the 32 places of `scripts/tour.py` for 50 seconds of play by the robot (its story scenes, `s-`: 94), on the Vita at 444 MHz with sound, 16:9 and
+the effects that read the picture. No crash, and all together **49.9 pictures a second at full speed**, 1.2 % of the passes over 25 ms. The robot flies, shoots and
+fights, but not as well as a person: a player can meet heavier moments, such as the falling building in the Tempest fight (above).
+
+| run | where | pictures a second | speed | over 25 ms | longest, ms |
+| --- | --- | --- | --- | --- | --- |
+| bs1 | bs1 play | 50.1 | 100 % | 0.2 % | 44 |
+| bs1 | bs1 menu | 50.1 | 100 % | 0.0 % | 21 |
+| ca1 | ca1 play | 49.9 | 100 % | 0.7 % | 49 |
+| cb1 | cb1 play | 49.8 | 100 % | 0.9 % | 69 |
+| ending | ending play | 50.1 | 100 % | 0.0 % | 20 |
+| ending | ending scene | 50.1 | 100 % | 0.1 % | 222 |
+| fa1 | fa1 play | 50.1 | 100 % | 0.6 % | 33 |
+| fa1 | vr1 play | 50.1 | 100 % | 0.1 % | 103 |
+| fa2 | fa2 play | 50.0 | 100 % | 0.7 % | 67 |
+| fb1 | fb1 play | 49.6 | 100 % | 2.4 % | 81 |
+| fb1 | fb1 scene | 49.0 | 99 % | 2.5 % | 137 |
+| fb1 | fb1 over | 50.2 | 100 % | 0.3 % | 40 |
+| gl1 | gl1 play | 50.1 | 100 % | 0.0 % | 55 |
+| mt1 | mt1 play | 50.1 | 100 % | 0.3 % | 38 |
+| mt2 | mt2 play | 49.4 | 100 % | 0.7 % | 96 |
+| pk1 | pk1 play | 49.6 | 100 % | 6.0 % | 129 |
+| ra1 | ra1 play | 50.0 | 100 % | 0.1 % | 62 |
+| rb1 | rb1 play | 50.0 | 100 % | 0.1 % | 71 |
+| rescue-ca | ca1 play | 49.9 | 100 % | 0.9 % | 49 |
+| rescue-cb | cb1 play | 49.9 | 100 % | 0.7 % | 76 |
+| rescue-cb | cb1 over | 49.9 | 100 % | 0.5 % | 50 |
+| rescue-ta | ta2 play | 50.0 | 100 % | 1.1 % | 69 |
+| rescue-tb | tb1 play | 49.6 | 100 % | 2.7 % | 77 |
+| rescue-tc | tc1 play | 49.4 | 99 % | 8.1 % | 168 |
+| s-fa1 | fa1 scene | 50.1 | 100 % | 0.0 % | 69 |
+| s-fa2 | fa2 play | 49.9 | 100 % | 0.8 % | 115 |
+| s-fa2 | fa2 scene | 49.9 | 100 % | 0.9 % | 98 |
+| sh1 | bs1 scene | 49.9 | 100 % | 1.0 % | 64 |
+| sh1 | bs1 play | 49.9 | 100 % | 0.4 % | 63 |
+| s-mt2 | mt2 play | 49.3 | 100 % | 1.3 % | 30 |
+| s-mt2 | mt2 scene | 49.9 | 100 % | 0.7 % | 80 |
+| s-pk1 | pk1 play | 49.7 | 100 % | 4.7 % | 112 |
+| s-pk1 | pk1 scene | 49.8 | 100 % | 0.8 % | 91 |
+| s-sh1 | sh1 scene | 50.0 | 100 % | 0.1 % | 239 |
+| s-st1 | st1 play | 50.1 | 100 % | 0.0 % | 22 |
+| s-st1 | st1 scene | 50.1 | 100 % | 0.2 % | 221 |
+| st1 | st1 play | 49.9 | 100 % | 1.3 % | 147 |
+| s-ta1 | ta1 scene | 49.9 | 100 % | 0.4 % | 238 |
+| ta1 | ta1 play | 49.3 | 100 % | 2.7 % | 99 |
+| ta2 | ta2 play | 49.8 | 100 % | 1.6 % | 136 |
+| tb1 | tb1 play | 49.8 | 100 % | 1.6 % | 152 |
+| tc1 | tc1 play | 49.8 | 100 % | 3.1 % | 106 |
+| vr1 | vr1 play | 50.1 | 100 % | 0.0 % | 22 |
+
+The longest passes are mostly those in which many models and textures are new, often just after an area starts: core 1 has several hundred to get ready at once,
+and core 0 waits for it (rescue-tc: 137 of 168 ms). The one in the ending (222 ms) is something else, core 1 does nothing in it. Not looked at yet: the 221 to 239 ms
+in s-ta1, s-st1 and s-sh1. To make the table again: `args PLACE` for the settings, then `speed` with the logs.
