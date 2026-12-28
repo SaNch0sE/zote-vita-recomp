@@ -1254,6 +1254,19 @@ static void lay(ZdDraw *d, const Found *f, const void *verts, const uint16_t *id
     } else one_pass(d, v, vkey, f->tex, pal, &p, verts, idx);
 }
 
+/* In an explosion a few materials take turns: what find() said of each is kept until the next frame or upload */
+static struct Told { uint64_t reg[14]; uint32_t prim, uploads, frame; int least, ok; float like[5]; Found f; } told_of[64];
+static struct Told *told(const ZdDraw *d, const float like[5], int least)
+{
+    const uint32_t *k = (const uint32_t *)(const void *)&d->tex0;
+    uint32_t a, b;
+    memcpy(&a, &like[0], 4); memcpy(&b, &like[1], 4);
+    struct Told *t = &told_of[((k[0] ^ k[1] * 0x85EBCA6Bu) + (a ^ b * 5) * 0xC2B2AE35u + (uint32_t)least) * 0x9E3779B1u >> 26];
+    _Static_assert(offsetof(ZdDraw, fba) + 8 - offsetof(ZdDraw, tex0) == sizeof t->reg, "the registers");
+    if (t->frame == S.frames && t->uploads == zd_uploads && t->prim == d->prim && t->least == least && !memcmp(t->like, like, sizeof t->like) && !memcmp(t->reg, &d->tex0, sizeof t->reg)) return t;
+    t->frame = ~0u; memcpy(t->reg, &d->tex0, sizeof t->reg); t->prim = d->prim; t->least = least; memcpy(t->like, like, sizeof t->like);
+    return t;
+}
 static void later(const ZdDraw *d, const Found *f, const void *verts, const uint16_t *idx);
 static int staged = -1;                                  /* 1: lay() is core 2's */
 void zd_be_draw(const ZdDraw *din, const void *verts, const uint16_t *idx)
@@ -1279,7 +1292,14 @@ void zd_be_draw(const ZdDraw *din, const void *verts, const uint16_t *idx)
             verts = quad; idx = QI; d.nverts = 4; d.nidx = 6;
         } else d.lines = type < 3;
     }
-    if (!find(&d, verts, &f)) return;
+    if (d.stays) {                                       /* in this frame the same place is the same corners */
+        float like[5] = {0};
+        memcpy(like, &verts, sizeof verts);
+        struct Told *t = told(&d, like, 100);
+        if (t->frame != S.frames) { t->ok = find(&d, verts, &t->f); t->uploads = zd_uploads; t->frame = S.frames; }
+        if (!t->ok) return;
+        f = t->f;
+    } else if (!find(&d, verts, &f)) return;
     if (staged == 1) later(&d, &f, verts, idx);
     else lay(&d, &f, verts, idx);
 }
@@ -1459,30 +1479,18 @@ static const uint8_t *take_parts(const Job *j, const uint8_t *p)
 static void later(const ZdDraw *d, const Found *f, const void *verts, const uint16_t *idx)
 {
     zd_at = ZD_AT_COPY;
-    uint32_t nv = d->fixed ? 0 : d->nverts * (d->is_float ? (uint32_t)sizeof(ZdVertF) : (uint32_t)sizeof(ZdVertI)), ni = d->fixed ? 0 : 2 * d->nidx;
+    uint32_t nv = d->fixed || d->stays ? 0 : d->nverts * (d->is_float ? (uint32_t)sizeof(ZdVertF) : (uint32_t)sizeof(ZdVertI)), ni = d->fixed || d->stays ? 0 : 2 * d->nidx;
     const uint32_t parts = parts_new(d);
-    Job *j = job_new(JOB_DRAW, (uint32_t)sizeof *j + 16 * (uint32_t)__builtin_popcount(parts) + UP(sizeof *f) + rows_size(d) + (d->fixed ? 16 : UP(nv) + UP(ni)));
+    Job *j = job_new(JOB_DRAW, (uint32_t)sizeof *j + 16 * (uint32_t)__builtin_popcount(parts) + UP(sizeof *f) + rows_size(d) + (d->fixed || d->stays ? 16 : UP(nv) + UP(ni)));
     uint8_t *to = put(put_parts(j, (uint8_t *)(j + 1), d, parts), f, sizeof *f);
     to = put_rows(j, to, d);
-    if (d->fixed) { const void *at[2] = {verts, idx}; memcpy(to, at, sizeof at); }
+    if (d->fixed || d->stays) { const void *at[2] = {verts, idx}; memcpy(to, at, sizeof at); }
     else put(put(to, verts, nv), idx, ni);
     job_end(j);
     zd_at = ZD_AT_LISTS;
 }
-/* In an explosion a few materials take turns: what find() said of each is kept until the next frame or upload */
-static struct Told { uint64_t reg[14]; uint32_t prim, uploads, frame; int least, ok; float like[5]; Found f; } told_of[32];
-static struct Told *told(const ZdDraw *d, const float like[5], int least)
-{
-    const uint32_t *k = (const uint32_t *)(const void *)&d->tex0;
-    uint32_t a, b;
-    memcpy(&a, &like[0], 4); memcpy(&b, &like[1], 4);
-    struct Told *t = &told_of[((k[0] ^ k[1] * 0x85EBCA6Bu) + (a ^ b * 5) * 0xC2B2AE35u + (uint32_t)least) * 0x9E3779B1u >> 27];
-    _Static_assert(offsetof(ZdDraw, fba) + 8 - offsetof(ZdDraw, tex0) == sizeof t->reg, "the registers");
-    if (t->frame == S.frames && t->uploads == zd_uploads && t->prim == d->prim && t->least == least && !memcmp(t->like, like, sizeof t->like) && !memcmp(t->reg, &d->tex0, sizeof t->reg)) return t;
-    t->frame = ~0u; memcpy(t->reg, &d->tex0, sizeof t->reg); t->prim = d->prim; t->least = least; memcpy(t->like, like, sizeof t->like);
-    return t;
-}
 int zd_be_class(int alpha) { return least_of(alpha); }
+uint32_t zd_be_frame(void) { return S.frames; }
 void zd_be_run(const ZdDraw *d, const float *m, const float *v, uint32_t n)
 {
     if (pass_now < draw_from || !gxvi_in_frame()) return;
@@ -1568,7 +1576,7 @@ static void job_do(Job *j)
         const Found *f = (const Found *)(const void *)take_parts(j, p);
         const uint8_t *q = take_rows(j, (const uint8_t *)f + UP(sizeof *f), d);
         const void *at[2] = {q, q + UP(d->nverts * (d->is_float ? sizeof(ZdVertF) : sizeof(ZdVertI)))};
-        if (d->fixed) memcpy(at, q, sizeof at);
+        if (d->fixed || d->stays) memcpy(at, q, sizeof at);
         if (!beyond(d, at[0])) lay(d, f, at[0], at[1]);
     } else if (j->what == JOB_SPRITES) {
         static ZdSprite s[256];

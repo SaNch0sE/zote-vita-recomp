@@ -26,6 +26,7 @@ typedef struct {
     uint8_t lines;                                       /* pairs, not triangles */
     uint8_t fixed;                                       /* vertices and indices are in zd_be_alloc's memory and stay as they are */
     uint8_t flat;                                        /* one colour, flat_c, instead of the lit one */
+    uint8_t stays;                                       /* vertices and indices are not in that memory, but stay as they are until the frame is done */
     float flat_c[4];
     uint32_t prim, nverts, nidx, const_gen;              /* prim: as GS PRIM; const_gen changes with *k */
     float hdr[3][4];                                     /* the batch's own constants */
@@ -81,6 +82,7 @@ void zd_check_none(void);                                /* ... or says that non
 void *zd_be_alloc(uint32_t size);                        /* memory the back end can draw from; NULL: full */
 void zd_be_alloc_reset(void);                            /* all of it is free again; called between two frames */
 int zd_be_class(int alpha) __attribute__((weak));        /* of what is the same to the back end */
+uint32_t zd_be_frame(void) __attribute__((weak));        /* another number: all that was drawn before is done with */
 void zd_be_run(const ZdDraw *d, const float *m, const float *v, uint32_t n) __attribute__((weak));      /* as zd_be_sprites(): n of them, matrices ZOE_SPRITE bytes apart,
                                                          * corners 96, all with the same corners of the texture; they stay where they are until the frame is done */
 typedef struct { const float *m, *v; } ZdSprite;         /* a matrix (constants 1 to 4); two corners of texture, colour, position, four numbers each */
