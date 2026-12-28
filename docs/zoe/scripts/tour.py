@@ -54,6 +54,7 @@ PLACES = {                                               # name: (routine in ini
     "s-sh1": ("1416", 9000, 2, "Shaft and base, with their scenes"),
     "first-tb1": ("1a9d", 6000, 1, "Town 2, the first visit: five squads", 10),
     "crowd-tb1": ("1a9d", 6000, 3, "Town 2, the first visit, nobody is shot: a crowd", 10),
+    "menu-tb1": ("1a9d", 6400, 4, "Town 2, the first visit: the pause menu in the crowd", 10),
     "s-tb1": ("1a9d", 8000, 2, "Town 2, the first visit, with its scene", 10),
 }
 FIRST, STEP = 2500, 500                                  # by then every place is loaded
