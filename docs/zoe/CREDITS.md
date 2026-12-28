@@ -23,6 +23,7 @@ What PS2RC itself builds on is in [NOTICE.md](../../NOTICE.md).
 | [ps2sdk](https://github.com/ps2dev/ps2sdk) | ps2dev | AFL-2.0 | facts: the result codes of the memory card library, what an empty slot answers |
 | [pcsx2_patches](https://github.com/PCSX2/pcsx2_patches) | PCSX2 community | none stated | facts: where the camera's constructor sets the horizontal scale (widescreen) |
 | [azahar-vita-mh4u](https://github.com/SaNch0sE/azahar-vita-mh4u), a fork of [Azahar](https://github.com/azahar-emu/azahar) | SaNch0sE; Azahar team | GPL-2.0 | facts: notes on the Vita's GPU |
+| [mh3-wii](https://github.com/Grarak/mh3-wii) with its copy of [Aurora](https://github.com/encounter/aurora) | Grarak; Luke Street | Aurora: MIT | facts: the Vita GPU's pixel mask takes the stencil test's result and needs a DF32M depth buffer |
 | [sonic-adventure](https://github.com/SaNch0sE/sonic-adventure) | SaNch0sE | see the repository | ideas: asking for 444/222 MHz at the start, pacing, building with a profile (planned) |
 
 ## Read, nothing used so far

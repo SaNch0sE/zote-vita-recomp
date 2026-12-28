@@ -30,8 +30,10 @@ Three layers, so that each can be checked against the one before:
 - The menu's preview (weapons) is drawn into a third buffer (FRAME 0x1C0), its depth cleared by drawing into the depth buffer, then laid
   over the picture. Here it goes straight into the picture, the overlay is left out. Differences: the background does not shine through
   at a quarter, the preview is a third brighter. Only 0 and 0x40 count as a new picture: before, the menu would have shown half pictures
-- The preview is cleared by an area larger than its window, cut by SCISSOR: the only place where that is not the whole picture. The Vita
-  moves the corners of plain areas in
+- The preview's clearing area, the pause menu's map and its selection lines are larger than their windows and cut by SCISSOR, elsewhere that is
+  the whole picture. The Vita's own clipping knows only tiles of 32 x 32, so the window goes into the stencil (`window()` in `zd_gxm.c`) and
+  what follows is drawn only there. The GPU's mask for single pixels is no way here: it needs a depth buffer of the format DF32M. Until
+  2026-12-28 the map covered the picture from top to bottom. The preview with a weapon in it has not been seen on the Vita since
 - A line between two points is sent in the very packet of a sprite (two corners); only the kind in the tag (word 49) differs. The quick ways for
   sprites took the guide line to a place on the map for one until 2026-12-28: a large see-through sheet beside the player. 18,945 pixels off, now 24
 - After the preview the same memory (0x3800) holds the font: the overlay is known by address, width and format together
