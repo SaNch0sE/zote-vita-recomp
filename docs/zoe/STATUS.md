@@ -2,7 +2,7 @@
 
 *Updated 2026-12-28. Made from `status.json` by `scripts/status.py`.*
 
-The game runs on a real Vita, with sound, saves, movies and controls. A robot player went through all 32 places on 2026-12-28 without a crash: 49.9 pictures a second on average, at full speed. The heaviest part, a building that falls down in the Tempest fight, has 48 to 49; a player had 34 to 47 in the largest fight of Town 2, which is being worked on; when many new things come into view there are single hitches of up to a quarter of a second. A person has played the first areas and the Tempest fight, not yet the whole game.
+The game runs on a real Vita, with sound, saves, movies and controls. A robot player went through all 32 places on 2026-12-28 without a crash: 49.9 pictures a second on average, at full speed. The heaviest part, a building that falls down in the Tempest fight, has 48 to 49; in the largest fight of Town 2, where a player had 34 to 47, a robot's crowd now has 50, a player has not tried it since; when many new things come into view there are single hitches of up to a quarter of a second. A person has played the first areas and the Tempest fight, not yet the whole game.
 
 **12 of 22 areas done, 9 in progress, 1 to do.** Areas are not equal in size, so this is no percentage of the work.
 
