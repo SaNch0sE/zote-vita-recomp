@@ -45,7 +45,7 @@ The game runs on a real Vita (test build) through the first fight and the traini
 | Sound | 🔶 in progress | music, effects, speech on the Vita, confirmed by ear; voices: no late block in 12500 passes, a scene that could stop for good fixed (2026-12-26); not there: noise, pitch modulation, raw PCM streams |
 | Controls | 🔶 in progress | buttons, sticks and touch zones in the test build, played by hand up to the Tempest fight (2026-12-26); the guard zone by console model since then, not yet tried by hand; no settings |
 | Saves | ✅ done | memory card as files; saved and loaded again on the Vita, with the real date (2026-12-26; the menu opened by a test aid: the story allows it later) |
-| Movies | 🔶 in progress | on the Vita with the hardware decoder at full speed: the intro and the 4.4 minutes before the first level from start to end, skipping, three in a row |
+| Movies | 🔶 in progress | on the Vita with the hardware decoder at full speed: the intro and the 4.4 minutes before the first level from start to end, skipping, three in a row. Open: once (2026-12-28) only the upper half of one was seen, not reproduced so far; the log now says so if it happens |
 | Converter for the player's own disc, installer | ⬜ to do |  |
 
 ## Speed measured on the Vita

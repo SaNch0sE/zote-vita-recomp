@@ -88,6 +88,8 @@ void zd_be_run(const ZdDraw *d, const float *m, const float *v, uint32_t n) __at
 typedef struct { const float *m, *v; } ZdSprite;         /* a matrix (constants 1 to 4); two corners of texture, colour, position, four numbers each */
 void zd_be_sprites(const ZdDraw *d, const ZdSprite *s, uint32_t n, int on) __attribute__((weak));     /* n quads (corner 0 1 2, 2 1 3), as d in all else;
                                                           * on: they follow those of the call before, nothing was drawn or sent since */
+typedef struct { uint32_t bp, psm, w, h, x, y, n, first; } ZdLost;
+extern ZdLost zd_lost;                                   /* the upload that came to a movie's place */
 void zd_be_picture(uint32_t at, uint32_t picture, uint32_t line) __attribute__((weak));       /* from now on a texture at block `at` is that
                                                          * picture of a movie, from that line on; at = ~0: no more */
 void zd_be_drain(void);                                  /* the game's thread: until all that it has sent is read (the Vita's) */

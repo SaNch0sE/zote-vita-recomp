@@ -333,6 +333,7 @@ static void tex_trim(void)                               /* forgets what was not
     ntx = n;
 }
 static struct { uint32_t at; Tx t; } picture = {.at = ~0u};      /* a movie's: drawn from where the decoder put it */
+static struct { uint32_t at, n[2]; int h[2]; unsigned came, asked, away, drawn, gone, told; float y[2]; ZdLost why; } halves = {.at = ~0u};      /* of this frame: the upper and the lower one, as bits */
 void zd_be_picture(uint32_t at, uint32_t n, uint32_t line)
 {
     static struct { void *p; int h; } known[32];
@@ -341,11 +342,12 @@ void zd_be_picture(uint32_t at, uint32_t n, uint32_t line)
     if (p && !line) upper = n;
     else if (p && n != upper && !torn++) LOG("zd_gxm: a movie's halves are of two pictures, %u and %u\n", (unsigned)upper, (unsigned)n);
     picture.at = ~0u;
-    if (!p) return;
+    if (!p) { halves.gone++; halves.why = zd_lost; return; }
+    halves.at = at; halves.came |= line ? 2 : 1; halves.n[line != 0] = n;
     p = (uint8_t *)p + line * 512 * 4;
     for (int i = 0; i < 32; i++) {
         if (!known[i].p) { known[i].h = gxv_tex_wrap(p, 512, 256); known[i].p = p; }
-        if (known[i].p == p) { if (known[i].h > 0) { picture.at = at; picture.t.h = known[i].h; } return; }
+        if (known[i].p == p) { if (known[i].h > 0) { picture.at = at; picture.t.h = halves.h[line != 0] = known[i].h; } return; }
     }
 }
 /* What the game calls a sheet of 512x512 often reaches over other textures behind it. When one of those is loaded, at the start of an explosion
@@ -387,7 +389,7 @@ static int patch(uint64_t key, uint32_t ver, uint64_t tex0, ZdRect r, uint32_t s
 static Tx *texture(uint64_t tex0, ZdRect r, int tiled)       /* tiled: r.h is all of it, not only the lines used */
 {
     static struct { uint64_t key; uint32_t uploads, ver, state; ZdBlocks at; } seen[1024];      /* what a TEX0 meant when it was last looked at */
-    if ((tex0 & 0x3FFF) == picture.at && !(tex0 >> 20 & 63) && r.w == 512) return &picture.t;
+    if ((tex0 & 0x3FFF) == picture.at && !(tex0 >> 20 & 63) && r.w == 512) { halves.asked |= picture.t.h == halves.h[1] ? 2 : 1; return &picture.t; }
     /* 34 bits of TEX0, then the part of it: mixed, for the width of the key; the contents' number has the size too */
     uint64_t key = ((tex0 & 0x3FFFFFFFFull) | (uint64_t)(r.x ^ r.y << 10 ^ r.h * 0x2F0B4C47u ^ r.w * 0x9E3779B1u ^ r.part << 28) << 34) | 1ull << 63;
     uint32_t m = (uint32_t)(key * 0x9E3779B97F4A7C15ull >> 54), ver;
@@ -920,6 +922,15 @@ static void tell_now(const Cmd *c)
     if (!c->ub && !vp) C.c.ub = was;
 }
 
+static uint32_t frame_pass;                              /* the main-loop pass the frame was queued in */
+static void halves_look(void)                            /* the frame is complete: was only one half of a movie drawn? */
+{
+    if ((halves.asked || halves.came) && halves.drawn != 3 && halves.told++ < 40)
+        LOG("zd_gxm: a movie's halves at pass %llu: drawn %u of 3, came %u, asked for %u, out of view %u at %.2f %.2f (pictures %u, %u), put aside %u times, last by %x %x %ux%u at %u,%u, %u bytes: %08x\n", 
+            (unsigned long long)frame_pass, halves.drawn, halves.came, halves.asked, halves.away, (double)halves.y[0], (double)halves.y[1], (unsigned)halves.n[0], (unsigned)halves.n[1], halves.gone, (unsigned)halves.why.bp, (unsigned)halves.why.psm, (unsigned)halves.why.w,
+            (unsigned)halves.why.h, (unsigned)halves.why.x, (unsigned)halves.why.y, (unsigned)halves.why.n, (unsigned)halves.why.first);
+    halves.came = halves.asked = halves.away = halves.drawn = halves.gone = 0;
+}
 static void one_pass(const ZdDraw *d, Vs *v, unsigned vkey, int tex, const Pal *pal, const Pass *p, const void *verts, const uint16_t *idx)
 {
     AT(ZD_AT_STATE);
@@ -940,6 +951,7 @@ static void one_pass(const ZdDraw *d, Vs *v, unsigned vkey, int tex, const Pal *
         UK.bone[0] = d->bone[0]; UK.bone[1] = d->bone[1]; UK.ofs = (uint32_t)(d->xyoffset ^ d->xyoffset >> 20);
         memcpy(UK.hdr, d->hdr, 48); memcpy(UK.uvs, uvs, 8);
     }
+    if (tex && (p->fk & 1)) { if (tex == halves.h[0]) halves.drawn |= 1; if (tex == halves.h[1]) halves.drawn |= 2; }
     Cmd *c = next_cmd();
     c->fp = fp; c->vp = v->vp; c->pal = pal; c->ub = vkey == VS_PLACED ? NULL : UK.at; c->n = d->nidx;
     c->tex = p->fk & 1 ? tex : 0; c->zfunc = p->zfunc; c->fog = (uint32_t)d->fogcol & 0xFFFFFF; memcpy(c->test, p->test, sizeof c->test);
@@ -1620,6 +1632,7 @@ static void job_do(Job *j)
         static int cut_was;                              /* lay() leaves out corners: what core 1 took for told has to stay */
         if (cut_was && !(j->parts >> offsetof(ZdDraw, nverts) / 16 & 1)) S.cut++;
         if (!beyond(d, at[0])) lay(d, f, at[0], at[1]);
+        else if (f->tex && (f->tex == halves.h[0] || f->tex == halves.h[1])) { const ZdVertF *v = at[0]; halves.away |= f->tex == halves.h[1] ? 2 : 1; halves.y[0] = v[0].p[1]; halves.y[1] = v[d->nverts - 1].p[1]; }
         cut_was = d->nverts != nv || d->nidx != ni;
         d->nverts = nv; d->nidx = ni;
     } else if (j->what == JOB_SPRITES) {
@@ -1688,7 +1701,6 @@ static void zd_gxm_shots(const char *s)
     const char *p = strchr(s, ':');
     if (p && sscanf(s, "%u-%u/%u", &shot.from, &shot.to, &shot.step) == 3) snprintf(shot.prefix, sizeof shot.prefix, "%s", p + 1);
 }
-static uint32_t frame_pass;                              /* the main-loop pass the frame was queued in */
 static void save_shot(void)
 {
     static unsigned next;
@@ -1777,7 +1789,7 @@ void zd_be_flip(void)
         if (now - shown < 16000) { zd_at = ZD_AT_LISTS; return; }
         shown = now;
     }
-    if (gxvi_in_frame()) { carried_out(); if (loading) load_picture(); gxv_frame_end(); save_shot(); }
+    if (gxvi_in_frame()) { carried_out(); halves_look(); if (loading) load_picture(); gxv_frame_end(); save_shot(); }
     frame_pass = pass_now;
     begin();
     zd_at = ZD_AT_LISTS;

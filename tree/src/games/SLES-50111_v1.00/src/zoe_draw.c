@@ -457,6 +457,7 @@ static void touch(uint32_t ver)                          /* after a transfer don
         set_version(at, (zd_block_version[at] ^ ver ^ x << 16 ^ y) * 0x9E3779B1u + 1);
     }
 }
+ZdLost zd_lost;
 static void image(const uint8_t *p, uint32_t n)
 {
     int b = bpp(tx.psm);
@@ -470,7 +471,11 @@ static void image(const uint8_t *p, uint32_t n)
             tx.on = 0;
             return;
         }
-        if (at != ~0u && ((tx.bp - at) & 16383) < 0x600) zd_be_picture(at = ~0u, 0, 0);       /* something else is there now */
+        if (at != ~0u && ((tx.bp - at) & 16383) < 0x600) {
+            zd_lost = (ZdLost){tx.bp, (uint32_t)tx.psm, tx.w, tx.h, tx.x0, tx.y0, n, 0};
+            memcpy(&zd_lost.first, p, n < 4 ? n : 4);
+            zd_be_picture(at = ~0u, 0, 0);
+        }       /* something else is there now */
     }
     zd_stats.upload_bytes += n;
     zd_at = ZD_AT_UPLOAD;
