@@ -1359,7 +1359,7 @@ static void lay_sprites(const ZdDraw *d, const Found *f, const ZdSprite *s, uint
  * Decoding a list, and finding the textures, has to follow the list; all after that can be done later from a copy: is it in the picture, its
  * state, its constants, its corners, telling the GPU. With the fourth core for the sound and the checks ahead core 2 has the time for it. What
  * these functions keep between draws is core 2's while a frame is open and core 1's after carried_out(). */
-typedef struct { uint32_t size; uint8_t what, on, other, pad; uint32_t n, gen; uint64_t rows; uint32_t more[2]; } Job;       /* then what it needs, each part from a multiple of 16 on */
+typedef struct { uint32_t size; uint8_t what, on, other, pad; uint32_t n, gen; uint64_t rows; uint32_t parts, more; } Job;       /* then what it needs, each part from a multiple of 16 on */
 _Static_assert(sizeof(Job) == 32, "Job");
 enum { JOB_SKIP, JOB_DRAW, JOB_SPRITES, JOB_DONE };
 #define WORK (128u << 10)                                /* not more: it goes round through the second level cache that all share */
@@ -1416,12 +1416,44 @@ static uint8_t *put_rows(Job *j, uint8_t *to, const ZdDraw *d)       /* the cons
     zd_const_new = 0;
     return to;
 }
+/* Most of what describes a draw is as in the one before: of its 16-byte parts only those that differ go to core 2, which keeps the last one, too */
+enum { PARTS = sizeof(ZdDraw) / 16 };
+_Static_assert(sizeof(ZdDraw) % 16 == 0 && PARTS <= 16, "ZdDraw");
+static union { ZdDraw d; uint32x4_t q[PARTS]; } told_d, know_d;     /* core 1's, core 2's */
+static uint32_t parts_new(const ZdDraw *d)               /* a bit for each */
+{
+    const uint32_t *p = (const uint32_t *)(const void *)d;
+    uint16x4_t e[PARTS + 3 & ~3];                        /* 0xFFFF for each word that is the same */
+#pragma GCC unroll 16
+    for (int i = 0; i < PARTS; i++) e[i] = vmovn_u32(vceqq_u32(vld1q_u32(p + 4 * i), told_d.q[i]));
+#pragma GCC unroll 4
+    for (int i = PARTS; i < (PARTS + 3 & ~3); i++) e[i] = vdup_n_u16(0xFFFF);
+    uint8x8_t half[2] = {vdup_n_u8(0), vdup_n_u8(0)};
+    uint16x4_t f[4];
+#pragma GCC unroll 4
+    for (int i = 0; i < (PARTS + 3) / 4; i++) f[i] = vpmin_u16(vpmin_u16(e[4 * i], e[4 * i + 1]), vpmin_u16(e[4 * i + 2], e[4 * i + 3]));
+#pragma GCC unroll 4
+    for (int i = (PARTS + 3) / 4; i < 4; i++) f[i] = vdup_n_u16(0xFFFF);
+    half[0] = vmovn_u16(vcombine_u16(f[0], f[1])); half[1] = vmovn_u16(vcombine_u16(f[2], f[3]));
+    const uint8x8_t bit = vcreate_u8(0x8040201008040201ull);
+    uint8x8_t a = vpadd_u8(vand_u8(vmvn_u8(half[0]), bit), vand_u8(vmvn_u8(half[1]), bit));
+    a = vpadd_u8(a, a); a = vpadd_u8(a, a);
+    return vget_lane_u16(vreinterpret_u16_u8(a), 0) & ((1u << PARTS) - 1);
+}
 static void later(const ZdDraw *d, const Found *f, const void *verts, const uint16_t *idx)
 {
     zd_at = ZD_AT_COPY;
     uint32_t nv = d->fixed ? 0 : d->nverts * (d->is_float ? (uint32_t)sizeof(ZdVertF) : (uint32_t)sizeof(ZdVertI)), ni = d->fixed ? 0 : 2 * d->nidx;
-    Job *j = job_new(JOB_DRAW, (uint32_t)sizeof *j + UP(sizeof *d) + UP(sizeof *f) + rows_size(d) + (d->fixed ? 16 : UP(nv) + UP(ni)));
-    uint8_t *to = put(put((uint8_t *)(j + 1), d, sizeof *d), f, sizeof *f);
+    const uint32_t parts = parts_new(d);
+    Job *j = job_new(JOB_DRAW, (uint32_t)sizeof *j + 16 * (uint32_t)__builtin_popcount(parts) + UP(sizeof *f) + rows_size(d) + (d->fixed ? 16 : UP(nv) + UP(ni)));
+    uint8_t *to = (uint8_t *)(j + 1);
+    j->parts = parts;
+    for (uint32_t m = parts; m; m &= m - 1, to += 16) {
+        const int i = __builtin_ctz(m);
+        const uint32x4_t q = vld1q_u32((const uint32_t *)(const void *)d + 4 * i);
+        vst1q_u32((uint32_t *)(void *)to, q); told_d.q[i] = q;
+    }
+    to = put(to, f, sizeof *f);
     to = put_rows(j, to, d);
     if (d->fixed) { const void *at[2] = {verts, idx}; memcpy(to, at, sizeof at); }
     else put(put(to, verts, nv), idx, ni);
@@ -1477,8 +1509,9 @@ static void job_do(Job *j)
     static ZdDraw sd;                                    /* the sprites' */
     uint8_t *p = (uint8_t *)(j + 1);
     if (j->what == JOB_DRAW) {
-        ZdDraw *d = (ZdDraw *)(void *)p;
-        const Found *f = (const Found *)(const void *)(p + UP(sizeof *d));
+        ZdDraw *const d = &know_d.d;
+        for (uint32_t m = j->parts; m; m &= m - 1, p += 16) know_d.q[__builtin_ctz(m)] = vld1q_u32((const uint32_t *)(const void *)p);
+        const Found *f = (const Found *)(const void *)p;
         const uint8_t *q = take_rows(j, (const uint8_t *)f + UP(sizeof *f), d);
         const void *at[2] = {q, q + UP(d->nverts * (d->is_float ? sizeof(ZdVertF) : sizeof(ZdVertI)))};
         if (d->fixed) memcpy(at, q, sizeof at);

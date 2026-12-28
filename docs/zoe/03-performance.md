@@ -354,3 +354,6 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
   stands for the sound has the sound's priority too, and its length of today: 950 of every 5000 us, it was 1560. With the real sound 37.4 to 38.2 pictures a second
 - Core 1's time was read wrongly for a while: it is noted when that core has nothing to do, and once it always has, the notes come in lumps of many passes. Over whole rounds it is 20.9 ms a pass, before
   and after all of this: it is the limit now, as much as core 0
+- Each of the 1,560 draws of a pass was handed to core 2 with all that describes it, 240 bytes, most of it as in the draw before. Now core 2 keeps the last one and gets the 16-byte parts that differ, 3.7
+  of 15. 1,058 to 797 KB a pass; core 2 18.75 to 18.42 ms, core 1 waits 0.3 instead of 0.9 ms for room, and spends most of that on the comparison. Checked with a sum of all of it on both sides: 1.4
+  million draws, none wrong. That core 1 asks for core 2's progress less often gained nothing and is not in
