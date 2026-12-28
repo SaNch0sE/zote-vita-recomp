@@ -1,8 +1,8 @@
 # Where it stands
 
-*Updated 2026-12-27. Made from `status.json` by `scripts/status.py`.*
+*Updated 2026-12-28. Made from `status.json` by `scripts/status.py`.*
 
-The game runs on a real Vita (test build) through the first fight and the training, out of the hangar and into the first fight outside. With sound. At or near full speed (50 fps) in most places tried so far, 47 on average in the heaviest part of the first fight outside, with short drops below; controls since 2026-12-26; movies, the pause menu, saving and loading since the same day; nothing to install.
+The game runs on a real Vita (test build) through the first fight and the training, out of the hangar and into the first fight outside. With sound. At or near full speed (50 fps) in most places tried so far, 49 pictures a second in the heaviest part of the first fight outside, a third of its passes a little over the 20 ms; controls since 2026-12-26; movies, the pause menu, saving and loading since the same day; nothing to install.
 
 **11 of 22 areas done, 8 in progress, 3 to do.** Areas are not equal in size, so this is no percentage of the work.
 
@@ -100,3 +100,7 @@ The game runs on a real Vita (test build) through the first fight and the traini
 | 2026-12-27 | the same, passes 3345-3409, pictures a second with sound | texture transfers kept, parts under six pixels left out | 31.9 to 33.6 | 44.7 over passes 3256-3489; goal not reached |
 | 2026-12-28 | the same | pieces, lists and kept models asked for ahead of time | 33.6 to 35.0-35.7 | 45.6 over passes 3256-3489 |
 | 2026-12-28 | the same | a quarter of what stays the same is checked in each frame, not all | 35.0-35.7 to 37.6-37.8 | 46.4 over passes 3256-3489; goal not reached |
+| 2026-12-28 | the same passes over and over (`--loop 3345-3409`), sound's load as a test load, ms a pass | smoke, limbs and what stands still natively; core 3 judges parts with core 0 | 25.1 to 22.3 | a test that repeats to 0.1 ms |
+| 2026-12-28 | the same loop, core 0 | lists started and copied in one step; core 3 does large part trees, fire and smoke ahead of time | 22.3 to 18.9 ms | with sound 44.3 pictures a second: core 1 was the limit then (20.6 ms) |
+| 2026-12-28 | the same loop, cores 0, 1 and 2 | flying stones as one mesh, sprites handed on by address, no small picture without need | 18.8, 18.5 and 17.1 ms | a pass 20.8 to 19.3 ms |
+| 2026-12-28 | the same loop with sound in real time, pictures a second | all of that | 44.3 to 49.0 | 20 of 63 passes are still over 20 ms, most by less than one |
