@@ -433,20 +433,20 @@ static uint32_t at_v, at_i, end_v, end_i;
 #define ARENA_I (1u << 20)
 #define KEPT (16u << 20)                                 /* models, drawn from where they are */
 static uint8_t *kept;
-static uint32_t kept_n;
+static uint32_t kept_n[ZD_SHELVES];
+_Static_assert(KEPT == ZD_SHELVES * ZD_SHELF_BYTES, "the shelves");
 static void carried_out(void);
-void *zd_be_alloc(uint32_t size)
+void *zd_be_alloc(uint32_t k, uint32_t size)
 {
     size = (size + 15) & ~15u;
-    if (!kept || kept_n + size > KEPT) return NULL;
-    kept_n += size;
-    return kept + kept_n - size;
+    if (!kept || kept_n[k] + size > ZD_SHELF_BYTES) return NULL;
+    kept_n[k] += size;
+    return kept + k * ZD_SHELF_BYTES + kept_n[k] - size;
 }
-void zd_be_alloc_reset(void)                             /* the frame's scene is closed: none of what the GPU still has may use it */
+void zd_be_alloc_reset(uint32_t k, int wait)             /* wait: the frame's scene is closed, but the GPU still has draws that use it */
 {
-    carried_out();
-    sceGxmFinish(gxvi_ctx());
-    kept_n = 0;
+    if (wait) { carried_out(); sceGxmFinish(gxvi_ctx()); }
+    kept_n[k] = 0;
 }
 
 static struct { int open, flat; uint32_t base, verts; } D;   /* vertices one after the other in the arena: where they start, how many */
@@ -2049,8 +2049,10 @@ static void report(void)
     static uint32_t zm, zg, za, zs, zr, zt;
     LOG("DRAW   contents checked per frame: on core 2 %u, on core 1 %u; models not looked at %u\n", (zd_stats.ahead - za) / f, (zd_stats.self - zs) / f, (zd_stats.trusted - zt) / f);
     zt = zd_stats.trusted; za = zd_stats.ahead; zs = zd_stats.self;
-    LOG("DRAW   per frame: batches %u, vertices %u; models %u in %u groups; sprites in runs %u; so far recorded %u (%u with a changing texture), refused %u, %u KB\n", (zd_stats.batches - zb) / f, (zd_stats.verts - zv) / f,
-        (zd_stats.models - zm) / f, (zd_stats.groups - zg) / f, (zd_stats.sprites - zr) / f, zd_stats.recorded, zd_stats.moving, zd_stats.refused, kept_n >> 10);
+    uint32_t kept_all = 0;
+    for (uint32_t k = 0; k < ZD_SHELVES; k++) kept_all += kept_n[k];
+    LOG("DRAW   per frame: batches %u, vertices %u; models %u in %u groups; sprites in runs %u; so far recorded %u (%u with a changing texture), refused %u, moved %u, all forgotten %u times, %u KB\n", (zd_stats.batches - zb) / f, (zd_stats.verts - zv) / f,
+        (zd_stats.models - zm) / f, (zd_stats.groups - zg) / f, (zd_stats.sprites - zr) / f, zd_stats.recorded, zd_stats.moving, zd_stats.refused, zd_stats.moved, zd_stats.forgot, kept_all >> 10);
     zm = zd_stats.models; zg = zd_stats.groups; zr = zd_stats.sprites;
     static unsigned h0;
     static unsigned uz;

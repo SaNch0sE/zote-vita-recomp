@@ -722,13 +722,13 @@ static void gs_vertex(uint32_t x, uint32_t y, uint32_t z, int kick)
     }
 }
 static void rec_reg(uint32_t r);
-static void models_forget(void);
+static void shelves(void);
 static void tail_put(void);
 static int models_full;
 static void gsreg(uint32_t r, uint64_t v)
 {
     if (recording) rec_reg(r & 0xFF);
-    if (r == 0x4C && (v & 0x1FF) != shown && is_picture(v)) { shown = v & 0x1FF; aside = 0; if (zd_be_flip) zd_be_flip(); if (models_full) models_forget(); ahead_begin(); }       /* the other one: a new frame */
+    if (r == 0x4C && (v & 0x1FF) != shown && is_picture(v)) { shown = v & 0x1FF; aside = 0; if (zd_be_flip) zd_be_flip(); shelves(); ahead_begin(); }       /* the other one: a new frame */
     float *uv = pv.cur.uv;
     switch (r & 0xFF) {
     case 0x00: gr[0] = v; pv.n = 0; return;
@@ -1238,13 +1238,21 @@ typedef struct {                                         /* what every replay re
     uint64_t regs[NKEPT];
     Q head[2][5];                                        /* the batches' own constants it leaves in the two halves */
 } __attribute__((aligned(32))) Model;
-enum { NMODEL = 4096, NGROUP = 12288, NREF = 65536, LREF = 4096, NCON = 4096, RC = 64, RM = 64, RT = 64, RV = 24000, RI = 60000, RB = 2048 };
+enum { NMODEL = 4096, NGROUP = 16384, NREF = 65536, LREF = 4096, NCON = 4096, RC = 64, RM = 64, RT = 64, RV = 24000, RI = 60000, RB = 2048 };
 static Model models[NMODEL];
 static Group groups[NGROUP];
 _Static_assert(sizeof(void *) > 4 || sizeof(Group) == 128, "a group is four cache lines");
 static struct Range { uint32_t a, n; } refs[NREF];
 static Const consts[NCON];
-static uint32_t nmodels, ngroups, nrefs, nconsts;
+/* What is kept stands on eight shelves, filled one after the other. A model that has changed, or is gone, leaves what it had where it is. Forgetting everything when a table was
+ * full took two frames of 66 and 110 ms, with 330 models to be written down anew, and came nine times in an hour of play. So the shelf after the one that is being filled is always
+ * emptied in time: what is still in use on it is written down again, one model a frame, and what is left when nothing on it was used for SAFE frames goes */
+enum { SAFE = 4, LONG_AGO = 250, OF_ONE = NMODEL / ZD_SHELVES, GROUPS = NGROUP / ZD_SHELVES, REFS = NREF / ZD_SHELVES, CONSTS = NCON / ZD_SHELVES };
+static struct { uint32_t models, groups, refs, consts, used; } shelf[ZD_SHELVES];       /* used: the frame in which something on it was, last */
+static uint32_t filling, emptied = ZD_SHELVES, moved_in; /* emptied: the shelf being emptied, or ZD_SHELVES */
+static uint8_t stands[NMODEL];                           /* 1 + a model's shelf, 0: the place is free */
+static uint16_t first_of[NMODEL], next_of[NMODEL], places_free[NMODEL];      /* by address: 1 + a model, and the one after it */
+static uint32_t nfree, models_ready;
 int zd_no_models;
 static const uint8_t KEPT[NKEPT] = {6, 7, 8, 9, 0x42, 0x43, 0x47, 0x48};     /* TEX0, CLAMP, ALPHA, TEST, of both contexts */
 static struct {
@@ -1419,10 +1427,10 @@ static int leave_out(Model *m)                           /* what is read anew ea
         }
         n = o;
     }
-    if (m->ref + m->nref == nrefs) nrefs = m->ref;       /* in the place of those before */
-    if (nrefs + n > NREF) { models_full = 1; return 0; }
-    memcpy(refs + nrefs, t[w], n * sizeof *refs);
-    m->ref = nrefs; m->nref = n; nrefs += n;
+    if (m->ref + m->nref == filling * REFS + shelf[filling].refs) shelf[filling].refs -= m->nref;       /* in the place of those before */
+    if (shelf[filling].refs + n > REFS) { models_full = 1; return 0; }
+    m->ref = filling * REFS + shelf[filling].refs; m->nref = n; shelf[filling].refs += n;
+    memcpy(refs + m->ref, t[w], n * sizeof *refs);
     m->h = m->c.h = contents(m); m->c.done = frame_no; m->c.same = m->c.split = 0;
     return 1;
 }
@@ -1462,6 +1470,58 @@ static int shiny(uint16_t *order)                        /* 1: the batches may b
     for (int k = 1; k < 3; k++) for (uint32_t b = 0; b < rec.nb; b++) if (is[b] == k) order[n++] = (uint16_t)b;
     return 1;
 }
+static uint32_t number_of(uint32_t a, uint32_t prog) { return ((a >> 4) ^ prog << 20) * 0x9E3779B1u >> 20; }
+static void put_on(const Model *m)                       /* the shelf being filled */
+{
+    uint8_t *const s = &stands[m - models];
+    if (*s) shelf[*s - 1].models--;
+    *s = (uint8_t)(1 + filling); shelf[filling].models++;
+}
+static void empty(uint32_t k, int wait)
+{
+    tail_put();
+    for (uint32_t i = 0; i < NMODEL && shelf[k].models; i++) if (stands[i] == 1 + k) {
+        uint16_t *p = &first_of[number_of(models[i].a, models[i].prog)];
+        while (*p != 1 + i) p = &next_of[*p - 1];
+        *p = next_of[i];
+        models[i].a = 0; stands[i] = 0; places_free[nfree++] = (uint16_t)i;
+        shelf[k].models--;
+    }
+    memset(&shelf[k], 0, sizeof shelf[k]);
+    zd_be_alloc_reset(k, wait);
+}
+static int is_empty(uint32_t k) { return !shelf[k].models && !shelf[k].groups && !shelf[k].refs && !shelf[k].consts; }
+static uint32_t bytes_on[ZD_SHELVES];
+static int room(uint32_t nm, uint32_t ng, uint32_t nr, uint32_t nc, uint32_t nb)      /* 1: the shelf being filled has it, or the next, which then is */
+{
+    for (int k = 0; k < 2; k++) {
+        const uint32_t next = (filling + 1) % ZD_SHELVES;
+        if (shelf[filling].models + nm <= OF_ONE && shelf[filling].groups + ng <= GROUPS && shelf[filling].refs + nr <= REFS && shelf[filling].consts + nc <= CONSTS && bytes_on[filling] + nb <= ZD_SHELF_BYTES) { bytes_on[filling] += nb; return 1; }
+        if (k) return 0;                                 /* more than a shelf holds */
+        if (!is_empty(next)) { if (shelf[next].used + SAFE >= frame_no) break; empty(next, 0); }
+        filling = next; bytes_on[next] = 0; shelf[next].used = frame_no;
+    }
+    models_full = 1;                                     /* hundreds of new ones in one frame, more than once: until the next frame nothing is kept */
+    return 0;
+}
+static void shelves(void)                                /* a new frame */
+{
+    if (!models_ready) { models_ready = 1; for (uint32_t i = NMODEL; i-- > 0;) places_free[nfree++] = (uint16_t)i; }
+    if (models_full) {
+        ahead_end();
+        njobs[0] = njobs[1] = njobs_out[0] = njobs_out[1] = 0;
+        for (uint32_t k = 0; k < ZD_SHELVES; k++) empty(k, !k);
+        bytes_on[filling] = 0; models_full = 0; zd_stats.forgot++;
+    }
+    emptied = ZD_SHELVES;
+    for (uint32_t k = 1; k < ZD_SHELVES; k++) {          /* the next one at once; those after it if they are not needed any more, as in another place: one a frame */
+        const uint32_t n = (filling + k) % ZD_SHELVES;
+        if (is_empty(n)) continue;
+        if (shelf[n].used + (k == 1 ? SAFE : LONG_AGO) < frame_no) empty(n, 0);
+        else if (k == 1) emptied = n;
+        break;
+    }
+}
 static void rec_end(Model *m)
 {
     static uint16_t in[RB], first[RB];                   /* a batch's group, a group's first batch */
@@ -1470,15 +1530,21 @@ static void rec_end(Model *m)
     if (vif.mode || part.need) rec.bad = 4;
     m->state = 2;
     if (rec.bad) { zd_stats.refused++; return; }
-    if (ngroups + rec.nb > NGROUP) { models_full = 1; m->state = 0; return; }
-    if (nconsts + rec.nc > NCON) { models_full = 1; m->state = 0; return; }
+    uint32_t bytes = 0;
+    for (uint32_t b = 0; b < rec.nb; b++) bytes += (uint32_t)sizeof(ZdVertI) * rec.d[b].nverts + 2 * rec.d[b].nidx + 16;
+    if (!room(0, rec.nb, m->nref + 2 * (rec.nc + rec.nm + RT), rec.nc, bytes)) { if (models_full) m->state = 0; return; }
+    if (stands[m - models] != 1 + filling) {             /* another one, since its list was measured */
+        memcpy(refs + filling * REFS + shelf[filling].refs, refs + m->ref, m->nref * sizeof *refs);
+        m->ref = filling * REFS + shelf[filling].refs; shelf[filling].refs += m->nref;
+        put_on(m);
+    }
     static uint16_t order[RB];
     m->shiny = (uint8_t)shiny(order);
     if (m->shiny && rec.moves) { rec.moves = 0; memset(rec.t, 0, rec.nb * sizeof *rec.t); }      /* another texture may let through what is behind it: then all is as it was written down */
-    m->con = nconsts; m->ncon = rec.nc; m->mask = vif.mask; m->mask_set = (uint8_t)rec.mask_set;
-    memcpy(consts + nconsts, rec.c, rec.nc * sizeof *rec.c); nconsts += rec.nc;
+    m->con = filling * CONSTS + shelf[filling].consts; m->ncon = rec.nc; m->mask = vif.mask; m->mask_set = (uint8_t)rec.mask_set;
+    memcpy(consts + m->con, rec.c, rec.nc * sizeof *rec.c); shelf[filling].consts += rec.nc;
     if ((rec.nc || rec.nm || rec.moves) && !leave_out(m)) { m->state = 0; return; }
-    m->first = ngroups; m->n = 0;
+    m->first = filling * GROUPS + shelf[filling].groups; m->n = 0;
     /* Solid ones may go to any group, the depth sorts them. What is blended, and the second passes of shiny things, which use what the
      * first has written, stay behind the batch they followed. */
     uint32_t ng = 0;
@@ -1493,10 +1559,10 @@ static void rec_end(Model *m)
     for (uint32_t k = 0; k < ng; k++) {
         uint32_t nv = 0, ni = 0, b = first[k];
         for (uint32_t c = b; c < rec.nb; c++) if (in[c] == k) { nv += rec.d[c].nverts; ni += rec.d[c].nidx; }
-        ZdVertI *v = zd_be_alloc((uint32_t)sizeof *v * nv + 2 * ni);
+        ZdVertI *v = zd_be_alloc(filling, (uint32_t)sizeof *v * nv + 2 * ni);
         if (!v) { models_full = 1; m->state = 0; return; }
         uint16_t *o = (uint16_t *)(void *)(v + nv);
-        Group *g = &groups[ngroups++];
+        Group *g = &groups[filling * GROUPS + shelf[filling].groups++];
         const ZdDraw *d = &rec.d[b];
         g->r[0] = d->tex0; g->r[1] = d->clamp; g->r[2] = d->alpha; g->r[3] = d->test; g->prim = d->prim;
         memcpy(g->hdr, d->hdr, sizeof g->hdr);
@@ -1657,46 +1723,45 @@ static uint32_t list_len(uint32_t a, Model *m)           /* of the list to its r
         if (o && t[i].a <= t[o - 1].a + t[o - 1].n) { if (t[i].a + t[i].n > t[o - 1].a + t[o - 1].n) t[o - 1].n = t[i].a + t[i].n - t[o - 1].a; }
         else t[o++] = t[i];
     }
-    if (nrefs + o > NREF) { models_full = 1; return 0; }
-    memcpy(refs + nrefs, t, o * sizeof *t);
-    m->ref = nrefs; m->nref = o; nrefs += o;
+    if (!room(stands[m - models] != 1 + filling, 0, o, 0, 0)) return 0;
+    put_on(m);
+    m->ref = filling * REFS + shelf[filling].refs; m->nref = o; shelf[filling].refs += o;
+    memcpy(refs + m->ref, t, o * sizeof *t);
     return at - a;
 }
 static Model *model(uint32_t a, int *draw)               /* the called list at a: draw = 1, it is kept and can be drawn; else to be recorded, or NULL */
 {
     *draw = 0;
     if (zd_no_models || part.need || models_full) return NULL;
-    uint32_t s = ((a >> 4) ^ main_prog << 20) * 0x9E3779B1u >> 20;
-    while (models[s].a && (models[s].a != a || models[s].prog != main_prog)) s = (s + 1) % NMODEL;
-    Model *m = &models[s];
-    if (!m->a) {
-        if (nmodels >= NMODEL * 3 / 4) { models_full = 1; return NULL; }
-        nmodels++;
-        m->a = a; m->prog = main_prog;
+    uint16_t *const from = &first_of[number_of(a, main_prog)];
+    uint32_t i = *from;
+    while (i && (models[i - 1].a != a || models[i - 1].prog != main_prog)) i = next_of[i - 1];
+    if (!i) {
+        if (!nfree || !room(1, 0, 0, 0, 0)) return NULL;
+        i = 1 + places_free[--nfree];
+        memset(&models[i - 1], 0, sizeof *models);
+        models[i - 1].a = a; models[i - 1].prog = main_prog;
+        next_of[i - 1] = *from; *from = (uint16_t)i;
+        put_on(&models[i - 1]);
     }
+    Model *m = &models[i - 1];
     if (m->tries > 20) return NULL;                      /* it changes all the time */
+    shelf[stands[i - 1] - 1].used = frame_no;
     if (m->state) {
         uint32_t f = frame_no;
         if (m->c.done + 1 == f && m->state == 1 && !due(m, f)) { job(f, &m->c, contents, m); m->c.done = f; zd_stats.trusted++; }     /* c.h is still its h */
         if (m->shiny && K.m[0x39][3] != 128) return NULL;
-        if (check(&m->c, contents, m) == m->h) { *draw = m->state == 1; return *draw ? m : NULL; }
-        m->tries++;
+        if (check(&m->c, contents, m) == m->h) {
+            if (stands[i - 1] != 1 + emptied || moved_in == f) { *draw = m->state == 1; return *draw ? m : NULL; }
+            moved_in = f; zd_stats.moved++;              /* it is written down again, on another shelf */
+        } else m->tries++;
     }
     m->state = 0;
     m->since = frame_no;
     m->len = list_len(a, m);
-    if (!m->len) { m->tries = 255; return NULL; }
+    if (!m->len) { if (!models_full) m->tries = 255; return NULL; }
     m->h = m->c.h = contents(m); m->c.done = frame_no; m->c.same = m->c.split = 0;
     return m;
-}
-static void models_forget(void)
-{
-    ahead_end();
-    tail_put();
-    njobs[0] = njobs[1] = njobs_out[0] = njobs_out[1] = 0;
-    memset(models, 0, sizeof models);
-    nmodels = ngroups = nrefs = nconsts = 0; models_full = 0;
-    zd_be_alloc_reset();
 }
 static void send(int ch, uint32_t a, uint32_t n)
 {

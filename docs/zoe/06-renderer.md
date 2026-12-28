@@ -68,6 +68,9 @@ Three layers, so that each can be checked against the one before:
 - The transfers of a frame are remembered (`place()`): where from, where to, size. Those under 16 blocks, mostly the letters of a text, have a table of their own
 - A model's leftovers in the VU's memory are written when something reads or writes there (`tail_put()`): the next model mostly covers them. New code that touches `vum`
   from 0x40 on has to call it first
+- What is kept (models, their groups, lists, constants, vertices) stands on eight shelves (`shelf[]`), filled in turn. The shelf after the one being filled is emptied ahead of
+  time: what is still in use there is recorded again, one model a frame, and the rest goes when nothing on it was used for four frames, so the GPU is done with it. Only if
+  hundreds of new models leave no shelf free is everything forgotten, as it always was before. The `DRAW` lines say `moved` and `all forgotten`
 
 ## Half a line up and down
 The game draws every second picture (buffer 0) half a line higher, by the fraction in XYOFFSET, for interlaced televisions. The Vita part

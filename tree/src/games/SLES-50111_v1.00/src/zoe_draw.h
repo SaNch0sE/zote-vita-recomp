@@ -48,7 +48,7 @@ extern uint64_t zd_const_new;                            /* a bit for each; the 
 enum { ZD_AT_LISTS, ZD_AT_UPLOAD, ZD_AT_BATCH, ZD_AT_DRAW, ZD_AT_TEXTURE, ZD_AT_PALETTE, ZD_AT_STATE, ZD_AT_UNIFORMS, ZD_AT_COPY, ZD_AT_GPU, ZD_AT_FRAME, ZD_AT_WAIT, ZD_AT_CONVERT, ZD_AT_INDICES, ZD_AT_TAGS, ZD_AT_UNPACK, ZD_AT_START, ZD_AT_GIF, ZD_AT_AGAIN, ZD_AT_CORNERS, ZD_AT_HASH, ZD_AT_FIND, ZD_AT_REPLAY, ZD_AT_AWAY, ZD_AT_N };
 extern uint64_t (*zd_bench)(void);
 extern volatile uint8_t zd_at;                           /* what the drawing thread is doing: read by a sampler */
-extern struct ZdStats { uint32_t batches, verts, tris, unknown, upload_bytes, blocks, models, groups, recorded, refused, ahead, self, sprites, trusted, again, moving; } zd_stats;
+extern struct ZdStats { uint32_t batches, verts, tris, unknown, upload_bytes, blocks, models, groups, recorded, refused, ahead, self, sprites, trusted, again, moving, moved, forgot; } zd_stats;
 extern int zd_no_shiny;                                  /* 1: a shiny part is drawn strip by strip */
 extern int zd_no_models;                                 /* 1: every list and every sprite is decoded each time */
 
@@ -80,8 +80,9 @@ void zd_be_yield(void) __attribute__((weak));
 void zd_check_ahead(void);
 void zd_check_help(int (*waiting)(void));                /* the game's thread, while it waits for the drawing */
 void zd_check_none(void);                                /* ... or says that none will */
-void *zd_be_alloc(uint32_t size);                        /* memory the back end can draw from; NULL: full */
-void zd_be_alloc_reset(void);                            /* all of it is free again; called between two frames */
+enum { ZD_SHELVES = 8, ZD_SHELF_BYTES = 2 << 20 };                                 /* models are kept on so many, and thrown away a shelf at a time */
+void *zd_be_alloc(uint32_t shelf, uint32_t size);        /* memory the back end can draw from, an eighth of it for each; NULL: full */
+void zd_be_alloc_reset(uint32_t shelf, int wait);        /* that shelf is free again. wait: the GPU may still read it */
 int zd_be_class(int alpha) __attribute__((weak));        /* of what is the same to the back end */
 uint32_t zd_be_frame(void) __attribute__((weak));        /* another number: all that was drawn before is done with */
 void zd_be_run(const ZdDraw *d, const float *m, const float *v, uint32_t n) __attribute__((weak));      /* as zd_be_sprites(): n of them, matrices ZOE_SPRITE bytes apart,

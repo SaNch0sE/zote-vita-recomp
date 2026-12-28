@@ -78,16 +78,16 @@ static void check_texture(uint64_t t, ZdRect r)
 void zd_check_report(void) { LOG("zoe_draw: draws that change nothing %u\n", unseen); if (zd_check) LOG("zoe_draw: textures checked %u, wrong %u; different texels %u, palettes %u\n", good_tex, bad_tex, different[0], different[1]); }
 
 static uint32_t uploads_seen;
-static uint8_t kept[48 << 20] __attribute__((aligned(16)));
-static uint32_t kept_n;
-void *zd_be_alloc(uint32_t size)
+static uint8_t kept[ZD_SHELVES][ZD_SHELF_BYTES] __attribute__((aligned(16)));
+static uint32_t kept_n[ZD_SHELVES];
+void *zd_be_alloc(uint32_t k, uint32_t size)
 {
     size = (size + 15) & ~15u;
-    if (kept_n + size > sizeof kept) return NULL;
-    kept_n += size;
-    return kept + kept_n - size;
+    if (kept_n[k] + size > ZD_SHELF_BYTES) return NULL;
+    kept_n[k] += size;
+    return kept[k] + kept_n[k] - size;
 }
-void zd_be_alloc_reset(void) { kept_n = 0; }
+void zd_be_alloc_reset(uint32_t k, int wait) { (void)wait; kept_n[k] = 0; }
 void zd_be_sprites(const ZdDraw *d, const ZdSprite *s, uint32_t n, int on)      /* one after the other */
 {
     (void)on;
