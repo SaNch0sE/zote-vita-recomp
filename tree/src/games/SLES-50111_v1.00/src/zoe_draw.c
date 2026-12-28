@@ -232,12 +232,16 @@ static uint8_t lines_of[16384];                          /* 0: the GS's order; e
 /* Sheets that take turns in the same place are sent again every frame, and nobody reads them: the textures made of them are known by their
  * versions. So what comes a second time is kept, once, and its blocks only say where they are; the bytes follow when something reads them. */
 #define SHEET (200u << 10)
-static struct { uint32_t ver, bytes, row, used; } sheets[8];                /* row: bytes from line to line */
-static uint8_t sheet_mem[8][SHEET], sheet_of[16384];     /* 1 + the sheet that has the block's bytes; then lines_of is set too */
+enum { SHEETS = 16, IN_EDGE = 255 };
+static struct { uint32_t ver, bytes, row, used; } sheets[SHEETS];           /* row: bytes from line to line */
+static uint8_t sheet_mem[SHEETS][SHEET], sheet_of[16384];     /* 1 + the sheet that has the block's bytes, or IN_EDGE: edge[sheet_at] has them; then lines_of is set too */
 static uint32_t sheet_at[16384], sheet_seen[64];
+enum { SMALL = 8, NSMALL = 512, EDGES = 1024, EDGES_OF_ONE = 128, EDGES_OF_SMALL = 6 };
+static struct { uint32_t ver; uint16_t k, at; uint8_t lines, bytes[256]; } edge[EDGES + NSMALL * EDGES_OF_SMALL];      /* what a transfer left in a block: keep(). The second part is for small ones */
 static void bring(uint32_t at)
 {
     if (!sheet_of[at]) return;
+    if (sheet_of[at] == IN_EDGE) { memcpy(zd_gsm + 256 * at, edge[sheet_at[at]].bytes, 256); sheet_of[at] = 0; return; }
     uint32_t i = sheet_of[at] - 1u, h = layout(lines_of[at] - 1)->h, n = 256 / h;
     const uint8_t *s = sheet_mem[i] + sheet_at[at];
     uint8_t *d = zd_gsm + 256 * at;
@@ -250,7 +254,7 @@ static int sheet(const uint8_t *p, uint32_t bytes, uint32_t row, uint32_t ver)  
     uint32_t old = 0;
     if (bytes > SHEET || bytes < 4096 || !ver) return 0;
     now++;
-    for (uint32_t i = 0; i < 8; i++) {
+    for (uint32_t i = 0; i < SHEETS; i++) {
         if (sheets[i].ver == ver && sheets[i].bytes == bytes && sheets[i].row == row) { sheets[i].used = now; return 1 + (int)i; }
         if (sheets[i].used < sheets[old].used) old = i;
     }
@@ -311,7 +315,7 @@ static struct { uint32_t at, piece, version; } nothing_new[2048];
 /* The same few transfers come in every frame: the blocks they go to, and the state of that memory after the last time. Two may take turns at the same place, so
  * where they come from counts, too. Text is sent letter by letter, 45 transfers a frame of a few blocks each: those of fewer than SMALL have a table of their own, or they would
  * push the sheets out, which are worth more. */
-enum { NPLACE = 48, NSMALL = 256, SMALL = 16 };
+enum { NPLACE = 48 };
 typedef struct {
     const uint8_t *from;
     uint32_t place, size, to, ver, state, used; ZdBlocks in;
@@ -329,10 +333,12 @@ static Place *place(const uint8_t *from, const Block *b, uint32_t cols, uint32_t
     if (cols * rows > 2048) return &big;
     Place *p = all;
     if (cols * rows < SMALL) {
-        const uint32_t i = ((uint32_t)(uintptr_t)from ^ to * 0x85EBCA6Bu ^ pl * 0xC2B2AE35u ^ size) * 0x9E3779B1u >> 24;
+        uint32_t i = (((uint32_t)(uintptr_t)from ^ to * 0x85EBCA6Bu ^ pl * 0xC2B2AE35u ^ size) * 0x9E3779B1u >> 23) & ~1u;      /* two places for each */
+        now++;
+        for (uint32_t k = i; k < i + 2; k++) if (small[k].from == from && small[k].to == to && small[k].place == pl && small[k].size == size) { small[k].used = now; return &small[k]; }
+        if (small[i + 1].used < small[i].used) i++;
         p = &small[i];
-        if (p->from == from && p->to == to && p->place == pl && p->size == size) return p;
-        p->at = small_at[i];
+        p->used = now; p->at = small_at[i];
     } else {
         now++;
         for (Place *q = all; q < all + NPLACE; q++) {
@@ -353,16 +359,23 @@ static Place *place(const uint8_t *from, const Block *b, uint32_t cols, uint32_t
 
 /* Sheets that lie over each other push each other out in every frame, 2600 blocks in a heavy one, and all comes out as in the frame before. So what a
  * transfer leaves is kept: if it is the same one, and the memory was before it as it was before it the last time, then the blocks only get their numbers
- * again, and those that are more than "in that sheet, there" (at its edges, mostly) their bytes. */
-enum { EDGES = 1024, EDGES_OF_ONE = 128 };
-static struct { uint32_t ver; uint16_t k; uint8_t lines, bytes[256]; } edge[EDGES];
+ * again. Those that are more than "in that sheet, there" (at its edges, mostly, and all of a letter) have their bytes in edge[], and are told so: they are copied when something
+ * reads them, which is seldom, as the texture made of them is still there. */
+static void let_go(uint32_t e)                           /* edge[e] is needed for something else */
+{
+    const uint32_t at = edge[e].at;
+    if (sheet_of[at] == IN_EDGE && sheet_at[at] == e) bring(at);
+}
 static void keep(Place *pl, uint32_t before, uint32_t in, uint32_t changed, const uint16_t *ks, uint32_t n)
 {
     static uint32_t taken, since;
     const uint32_t from = pl->in.at / 32, to = (pl->in.at + pl->in.n) / 32;
     pl->kept = 0;
     if (n > EDGES_OF_ONE || to - from >= 64) return;
-    if (n > pl->room) {
+    if (pl >= small && pl < small + NSMALL) {
+        if (n > EDGES_OF_SMALL) return;
+        pl->edges = EDGES + (uint32_t)(pl - small) * EDGES_OF_SMALL;
+    } else if (n > pl->room) {
         if (taken + n > EDGES) {                         /* another scene: all anew, but not in every frame */
             if (frame_no - since < 64) return;
             for (Place *q = places; q < places + NPLACE; q++) q->kept = q->room = 0;
@@ -372,8 +385,9 @@ static void keep(Place *pl, uint32_t before, uint32_t in, uint32_t changed, cons
     }
     for (uint32_t i = 0; i < n; i++) {
         const uint32_t at = pl->at[ks[i]];
+        let_go(pl->edges + i);
         bring(at);
-        edge[pl->edges + i].k = ks[i]; edge[pl->edges + i].ver = zd_block_version[at]; edge[pl->edges + i].lines = lines_of[at];
+        edge[pl->edges + i].at = (uint16_t)at; edge[pl->edges + i].k = ks[i]; edge[pl->edges + i].ver = zd_block_version[at]; edge[pl->edges + i].lines = lines_of[at];
         memcpy(edge[pl->edges + i].bytes, zd_gsm + 256 * at, 256);
     }
     for (uint32_t i = from; i <= to; i++) pl->sums[i - from] = page_sum[i & 511];
@@ -386,8 +400,9 @@ static void again_as_before(const Place *pl, const Block *b, uint32_t cols, uint
     for (uint32_t y = 0; y < rows; y++, line += down) for (uint32_t x = 0, first = line; x < cols; x++, k++, first += right) {
         const uint32_t at = pl->at[k];
         if (e < end && edge[e].k == k) {
-            memcpy(zd_gsm + 256 * at, edge[e].bytes, 256);
-            zd_block_version[at] = edge[e].ver; lines_of[at] = edge[e].lines; sheet_of[at] = 0;
+            zd_block_version[at] = edge[e].ver; lines_of[at] = edge[e].lines;
+            if (edge[e].lines) { sheet_of[at] = IN_EDGE; sheet_at[at] = e; }
+            else { memcpy(zd_gsm + 256 * at, edge[e].bytes, 256); sheet_of[at] = 0; }
             e++;
         } else {
             zd_block_version[at] = (pl->ver + k) * 0x9E3779B1u; lines_of[at] = (uint8_t)(1 + tx.psm); sheet_of[at] = (uint8_t)pl->sheet;
@@ -461,7 +476,7 @@ static int image_blocks(const uint8_t *p, uint32_t n)
         }
     }
     zd_uploads += changed;
-    if (listed) { if (cols * rows >= SMALL) keep(pl, before, (uint32_t)in, changed, slow, nslow); pl->ver = ver; pl->state = zd_state_of(pl->in); }
+    if (listed) { keep(pl, before, (uint32_t)in, changed, slow, nslow); pl->ver = ver; pl->state = zd_state_of(pl->in); }
     tx.on = 0;
     return 1;
 }
