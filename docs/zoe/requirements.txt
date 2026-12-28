@@ -1,0 +1,3 @@
+pyelftools
+# for `zoe.py data`, where the system has no ffmpeg with libx264:
+imageio-ffmpeg

@@ -22,7 +22,7 @@
   {"group": "Rest", "name": "Controls", "state": "partial", "note": "buttons, sticks and touch zones in the test build, played by hand up to the Tempest fight (2026-12-26); the guard zone by console model since then, not yet tried by hand; no settings"},
   {"group": "Rest", "name": "Saves", "state": "done", "note": "memory card as files; saved and loaded again on the Vita, with the real date (2026-12-26; the menu opened by a test aid: the story allows it later)"},
   {"group": "Rest", "name": "Movies", "state": "partial", "note": "on the Vita with the hardware decoder at full speed: the intro and the 4.4 minutes before the first level from start to end, skipping, three in a row. Open: once (2026-12-28) only the upper half of one was seen, not reproduced so far; the log now says so if it happens"},
-  {"group": "Rest", "name": "Converter for the player's own disc, installer", "state": "todo", "note": ""}],
+  {"group": "Rest", "name": "Converter for the player's own disc, installer", "state": "partial", "note": "`zoe.py` makes the app and the data from the disc image (Linux; [how to](INSTALL.md)). Tried in a clean container: the app is byte for byte the one tested. Not tried: Windows with WSL"}],
  "speed": [
   ["2026-12-25", "title menu", "core 1", "249 ms", "4d103eb"],
   ["2026-12-25", "title menu", "core 1", "20 ms", "pictures by blocks"],

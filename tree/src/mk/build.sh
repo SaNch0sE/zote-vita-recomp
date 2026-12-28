@@ -14,7 +14,7 @@
 #   HLE_BUILD (build number in the log header and the menu title), SPLASH (1 / 0 / test; PSP), AUDIO (1: the pack's
 #   sound-driver model and the SPU2 model are compiled in), PROFILE (a pack build profile, e.g. public) + GEN_DIR (its
 #   generated modules) + PROFILE_KEEP (file names the profile excludes but a developer test build keeps, e.g. the
-#   in-run A/B tester).
+#   in-run A/B tester), PREPARE_ONLY=1 (host: stop before the compiler).
 # Steps: 1. prepare_gen (hooks, loop safe points, trap set, text patches) + layout_apply (cold functions);
 #   2. the HLE sources: hle/core + the platform (hle/host or hle/psp + psp_exc's user part) + the pack's modules, plus
 #   the generated hle_bind.h (hook names) and hle_pack.h (the pack's values); 3. the runtime header for the target
@@ -175,6 +175,7 @@ if [ "$TARGET" = host ]; then
   echo "$HLE_DEFS" > hle_defs.new                          # ... and the HLE objects of other defines
   cmp -s hle_defs.new hle_defs.txt || rm -rf obj/hle ps2rc_host
   mv hle_defs.new hle_defs.txt
+  [ -n "$PREPARE_ONLY" ] && { echo "prepared: $B"; exit 0; }      # gen/ and hle/ for another target's compiler (vita/bare/build.py)
   make -f "$SRC/mk/Makefile.host" -j"$J" ps2rc_host GEN_OPT="$GEN_OPT" CFLAGS_HLE_EXTRA="$HLE_DEFS" 2>&1 \
       | grep -v "^make" | tail -40
   test "${PIPESTATUS[0]}" = 0

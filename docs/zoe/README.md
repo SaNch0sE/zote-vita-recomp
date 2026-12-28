@@ -2,11 +2,12 @@
 
 Work in progress. **[Where it stands](STATUS.md)**: what works, what is next, speed measured on the console.
 
-There is a test build for the Vita, but nothing to install or play yet.
+To play it: **[INSTALL.md](INSTALL.md)**, with `zoe.py` in the main folder.
 
 ## Files
 | File | What is in it |
 | --- | --- |
+| [INSTALL.md](INSTALL.md) | how to make it from your disc and install it |
 | [STATUS.md](STATUS.md) | progress by area (from `status.json`) |
 | [01-game-facts.md](01-game-facts.md) | what is on the disc and in the program |
 | [02-tools-and-ports.md](02-tools-and-ports.md) | base, licences, other projects |

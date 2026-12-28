@@ -4,7 +4,7 @@
 
 The game runs on a real Vita (test build) through the first fight and the training, out of the hangar and into the first fight outside. With sound. At or near full speed (50 fps) in most places tried so far, 49 pictures a second in the heaviest part of the first fight outside, a third of its passes a little over the 20 ms; controls since 2026-12-26; movies, the pause menu, saving and loading since the same day; nothing to install.
 
-**11 of 22 areas done, 8 in progress, 3 to do.** Areas are not equal in size, so this is no percentage of the work.
+**11 of 22 areas done, 9 in progress, 2 to do.** Areas are not equal in size, so this is no percentage of the work.
 
 ## Program
 
@@ -46,7 +46,7 @@ The game runs on a real Vita (test build) through the first fight and the traini
 | Controls | 🔶 in progress | buttons, sticks and touch zones in the test build, played by hand up to the Tempest fight (2026-12-26); the guard zone by console model since then, not yet tried by hand; no settings |
 | Saves | ✅ done | memory card as files; saved and loaded again on the Vita, with the real date (2026-12-26; the menu opened by a test aid: the story allows it later) |
 | Movies | 🔶 in progress | on the Vita with the hardware decoder at full speed: the intro and the 4.4 minutes before the first level from start to end, skipping, three in a row. Open: once (2026-12-28) only the upper half of one was seen, not reproduced so far; the log now says so if it happens |
-| Converter for the player's own disc, installer | ⬜ to do |  |
+| Converter for the player's own disc, installer | 🔶 in progress | `zoe.py` makes the app and the data from the disc image (Linux; [how to](INSTALL.md)). Tried in a clean container: the app is byte for byte the one tested. Not tried: Windows with WSL |
 
 ## Speed measured on the Vita
 
