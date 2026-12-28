@@ -4,7 +4,7 @@
 
 The game runs on a real Vita (test build) through the first fight and the training, out of the hangar and into the first fight outside. With sound. At or near full speed (50 fps) in most places tried so far, 49 pictures a second in the heaviest part of the first fight outside, a third of its passes a little over the 20 ms; controls since 2026-12-26; movies, the pause menu, saving and loading since the same day; nothing to install.
 
-**11 of 22 areas done, 9 in progress, 2 to do.** Areas are not equal in size, so this is no percentage of the work.
+**12 of 22 areas done, 9 in progress, 1 to do.** Areas are not equal in size, so this is no percentage of the work.
 
 ## Program
 
@@ -26,7 +26,7 @@ The game runs on a real Vita (test build) through the first fight and the traini
 | Menus, 2D | ✅ done | on the Vita: title, pause menu, saving, loading; the menu's other pages on the PC only |
 | Models, lights, reflections | ✅ done | on the Vita, six places compared by eye |
 | Particles, beams, HUD | 🔶 in progress | a fight and the cockpit compared on the Vita, six places by eye |
-| Effects that read the picture (heat haze, blur) | ⬜ to do | skipped on the Vita |
+| Effects that read the picture (heat haze, blur) | ✅ done | on the Vita since 2026-12-28: haze, blur, glow and trails compared in three places, about 0.1 FPS; two more kinds are left out, none came in the 32 places |
 | Widescreen | 🔶 in progress | `--wide 1`: 3D in real 16:9, 2D still stretched; on the Vita in the pause menu and the first fight outside (0.85 ms a pass more than 4:3) |
 
 ## Speed

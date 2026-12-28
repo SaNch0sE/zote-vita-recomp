@@ -39,7 +39,7 @@ extern const GxvShaderSrc GXV_SHADER_SRC[];              /* gxv_shader_src.c */
 static uint8_t gs_memory[0x400000] __attribute__((aligned(16)));
 uint8_t *zd_gsm = gs_memory;
 
-static struct { unsigned frames, merged, tex_new, pal_new, no_memory, no_program, skipped, unseen, away, empty, cut, late, outside; unsigned us_wait, us_busy, us_tex, us_tail; } S;
+static struct { unsigned frames, merged, tex_new, pal_new, no_memory, no_program, skipped, unseen, away, empty, cut, late, outside, behind; unsigned us_wait, us_busy, us_tex, us_tail; } S;
 int vita_spare_core(void);                               /* hle_vita_bare.c */
 static int alive, with_sampler;                          /* with_sampler: --draw 2 */
 static uint32_t pass_now;                                /* the game's, when it sent the list being read */
@@ -939,6 +939,12 @@ static void one_pass(const ZdDraw *d, Vs *v, unsigned vkey, int tex, const Pal *
     SceGxmFragmentProgram *fp = fragment_program(p->fk, p->blend, p->mask, vkey);
     if (!fp) { S.no_program++; return; }
     if (d->scissor != (window_now ? window_now : WHOLE)) window(d->scissor == WHOLE ? NO_WINDOW : d->scissor);
+    if (d->nidx % (d->lines ? 2 : 3)) {                  /* most likely what crashed the GPU, and the console with it, on 2026-12-28 */
+        static int once;
+        if (!once++) LOG("zd_gxm: %u indices for %s, kind %d: left out\n", (unsigned)d->nidx, d->lines ? "lines" : "triangles", d->kind);
+        S.skipped++;
+        return;
+    }
     uint32_t size = d->is_float ? sizeof(ZdVertF) : sizeof(ZdVertI);
     if (!d->fixed && (at_v + size * d->nverts + 64 > end_v || at_i + 2 * d->nidx > end_i)) { S.skipped++; return; }
     if (vkey != VS_PLACED && !(UK.gen == d->const_gen && UK.vkey == vkey && UK.kind == d->kind && UK.base == d->base && UK.to_clip == d->to_clip && UK.flat == d->flat && UK.fixed4 == d->fixed4 &&
@@ -1189,12 +1195,18 @@ static void look_round(const ZdDraw *d, const ZdVertF *v, ZdRect r, const Tx *t,
     zd_alphas(d, v, &lo, &hi);
     f->out = outline(d->tex0, r, t, f->pal, least_of(hi), in);
 }
+enum { BEFORE = 1 << 30 };                               /* for Found.tex: which buffer that is, only core 2 knows, when it draws */
+static int behind_on = 1;
 static int find(const ZdDraw *d, const void *verts, Found *f)        /* 0: not to be drawn */
 {
     memset(f, 0, sizeof *f);
     if (d->kind == ZD_BEND || d->kind == ZD_BEND_EDGE) { S.skipped++; return 0; }      /* needs the picture behind: later */
     if (!(d->prim & 0x10)) return 1;
-    if ((d->tex0 & 0x3FFF) < 0x1000) { S.skipped++; return 0; }          /* the frame buffers as a texture: later */
+    if ((d->tex0 & 0x3FFF) < 0x1000) {                   /* blur and trails: the picture before this one, whole */
+        if (!behind_on || (d->tex0 & 0x3F00000) || (d->tex0 & 0x7FF) || (d->tex0 >> 5 & 0x1FF) == (d->frame & 0x1FF)) { S.skipped++; return 0; }
+        f->tex = BEFORE; f->uvs[0] = f->uvs[1] = 1;
+        return 1;
+    }
     ZdRect r = zd_tex_rect(d, verts);
     uint32_t th = 1u << (d->tex0 >> 30 & 15);
     int tiled = (d->clamp >> 2 & 3) == 3 || r.part;
@@ -1215,9 +1227,36 @@ static int beyond(const ZdDraw *d, const void *verts)
     S.away += (unsigned)gone;
     return gone;
 }
+/* Heat haze is the picture before, drawn again as 256 lines, each moved to a side by its own; trails are lines of it, too. One line is one row of the GS's picture, but the
+ * screen here has more rows than that, and half of them stayed empty: so each becomes a strip as high as such a row. v: placed */
+enum { ROWS = 400 };
+static const ZdVertF *rows_of(ZdDraw *d, const ZdVertF *v, const uint16_t **idx)
+{
+    static ZdVertF out[4 * ROWS];
+    static uint16_t ix[6 * ROWS];
+    static const uint16_t QI[6] = {0, 1, 2, 2, 1, 3};
+    uint32_t n = 0;
+    for (uint32_t i = 0; i + 1 < d->nidx && n < ROWS; i += 2, n++) {
+        ZdVertF *q = out + 4 * n;
+        q[0] = q[2] = v[(*idx)[i]]; q[1] = q[3] = v[(*idx)[i + 1]];
+        int up = fabsf(q[1].p[1] - q[0].p[1]) * GH > fabsf(q[1].p[0] - q[0].p[0]) * GW;      /* a steep line is a column wide instead */
+        for (int k = 2; k < 4; k++) {
+            if (up) { q[k].p[0] += 2 / GW * q[k].uv[2]; q[k].uv[0] += 1.f / 512; }
+            else { q[k].p[1] -= 2 / GH * q[k].uv[2]; q[k].uv[1] += 1.f / 256; }
+        }
+        for (int k = 0; k < 6; k++) ix[6 * n + (uint32_t)k] = (uint16_t)(4 * n + QI[k]);
+    }
+    d->lines = 0; d->nverts = 4 * n; d->nidx = 6 * n;
+    *idx = ix;
+    return out;
+}
 static void lay(ZdDraw *d, const Found *f, const void *verts, const uint16_t *idx)       /* all the rest: d is written to */
 {
     appended = 0; outlined = NULL;
+    int tex = f->tex;
+    if (tex == BEFORE) {
+        tex = gxv_shown_tex(); d->clamp = 5; S.behind++;
+    }
     AT(ZD_AT_DRAW);
     unsigned colour = d->flat ? 3 : d->base == ZD_LIT ? 0 : d->base == ZD_TINT ? 1 : 2;
     unsigned vkey = d->is_float ? (d->kind == ZD_SCREEN && (d->prim & 0x20) ? VS_FLAT : VS_PLACED) : d->bones | colour << 2 | (d->kind == ZD_ENV_POS ? 1u : d->kind == ZD_ENV_NORMAL ? 2u : 0) << 4;
@@ -1274,6 +1313,7 @@ static void lay(ZdDraw *d, const Found *f, const void *verts, const uint16_t *id
             if (fail == 1 && p.zwrite) second = (int)tk; /* those that fail are drawn all the same, only without depth */
             else if (fail != 1) p.fk |= tk << 2;
         }
+        if (fn == 4 && f->tex == BEFORE) p.test[1] = r + 0.97f / 128;       /* trails, only where the picture's alpha is 0. The GS cuts the product to whole steps, and the blur leaves 1 everywhere: 1 * 64 / 128 has to be 0 */
         if (all || none) p.test[0] = p.test[1] = 0;
     }
     if (bars.wanted && d->kind != ZD_SCREEN) { bars_clip(1); bars_near(d); }
@@ -1289,6 +1329,7 @@ static void lay(ZdDraw *d, const Found *f, const void *verts, const uint16_t *id
         }
         if (d->nverts > PLACES) { S.skipped++; return; }
         verts = placed(d, verts);
+        if (d->lines && f->tex == BEFORE) verts = rows_of(d, verts, &idx);
         if ((outlined = f->out)) {
             const ZdVertF *q = verts;
             ZdVertF side[3];
@@ -1300,12 +1341,12 @@ static void lay(ZdDraw *d, const Found *f, const void *verts, const uint16_t *id
     if (second) {                                        /* those that pass write colour and depth, the others only colour */
         Pass o = p;
         p.fk |= (unsigned)second << 2;
-        one_pass(d, v, vkey, f->tex, pal, &p, verts, idx);
+        one_pass(d, v, vkey, tex, pal, &p, verts, idx);
         o.zwrite = 0;
         o.fk |= (second == 1 ? 2u : 1u) << 2;
         o.test[1] = p.test[0]; o.test[0] = p.test[1];
-        if (second != 3) one_pass(d, v, vkey, f->tex, pal, &o, verts, idx);
-    } else one_pass(d, v, vkey, f->tex, pal, &p, verts, idx);
+        if (second != 3) one_pass(d, v, vkey, tex, pal, &o, verts, idx);
+    } else one_pass(d, v, vkey, tex, pal, &p, verts, idx);
 }
 
 /* In an explosion a few materials take turns: what find() said of each is kept until the next frame or upload */
@@ -1631,13 +1672,15 @@ static void job_do(Job *j)
         const uint8_t *q = take_rows(j, (const uint8_t *)f + UP(sizeof *f), d);
         const void *at[2] = {q, q + UP(d->nverts * (d->is_float ? sizeof(ZdVertF) : sizeof(ZdVertI)))};
         if (d->fixed || d->stays) memcpy(at, q, sizeof at);
-        const uint32_t nv = d->nverts, ni = d->nidx;
-        static int cut_was;                              /* lay() leaves out corners: what core 1 took for told has to stay */
+        const uint32_t nv = d->nverts, ni = d->nidx;     /* what lay() writes to: core 1 sends only what is new since the last draw, so the rest has to stay as it was told */
+        const __typeof__(d->lines) lines = d->lines;
+        const __typeof__(d->clamp) clamp = d->clamp;
+        static int cut_was;                              /* lay() left out corners */
         if (cut_was && !(j->parts >> offsetof(ZdDraw, nverts) / 16 & 1)) S.cut++;
         if (!beyond(d, at[0])) lay(d, f, at[0], at[1]);
         else if (f->tex && (f->tex == halves.h[0] || f->tex == halves.h[1])) { const ZdVertF *v = at[0]; halves.away |= f->tex == halves.h[1] ? 2 : 1; halves.y[0] = v[0].p[1]; halves.y[1] = v[d->nverts - 1].p[1]; }
         cut_was = d->nverts != nv || d->nidx != ni;
-        d->nverts = nv; d->nidx = ni;
+        d->nverts = nv; d->nidx = ni; d->lines = lines; d->clamp = clamp;
     } else if (j->what == JOB_SPRITES) {
         static ZdSprite s[256];
         const Found *f = (const Found *)(const void *)p;
@@ -1835,6 +1878,7 @@ static int draw_thread(SceSize n, void *a)
     cfg.debug = GXV_DBG_NO_VSYNC | (only_gpu ? GXV_DBG_FINISH : 0);
     int r = cfg.vp_gxp && cfg.fp_gxp ? gxv_init(&cfg) : -1;
     if (r >= 0) {
+        gxv_shown_tex();                                 /* its handles, before core 1 and core 2 both ask for some */
         SceUID u = sceKernelAllocMemBlock("zd_arena", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, 3 * (ARENA + ARENA_I) + sizeof(uint32_t[NPAL][256]) + 4096, NULL);
         void *b = NULL;
         if (u >= 0) sceKernelGetMemBlockBase(u, &b);
@@ -1995,8 +2039,8 @@ static void report(void)
     gxv_stats(&g);
     unsigned f = S.frames - f0;
     if (!f) return;
-    LOG("DRAW frames %u: draws %u merged %u, core 1 busy %.2f ms, waits %.2f ms per frame; textures new %u live %u (%u KB, refused %u), palettes new %u, late %u, sent at once %u, skipped %u, no program %u, gxv %d\n", f, (tl2.draws - d0) / f,
-        (S.merged + tl2.merged - m0) / f, (float)(S.us_busy - b0) / 1000.f / (float)f, (float)(S.us_wait - w0) / 1000.f / (float)f, S.tex_new - n0, (unsigned)ntx, g.tex_bytes >> 10, S.no_memory, S.pal_new, S.late - l0, S.outside, S.skipped, S.no_program, g.last_error);
+    LOG("DRAW frames %u: draws %u merged %u, core 1 busy %.2f ms, waits %.2f ms per frame; textures new %u live %u (%u KB, refused %u), palettes new %u, late %u, sent at once %u, skipped %u, from the picture before %u, no program %u, gxv %d\n", f, (tl2.draws - d0) / f,
+        (S.merged + tl2.merged - m0) / f, (float)(S.us_busy - b0) / 1000.f / (float)f, (float)(S.us_wait - w0) / 1000.f / (float)f, S.tex_new - n0, (unsigned)ntx, g.tex_bytes >> 10, S.no_memory, S.pal_new, S.late - l0, S.outside, S.skipped, S.behind, S.no_program, g.last_error);
     static GxvStats o;
     static unsigned t0;
 #define PER(x) ((float)(g.x - o.x) / 1000.f / (float)f)
@@ -2064,6 +2108,7 @@ int zoe_ref_arg(int argc, char **argv, int *i)
     if (!strcmp(argv[*i], "--split")) { split = atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--faint")) { faint = atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--small")) { small.from = (float)atof(argv[++*i]); return 1; }      /* 0: never */
+    if (!strcmp(argv[*i], "--behind")) { behind_on = atoi(argv[++*i]); return 1; }              /* 0: without blur and trails */
     if (!strcmp(argv[*i], "--staged")) { staged = atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--ahead")) { ck_on = atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--models")) { zd_no_models = !atoi(argv[++*i]); return 1; }

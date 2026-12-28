@@ -12,7 +12,7 @@
   {"group": "Picture", "name": "Menus, 2D", "state": "done", "note": "on the Vita: title, pause menu, saving, loading; the menu's other pages on the PC only"},
   {"group": "Picture", "name": "Models, lights, reflections", "state": "done", "note": "on the Vita, six places compared by eye"},
   {"group": "Picture", "name": "Particles, beams, HUD", "state": "partial", "note": "a fight and the cockpit compared on the Vita, six places by eye"},
-  {"group": "Picture", "name": "Effects that read the picture (heat haze, blur)", "state": "todo", "note": "skipped on the Vita"},
+  {"group": "Picture", "name": "Effects that read the picture (heat haze, blur)", "state": "done", "note": "on the Vita since 2026-12-28: haze, blur, glow and trails compared in three places, about 0.1 FPS; two more kinds are left out, none came in the 32 places"},
   {"group": "Picture", "name": "Widescreen", "state": "partial", "note": "`--wide 1`: 3D in real 16:9, 2D still stretched; on the Vita in the pause menu and the first fight outside (0.85 ms a pass more than 4:3)"},
   {"group": "Speed", "name": "Game logic on core 0", "state": "partial", "note": "10 to 15.3 ms per update with drawing, waiting not counted"},
   {"group": "Speed", "name": "Drawing on cores 1 and 2", "state": "partial", "note": "core 1 finds what a draw needs, core 2 does the rest and tells the GPU: outside 14 and 13 ms per frame (medians of parts); the GPU 9 to 15, up to 23 in thick smoke; goal 20"},

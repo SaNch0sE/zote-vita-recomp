@@ -132,6 +132,7 @@ int gxv_rt_create(unsigned w, unsigned h, unsigned flags);
 int gxv_rt_begin(int rt, uint32_t clear_rgba, int clear);
 int gxv_rt_end(void);
 int gxv_frame_tex(void);
+int gxv_shown_tex(void);                       /* the picture before this one, finished; to be called once right after gxv_init */
 void gxv_rt_keep_depth(int on);
 /* v1.10: the guest frame (2D guest space and 3D NDC) is shown in the display rectangle x, y, w, h (960x544 display
  * pixels) instead of the whole screen; the rest is cleared to black at every gxv_frame_begin. w = 0 or h = 0 = whole

@@ -38,6 +38,22 @@ Three layers, so that each can be checked against the one before:
   sprites took the guide line to a place on the map for one until 2026-12-28: a large see-through sheet beside the player. 18,945 pixels off, now 24
 - After the preview the same memory (0x3800) holds the font: the overlay is known by address, width and format together
 
+## Effects that read the picture
+- Blur, glow, heat haze and the trails of lights all take the picture *before* this one, never the one being drawn: with two buffers taking turns,
+  the texture is always the other one (TBP 0 while FRAME is 0x40, TBP 0x800 while it is 0). All 48,303 such draws in the 32 places of
+  `scripts/tour.py` do. So the Vita hands the GPU the display buffer that is on the screen as a texture (`gxv_shown_tex()`), nothing is copied
+- Which buffer that is, only core 2 knows, when it draws: core 1 marks the draw (`BEFORE` in `zd_gxm.c`)
+- Three ways to mix: ALPHA 0x44 laid over (a sprite, or 256 lines each moved to a side by its own: haze), 0x48 added (glow),
+  0x64 where the old picture's alpha is 0 (trails)
+- Those lines are one row of the PS2's picture high. The Vita has more rows, so `rows_of()` makes a strip of each; as lines, half the rows stayed empty
+- The trails' test counts on the GS cutting to whole numbers: the blur leaves alpha 1 everywhere, and 1 * 64 / 128 has to be 0
+- `--behind 0` leaves them all out, to compare. The DRAW line in the log counts them ("from the picture before")
+- Core 1 sends core 2 only what is new since the last draw. So what `lay()` changes in a draw, `job_do()` has to put back: with `lines` forgotten there,
+  the lines after the first haze went out as triangles. A test with that ended in a GPU crash that took the console down, most likely by this:
+  with it put back, the same place runs through (2026-12-28, never in a release).
+  `one_pass()` now leaves out draws whose number of indices does not fit, and says so in the log
+- Two more kinds, `ZD_BEND` and `ZD_BEND_EDGE`, are not drawn; none came in the 32 places
+
 ## Half a line up and down
 The game draws every second picture (buffer 0) half a line higher, by the fraction in XYOFFSET, for interlaced televisions. The Vita part
 drops the fraction, so nothing trembles there. The PC's pictures have it: compare only passes that are an even number apart

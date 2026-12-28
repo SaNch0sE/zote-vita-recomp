@@ -38,7 +38,7 @@ typedef struct DisplayData { void *addr; } DisplayData;
 
 static struct {
 	int init, in_frame;
-	int in_rt, keep_depth, frame_tex;   /* v1.10: active render texture handle, depth kept across splits, alias handle */
+	int in_rt, keep_depth, frame_tex, shown_tex[NBUF];   /* v1.10: active render texture handle, depth kept across splits, alias handle */
 	int vx, vy, vw, vh, nvx, nvy, nvw, nvh;   /* v1.10: view rectangle in use / requested for the next frame (vw 0 = full) */
 	SceGxmMultisampleMode cur_msaa;    /* v1.10: multisample mode of the scene being recorded */
 	RttSlot rts[MAXRT];
@@ -903,6 +903,26 @@ int gxv_rt_end(void)
 	if (r < 0) { G.st.last_error = r; G.in_frame = 0; return r; }
 	scene_state(W, H);
 	return 0;
+}
+
+/* The picture before this one, finished: as a texture. The first call makes the handles, as any new texture on the thread that makes those */
+int gxv_shown_tex(void)
+{
+	if (!G.init) return -1;
+	for (unsigned i = 0; i < G.nbuf; i++) {
+		if (G.shown_tex[i] > 0) continue;
+		int h = -1;
+		for (int k = 1; k < MAXTEX; k++) if (!G.tex[k].live) { h = k; break; }
+		if (h < 0) return -4;
+		Tex *t = &G.tex[h];
+		memset(t, 0, sizeof *t);
+		t->alias = 1; t->w = W; t->h = H; t->stride = STRIDE * 4; t->fmt = GXV_TEX_RGBA8;
+		t->mem.base = G.disp[i].base;
+		if (sceGxmTextureInitLinearStrided(&t->t, t->mem.base, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, W, H, STRIDE * 4) < 0) return -3;
+		t->live = 1;
+		G.shown_tex[i] = h;
+	}
+	return G.shown_tex[G.front];
 }
 
 int gxv_frame_tex(void)
