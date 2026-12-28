@@ -1915,10 +1915,19 @@ static const struct Mesh *mesh_of(const uint32_t *f, const uint32_t *v, const ui
     for (uint32_t p = 0, at = 0; p < pieces; p++) {
         uint8_t adc[86];
         if (p) { const uint32_t *q = more + 24 * (p - 1); n = q[4]; s = (const Q *)(const void *)qmem(q[17]); }
+        for (uint32_t i = 0; i < 6; i++) __builtin_prefetch((const char *)s + 32 * i);
         for (uint32_t i = 0; i < n; i++, s += 3, o++) {
+            __builtin_prefetch((const char *)s + 192); __builtin_prefetch((const char *)s + 224);      /* these lines are in no cache, and the Vita fetches nothing ahead by itself */
+            adc[i] = s[2].w[3] >> 15 & 1;
+#ifdef __ARM_NEON                                         /* a fourth word goes where the next thing is written */
+            vst1q_f32(o->p, vld1q_f32(s[2].f));
+            vst1q_f32(o->uv, vld1q_f32(s[0].f));
+            uint16x4_t c = vmovn_u32(vreinterpretq_u32_s32(vcvtq_s32_f32(vld1q_f32(s[1].f))));
+            vst1_lane_u32((uint32_t *)(void *)o->c, vreinterpret_u32_u8(vmovn_u16(vcombine_u16(c, c))), 0);
+#else
             for (int j = 0; j < 3; j++) { o->p[j] = s[2].f[j]; o->uv[j] = s[0].f[j]; }
             for (int j = 0; j < 4; j++) o->c[j] = (uint8_t)(int32_t)s[1].f[j];
-            adc[i] = s[2].w[3] >> 15 & 1;
+#endif
         }
         const uint32_t k = triangles(type, n, adc);
         for (uint32_t i = 0; i < k; i++) *ix++ = (uint16_t)(idx[i] + at);
