@@ -20,7 +20,7 @@ enum { ZD_LIT,        /* 017 05e 0a5 106: lights from the normal */
 
 typedef struct { float m[64][4]; } ZdConst;              /* VU1 data memory 0..3f, the constants of a model */
 typedef struct {
-    uint8_t kind, base, bones, fixed4, cull, to_clip;    /* to_clip: the matrix ends in clip space, constants 3b and 3c go on to the screen;
+    uint8_t kind, base, bones, fixed4, cull, one_side, to_clip;    /* to_clip: the matrix ends in clip space, constants 3b and 3c go on to the screen;
                                                          * else it ends on the screen. base: the kind that placed the vertices; fixed4: positions in 1/16 */
     uint8_t is_float;                                    /* ZdVertF, else ZdVertI */
     uint8_t lines;                                       /* pairs, not triangles */

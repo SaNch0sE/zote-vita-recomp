@@ -868,6 +868,10 @@ static int kind_of(uint32_t prog)
     }
     return -1;
 }
+/* Most come in pairs: the second one clips, and leaves out what shows its back where a batch says so. The game takes one or the other for the same list, by where the thing
+ * is in the picture; in all else they are the same, so a kept model serves both, and these two are looked at when it is drawn. */
+static int clips(uint32_t prog) { return prog == 0x0a5 || prog == 0x106 || prog == 0x27b || prog == 0x30e || prog == 0x3db; }
+static uint32_t family(uint32_t prog) { const int k = kind_of(prog); return k < 0 ? prog : 0x800u + (uint32_t)k; }
 static float fix(uint32_t v, float s) { return (float)(int32_t)v / s; }
 static int16_t s16(float v) { return (int16_t)(v < -32768 ? -32768 : v > 32767 ? 32767 : lrintf(v)); }
 
@@ -966,8 +970,9 @@ static void batch(uint32_t top, int bones, uint32_t b0, uint32_t b1, int morph)
     d.fixed4 = kind == ZD_LIT; d.is_float = kind == ZD_FLAT || kind == ZD_FLAT_CLIP;
     d.k = &K; d.const_gen = const_gen; d.nverts = n;
     memcpy(d.hdr, vum[top].f, 48);
-    d.to_clip = main_prog == 0x0a5 || main_prog == 0x106 || main_prog == 0x27b || main_prog == 0x30e || main_prog == 0x3db;
-    d.cull = (main_prog == 0x27b || main_prog == 0x30e) && !(vum[top + 2].w[3] & 0x10);
+    d.to_clip = (uint8_t)clips(main_prog);
+    d.one_side = (kind == ZD_TINT || kind == ZD_TINT_POINT) && !(vum[top + 2].w[3] & 0x10);
+    d.cull = d.one_side && d.to_clip;
     const Q *v = &vum[at];
     uint32_t type = prim & 7;
     if (d.is_float) {
@@ -1248,12 +1253,12 @@ typedef struct {                                         /* what a draw needs th
     const uint16_t *i;
     uint32_t prim, nverts, nidx;
     int16_t uv_to[2];
-    uint8_t nk, own, kind, base, bones, bone[2], fixed4, cull, to_clip, lines : 1, moves : 1, flat;     /* nk: constants set before it; own: registers the list has set; moves: r[0] is where TEX0 is */
+    uint8_t nk, own, kind, base, bones, bone[2], fixed4, one_side, lines : 1, moves : 1, flat;     /* nk: constants set before it; own: registers the list has set; moves: r[0] is where TEX0 is */
     uint32_t mat;                                        /* where the game keeps hdr, read anew each time; 0: hdr is part of the list */
 } __attribute__((aligned(32))) Group;
 typedef struct { uint32_t a, at, n; } Const;             /* n quadwords from the game's memory at a to constant `at`, read anew each time */
 typedef struct {                                         /* what every replay reads comes first: three cache lines */
-    uint32_t a, prog, len, h, first, n, since;           /* since: the frame it was written down in */
+    uint32_t a, family, len, h, first, n, since;         /* since: the frame it was written down in */
     uint8_t state, tries, dbf, cl, wl, skip, wrote[2];   /* state: 1 kept, 2 not possible with these contents. wrote: which of head */
     uint8_t mask_set, regs_set, shiny;                   /* shiny: its groups are in the order of shiny(), right only while it is not see-through */
     uint32_t con, ncon, mask;
@@ -1342,7 +1347,7 @@ static int same_group(uint32_t i, uint32_t j)
 {
     const ZdDraw *a = &rec.d[i], *b = &rec.d[j];
     return rec.m[i] == rec.m[j] && rec.t[i] == rec.t[j] && a->prim == b->prim && a->tex0 == b->tex0 && a->clamp == b->clamp && a->alpha == b->alpha && a->test == b->test && a->kind == b->kind && a->base == b->base && a->bones == b->bones &&
-        a->bone[0] == b->bone[0] && a->bone[1] == b->bone[1] && a->cull == b->cull && a->flat == b->flat && a->lines == b->lines && (rec.m[i] || !memcmp(a->hdr, b->hdr, 32));
+        a->bone[0] == b->bone[0] && a->bone[1] == b->bone[1] && a->one_side == b->one_side && a->flat == b->flat && a->lines == b->lines && (rec.m[i] || !memcmp(a->hdr, b->hdr, 32));
 }
 static void rec_unpack(uint32_t a, uint32_t num, uint32_t whole, int m, const uint8_t *s)      /* whole: quadwords as they are */
 {
@@ -1496,7 +1501,7 @@ static int shiny(uint16_t *order)                        /* 1: the batches may b
     for (int k = 1; k < 3; k++) for (uint32_t b = 0; b < rec.nb; b++) if (is[b] == k) order[n++] = (uint16_t)b;
     return 1;
 }
-static uint32_t number_of(uint32_t a, uint32_t prog) { return ((a >> 4) ^ prog << 20) * 0x9E3779B1u >> 20; }
+static uint32_t number_of(uint32_t a, uint32_t fam) { return ((a >> 4) ^ fam << 20) * 0x9E3779B1u >> 20; }
 static void put_on(const Model *m)                       /* the shelf being filled */
 {
     uint8_t *const s = &stands[m - models];
@@ -1507,7 +1512,7 @@ static void empty(uint32_t k, int wait)
 {
     tail_put();
     for (uint32_t i = 0; i < NMODEL && shelf[k].models; i++) if (stands[i] == 1 + k) {
-        uint16_t *p = &first_of[number_of(models[i].a, models[i].prog)];
+        uint16_t *p = &first_of[number_of(models[i].a, models[i].family)];
         while (*p != 1 + i) p = &next_of[*p - 1];
         *p = next_of[i];
         models[i].a = 0; stands[i] = 0; places_free[nfree++] = (uint16_t)i;
@@ -1592,7 +1597,7 @@ static void rec_end(Model *m)
         const ZdDraw *d = &rec.d[b];
         g->r[0] = d->tex0; g->r[1] = d->clamp; g->r[2] = d->alpha; g->r[3] = d->test; g->prim = d->prim;
         memcpy(g->hdr, d->hdr, sizeof g->hdr);
-        g->kind = d->kind; g->base = d->base; g->bones = d->bones; memcpy(g->bone, d->bone, 2); g->fixed4 = d->fixed4; g->cull = d->cull; g->to_clip = d->to_clip; g->lines = d->lines; g->flat = d->flat; g->moves = rec.t[b] != 0;
+        g->kind = d->kind; g->base = d->base; g->bones = d->bones; memcpy(g->bone, d->bone, 2); g->fixed4 = d->fixed4; g->one_side = d->one_side; g->lines = d->lines; g->flat = d->flat; g->moves = rec.t[b] != 0;
         if (g->moves) g->r[0] = rec.t[b];
         g->v = v; g->i = o; g->nverts = nv; g->nidx = ni; g->nk = (uint8_t)rec.k[b]; g->own = (uint8_t)rec.own[b]; g->mat = rec.m[b];
         nv = 0;
@@ -1683,11 +1688,12 @@ static void replay(const Model *m)
     coming(m);
     ZdDraw d;
     memset(&d, 0, sizeof d);
-    d.fixed = 1; d.k = &K;
+    const int clip = clips(main_prog);
+    d.fixed = 1; d.k = &K; d.to_clip = (uint8_t)clip;
     for (const Group *g = groups + m->first; g < groups + m->first + m->n; g++) {
         for (uint32_t i = 0; i < sizeof *g; i += 32) __builtin_prefetch((const char *)(g + 2) + i);      /* the Vita fetches nothing ahead by itself */
         memcpy(d.hdr, g->mat ? (const void *)(hle_ram + g->mat) : g->hdr, sizeof g->hdr);
-        d.kind = g->kind; d.base = g->base; d.bones = g->bones; memcpy(d.bone, g->bone, 2); d.fixed4 = g->fixed4; d.cull = g->cull; d.to_clip = g->to_clip; d.lines = g->lines; d.flat = g->flat; memcpy(d.uv_to, g->uv_to, sizeof d.uv_to);
+        d.kind = g->kind; d.base = g->base; d.bones = g->bones; memcpy(d.bone, g->bone, 2); d.fixed4 = g->fixed4; d.cull = g->one_side && clip; d.lines = g->lines; d.flat = g->flat; memcpy(d.uv_to, g->uv_to, sizeof d.uv_to);
         d.nverts = g->nverts; d.nidx = g->nidx;
         while (nk < g->nk) set_const(&consts[m->con + nk++]);
         for (int r = g->prim >> 9 & 1; r < NKEPT; r += 2) if (g->own >> r & 1) gr[KEPT[r]] = g->r[r / 2];
@@ -1759,14 +1765,15 @@ static Model *model(uint32_t a, int *draw)               /* the called list at a
 {
     *draw = 0;
     if (zd_no_models || part.need || models_full) return NULL;
-    uint16_t *const from = &first_of[number_of(a, main_prog)];
+    const uint32_t fam = family(main_prog);
+    uint16_t *const from = &first_of[number_of(a, fam)];
     uint32_t i = *from;
-    while (i && (models[i - 1].a != a || models[i - 1].prog != main_prog)) i = next_of[i - 1];
+    while (i && (models[i - 1].a != a || models[i - 1].family != fam)) i = next_of[i - 1];
     if (!i) {
         if (!nfree || !room(1, 0, 0, 0, 0)) return NULL;
         i = 1 + places_free[--nfree];
         memset(&models[i - 1], 0, sizeof *models);
-        models[i - 1].a = a; models[i - 1].prog = main_prog;
+        models[i - 1].a = a; models[i - 1].family = fam;
         next_of[i - 1] = *from; *from = (uint16_t)i;
         put_on(&models[i - 1]);
     }
