@@ -707,7 +707,7 @@ static void bars_look(const ZdVertF *v, uint32_t n)       /* in clip space, quad
  * once: its colour is what the layers add, its alpha how much they cover, which comes to the same. A run is held back until it ends, so it
  * is known how much it covers; one below small.from is drawn as ever. */
 enum { SW = 480, SH = 272, NHELD = 256 };
-static struct { float from, most; int tex, kept, used; SceGxmFragmentProgram *depth, *over; ZdVertF *quad; unsigned frames; float peak; } small = {.from = 30};     /* kept: this frame's depth is stored */
+static struct { float from, most; int tex, kept, used; SceGxmFragmentProgram *depth, *over; ZdVertF *quad; unsigned frames; float peak; } small = {.from = 50};     /* kept: this frame's depth is stored */
 static struct { Cmd c; SceGxmFragmentProgram *fp; } held_cmds[NHELD];
 static uint32_t nheld;
 static float held_area;
