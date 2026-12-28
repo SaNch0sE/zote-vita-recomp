@@ -2,9 +2,9 @@
 
 A fork of [PS2RC-Vita](https://github.com/SandstoneDev/PS2RC-Vita) by SandstoneDev
 ([Discord](https://discord.gg/wV8x46ZTDu)) that aims to convert the PS2 version of Zone of the Enders (PAL) for the
-PS Vita. **It can be played, but nobody has finished it on a Vita yet.** You make the game yourself from your own disc:
+PS Vita. **It can be played, but nobody has finished it on a Vita yet.** A script builds it from your own disc:
 **[how to](docs/zoe/INSTALL.md)**. What works and what does not: [status](docs/zoe/STATUS.md); notes: [docs/zoe](docs/zoe/README.md).
-Free of charge, under the original's [LICENSE](LICENSE). There is no game data here and no ready VPK, ever: a VPK contains the game's program.
+Free of charge, under the original's [LICENSE](LICENSE). This repository contains a script that builds the game's files from your disc, and no game data.
 
 Facts about the game came from the notes of [ZOE-Recompiled](https://github.com/Yaz-Myst/ZOE-Recompiled) and
 [ZoneOfTheEnders-Recompiled](https://github.com/almost-drowned-rat/ZoneOfTheEnders-Recompiled); no code of theirs is used.

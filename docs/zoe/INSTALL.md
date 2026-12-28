@@ -1,7 +1,6 @@
 # Making and installing the game
 
-Everything is made on your own computer from your own disc. There is no ready VPK to download, and there can't be one: it contains the
-game's program. Please don't share yours.
+A script builds the app (VPK) and the game's data on your computer, from your own disc. Please keep the files it makes to yourself: they contain the game.
 
 ## You need
 - **The disc**: Zone of the Enders, European version (SLES-50111, version 1.00), as an `.iso` of a disc you own. The American one does not work yet
