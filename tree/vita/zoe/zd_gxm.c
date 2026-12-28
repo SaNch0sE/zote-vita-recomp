@@ -630,10 +630,11 @@ static volatile uint8_t stage_at, *at_is = &zd_at;
 #define AT(x) (*at_is = (x))
 static const float (*own_m)[4];                          /* a sprite's matrix, if not that of the constants */
 static unsigned appended;                                /* what the last draw came to: 1 added to the open one; 0 nothing to see; else more than that */
+enum { PLACES = 2048 };                                 /* meshes had 704 corners at most in all places of docs/zoe/scripts/tour.py */
 static const ZdVertF *placed(const ZdDraw *d, const ZdVertF *v)
 {
     static const float ONE[4][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
-    static ZdVertF out[256];
+    static ZdVertF out[PLACES];
     const float (*k)[4] = (const float (*)[4])d->k->m, (*m)[4] = d->kind == ZD_SCREEN ? ONE : own_m ? own_m : k + 1;
     float ox = (float)((d->xyoffset & 0xFFFF) >> 4), oy = (float)((d->xyoffset >> 32 & 0xFFFF) >> 4), da = 0, db = 0;
     float sc[3] = {2 / GW, -2 / GH, 1 / 16777216.f}, of[3] = {-2 * ox / GW - 1, 2 * oy / GH + 1, 0};
@@ -1286,6 +1287,7 @@ static void lay(ZdDraw *d, const Found *f, const void *verts, const uint16_t *id
             S.empty += (d->nidx - n) / 3;
             idx = seen; d->nidx = n;
         }
+        if (d->nverts > PLACES) { S.skipped++; return; }
         verts = placed(d, verts);
         if ((outlined = f->out)) {
             const ZdVertF *q = verts;
