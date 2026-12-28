@@ -164,8 +164,11 @@ def compare(a):
 
 
 def speed_of(log):
-    """{(stage, what): [ms, passes, pictures, passes over 25 ms, longest]}"""
-    L, R = lines(log), {}
+    """{(stage, what): [ms, passes, pictures, passes over 25 ms, longest]}
+
+    A pass that left its picture out has next to no draws. So has a black screen, but that lasts: left out are at most GAP in a row."""
+    GAP = 3
+    L, R, few = lines(log), {}, []
     S = spans(L, 1 << 30)
     for l in L:
         if not l.startswith("EACH "):
@@ -180,9 +183,19 @@ def speed_of(log):
         ms = v[1] / 1000
         r[0] += ms
         r[1] += 1
-        r[2] += v[7] > 60                                # a pass that left its picture out has next to no draws
+        r[2] += 1
+        if v[7] <= 60:
+            few.append(r)
+        else:
+            if len(few) <= GAP:
+                for x in few:
+                    x[2] -= 1
+            few = []
         r[3] += ms > 25
         r[4] = max(r[4], ms)
+    if len(few) <= GAP:
+        for x in few:
+            x[2] -= 1
     return R
 
 
