@@ -12,7 +12,7 @@ A script builds the app (VPK) and the game's data on your computer, from your ow
 
 ## Make it
 ```
-git clone -b zoe https://github.com/SaNch0sE/zote-vita-recomp
+git clone https://github.com/SaNch0sE/zote-vita-recomp
 cd zote-vita-recomp
 python3 -m venv venv && . venv/bin/activate
 pip install -r docs/zoe/requirements.txt
