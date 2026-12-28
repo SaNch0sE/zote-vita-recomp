@@ -377,3 +377,10 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
 Batches of a new model are held back while it is written down, and it is drawn
 once from the finished groups. Worst frames of the Tempest fight 1 to 3 ms
 shorter, up to a third fewer draws in them; pictures a second unchanged.
+- After such a change the new models were compared in full in every frame for 64 frames, up to 360 of them by core 1 itself: just while the building comes down. 64 had been a guess on the safe side. Counted on the PC in four
+  scenes, 1.9 million looks: of 5,912 changes of models that were there in the last frame too, 5,911 came in the first frame after they were written down, one after more than 32 frames, none between; those that come back after
+  a gap are always compared. So it is 8 frames now. As played with sound, passes 3345-3409, two runs: 62 of 64 pictures drawn, before 60; 48.8 and 48.2 pictures a second, before 47.4; frames over 22 ms 13 and 9, before 15
+  (with the change above, which alone made no difference there)
+New models are compared in full for 8 frames, not 64: of 5,912 changes counted
+in 1.9 million looks one came later than the first frame. Falling building as
+played: 47.4 to 48.2-48.8 pictures a second, 62 of 64 drawn instead of 60.

@@ -1323,17 +1323,18 @@ static void rec_begin(void)
     holding = hold && !rec.bad;
     if (holding) { rec.was.k = K; for (int r = 0; r < NKEPT; r++) rec.was.r[r] = gr[KEPT[r]]; }
 }
-/* A model that has stayed the same for 64 frames and was there in the last one too did not change once in 11800 passes, and a megabyte a
- * frame is a lot to read: it is looked at in every fourth frame. A change would be seen up to three frames late; what is drawn is a
+/* A megabyte a frame is a lot to read. Of 5,912 changes of models that were there in the last frame too, 5,911 came in the frame after they were written down, one after
+ * more than 32, in 1.9 million looks; those after a gap are always looked for. So from the ninth frame on one is looked at in every fourth. A change would be seen up to three frames late; what is drawn is a
  * copy, never something half written. */
+enum { YOUNG = 8 };
 static int due(const void *model, uint32_t f)
 {
     const Model *m = model;
-    return f - m->since <= 64 || !((f + (uint32_t)(m - models)) & (m->c.split == 1 ? 1 : 3));      /* of a quarter every second time */
+    return f - m->since <= YOUNG || !((f + (uint32_t)(m - models)) & (m->c.split == 1 ? 1 : 3));      /* of a quarter every second time */
 }
 static uint32_t turn(uint32_t (*of)(const void *), const void *what, uint32_t f)      /* which quarter */
 {
-    return (of == contents && f - ((const Model *)what)->since > 64 ? f >> 1 : f) & 3;
+    return (of == contents && f - ((const Model *)what)->since > YOUNG ? f >> 1 : f) & 3;
 }
 static uint32_t size_of(uint32_t (*of)(const void *), const void *what)
 {

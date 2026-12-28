@@ -105,3 +105,4 @@ The game runs on a real Vita (test build) through the first fight and the traini
 | 2026-12-28 | the same loop, cores 0, 1 and 2 | flying stones as one mesh, sprites handed on by address, no small picture without need | 18.8, 18.5 and 17.1 ms | a pass 20.8 to 19.3 ms |
 | 2026-12-28 | the same loop with sound in real time, pictures a second | all of that | 44.3 to 49.0 | 20 of 63 passes are still over 20 ms, most by less than one |
 | 2026-12-28 | first half of the Tempest fight as played, sound in real time, passes 2800-4500, pictures a second | all of that | 49.8, full speed | passes 3256-3489: 46.4 to 49.2; 3345-3409, the building falls: 37.7 to 47.4, 4 of 64 pictures left out |
+| 2026-12-28 | the same as played, passes 3345-3409, pictures a second | a new model drawn once; new models watched for 8 frames, not 64 | 47.4 to 48.2-48.8 | 2 of 64 left out; passes 3256-3489: 49.2 to 49.4-49.6 |
