@@ -324,3 +324,6 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
 - How deep a part out of view is and whether it is far is then not written. Is that ever asked? With other numbers put there in every pass (4 million times) the game's memory after 9,000
   passes of the Tempest fight and 12,000 of the first level was the same but for those numbers. The tests without a picture still have them right, to compare all of the memory
 - `--loop` found a mistake that the PC could not: the draws in a pass were 1706.6, not 1714.7, because the NEON version read a table that had changed its shape. The number of draws has to stay
+- The test over four parts now also says which are in view as a whole, which are far, and which are too small to be drawn, and takes parts that move too. Checked by doing every part again the
+  old way: 3.4 million on the PC and 1.2 million on the Vita (its NEON half exists only there), no answer differed. Nothing reads the depth of the parts left out for their size either: with
+  other numbers in it, the memory after 5,100 passes was the same but for those numbers. 23.30 to 23.14 ms

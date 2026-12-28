@@ -88,6 +88,13 @@ static void kind_of(Kind *k, const float *world)
     }
 }
 
+static inline void rows_w(float *to, const float *world)      /* Kind.w by itself */
+{
+    for (int j = 0; j < 3; j++) {
+        float t = V.w[0] * world[4 * j];
+        t = t + V.w[1] * world[4 * j + 1]; t = t + V.w[2] * world[4 * j + 2]; to[j] = t + V.w[3] * world[4 * j + 3];
+    }
+}
 typedef struct { uint32_t depth, depth_i, near, near_i; } Exact;      /* two numbers, and as whole ones */
 #if defined(__arm__) && defined(__ARM_NEON)
 /* a > b. Not vcgtq_f32: as NEON takes the smallest numbers for 0, GCC makes four comparisons of the VFP of it, with the numbers taken over one by one
@@ -127,7 +134,7 @@ static inline uint32_t in_view(Look r) { return vgetq_lane_u32(r, 1); }
 static inline uint32_t all_in(Look r) { return vgetq_lane_u32(r, 2); }
 /* w of the first, the fifth and the least corner, each sum in the order of the original's. min and max are NEON's: they round nothing, and the
  * comparisons of VFP wait for the flags each time */
-static inline Exact exact(const Kind *k, const float *world, const float *box)
+static inline Exact exact(const float *kw, const float *world, const float *box)
 {
     Exact r;
     __asm__("vldmia %[b], {s0-s5}\n" "vldmia %[k], {s6-s8}\n" "vldmia %[t], {s12-s15}\n" "vldmia %[v], {s24-s31}\n"
@@ -140,7 +147,7 @@ static inline Exact exact(const Kind *k, const float *world, const float *box)
         "vmla.f32 s12, s0, s28\n" "vmla.f32 s13, s1, s28\n" "vmla.f32 s14, s2, s28\n"
         "vmax.f32 d6, d6, d8\n" "vmax.f32 d7, d7, d8\n" "vadd.f32 s12, s12, s13\n" "vcvt.s32.f32 s15, s14\n" "vcvt.s32.f32 s13, s12\n"
         "vmov %[d], %[di], d6\n" "vmov %[n], %[ni], d7\n"
-        : [d] "=r"(r.depth), [di] "=r"(r.depth_i), [n] "=r"(r.near), [ni] "=r"(r.near_i) : [b] "r"(box), [k] "r"(k->w), [t] "r"(world + 12), [v] "r"(V.w), "m"(*(const float (*)[6])box), "m"(*k), "m"(*(const float (*)[4])(world + 12)), "m"(V)
+        : [d] "=r"(r.depth), [di] "=r"(r.depth_i), [n] "=r"(r.near), [ni] "=r"(r.near_i) : [b] "r"(box), [k] "r"(kw), [t] "r"(world + 12), [v] "r"(V.w), "m"(*(const float (*)[6])box), "m"(*(const float (*)[3])kw), "m"(*(const float (*)[4])(world + 12)), "m"(V)
         : "d0", "d1", "d2", "d3", "d4", "d6", "d7", "d8", "d9", "d10", "d11", "d12", "d13", "d14", "d15");
     return r;
 }
@@ -164,11 +171,11 @@ static Look look(const Kind *k, const float *world, const float *box)
 static uint32_t is_kind(Look r) { return r.r[0]; }
 static uint32_t in_view(Look r) { return r.r[1]; }
 static uint32_t all_in(Look r) { return r.r[2]; }
-static Exact exact(const Kind *k, const float *world, const float *a)
+static Exact exact(const float *kw, const float *world, const float *a)
 {
     float t = V.w[0] * world[12];
     t = t + V.w[1] * world[13]; t = t + V.w[2] * world[14]; t = t + V.w[3] * world[15];
-    const float x0 = k->w[0] * a[0], x1 = k->w[0] * a[3], y0 = k->w[1] * a[1], y1 = k->w[1] * a[4], z0 = k->w[2] * a[2], z1 = k->w[2] * a[5];
+    const float x0 = kw[0] * a[0], x1 = kw[0] * a[3], y0 = kw[1] * a[1], y1 = kw[1] * a[4], z0 = kw[2] * a[2], z1 = kw[2] * a[5];
     const float first = ((x0 + y0) + z0) + t, fifth = ((x1 + y1) + z1) + t;
     float least = (((x0 < x1 ? x0 : x1) + (y0 < y1 ? y0 : y1)) + (z0 < z1 ? z0 : z1)) + t;
     if (least > V.most) least = V.most;
@@ -202,7 +209,7 @@ static int out_of_view(const uint8_t *n, const float *world, const uint8_t *shap
     }
     const Look r = look(k, world, box);
     if (!is_kind(r)) return 0;
-    const Exact x = exact(k, world, box);
+    const Exact x = exact(k->w, world, box);
     if (x.depth >= 0x7149F2CAu || x.near >= 0x7149F2CAu) return 0;      /* 1e30; neither is below 0 */
     uint32_t flags = h(n, FLAGS);
     int far = V.far < x.near_i;
@@ -330,18 +337,6 @@ static void tiny_pass(void)                              /* before the first of 
     const unsigned pass = (unsigned)hle_mainloop_iters;
     if (drawn.pass != pass) { drawn.before = drawn.pass + 1 == pass ? drawn.n : 0; drawn.pass = pass; drawn.n = 0; }
 }
-static int tiny_kind(const Kind *k, const float *world, const uint8_t *shape)      /* the same of what the kind knows, before there is a matrix */
-{
-    if (drawn.before < MANY) return 0;
-    const V4 a = LD((const float *)(shape + BOX)), b = LAST3((const float *)(shape + BOX)), half = TIMES(SUB(b, a), .25f), mid = TIMES(ADD(a, b), .25f), t = LD(world + 12);
-    V4 e = ABS(MUL(ADD(k->p[0], k->q[0]), half, 0)), w = MUL(SUB(k->p[0], k->q[0]), mid, 0), we = ABS(MUL(SUB(k->p[0], k->q[0]), half, 0));      /* x and y; w in every place */
-    e = ADD(e, ABS(MUL(ADD(k->p[1], k->q[1]), half, 1))); w = MLA(w, SUB(k->p[1], k->q[1]), mid, 1); we = ADD(we, ABS(MUL(SUB(k->p[1], k->q[1]), half, 1)));
-    e = ADD(e, ABS(MUL(ADD(k->p[2], k->q[2]), half, 2))); w = MLA(w, SUB(k->p[2], k->q[2]), mid, 2); we = ADD(we, ABS(MUL(SUB(k->p[2], k->q[2]), half, 2)));
-    const V4 m = MLA(MLA(MLA(MUL(V.v[0], t, 0), V.v[1], t, 1), V.v[2], t, 2), V.v[3], t, 3);
-    float ex[4], wx[4];
-    ST(ex, e); ST(wx, SUB(ADD(w, ALL(m, 3)), we));
-    return ex[0] * 960 < wx[0] * (float)tiny_px && ex[1] * 544 < wx[0] * (float)tiny_px;
-}
 static int tiny(const R5900Reg128 *to, const uint8_t *shape)
 {
     if (drawn.before < MANY) return 0;
@@ -358,13 +353,12 @@ static int tiny(const R5900Reg128 *to, const uint8_t *shape)
 
 /* The first half finds out all that can be known without writing anything of the game's: any core may do it, with a context of its own. The second half
  * writes it down, on the game's core and in the game's order: the packets follow each other. */
-enum { IS_OUT, IS_TINY, IS_LATER, IS_DRAWN, IS_GONE };   /* Found.how; gone: out of view, and how deep is not known */
+enum { IS_OUT, IS_TINY, IS_LATER, IS_DRAWN, IS_GONE, IS_SPECK };      /* Found.how; gone: out of view, speck: too small, and how deep is not known */
 enum { LIT = 1, LOOKED = 2 };                            /* Found.light: there is one; it was looked for */
 typedef struct { R5900Reg128 to[4], turned[4], lit[4]; uint32_t light; } Kept;      /* the matrix to the picture (VF24-27), the turned one (VF08-11), its light (VF12-15) */
-static void judge(R5900Ctx *c, const uint8_t *n, const uint8_t *shape, Found *r, Kept *keep, const Kind *in)      /* in: out_of_view() said 2, this is its kind */
+static void judge(R5900Ctx *c, const uint8_t *n, const uint8_t *shape, Found *r, Kept *keep, int in)      /* in: all of it is in view; result, depth and far are known */
 {
     r->light = 0;
-    if (in && tiny_px && tiny_kind(in, (const float *)(n + WORLD), shape)) { r->how = IS_TINY; return; }
     R5900Reg128 *const vf = c->vu0.vf;
     memcpy(&vf[28], n + WORLD, 64);
     zoe_vu0(c, 0x990);                                   /* VF24-27: from the part to the picture */
@@ -383,8 +377,8 @@ static void judge(R5900Ctx *c, const uint8_t *n, const uint8_t *shape, Found *r,
         r->far = (uint8_t)far;
         r->result = (far ? !(flags & (NOT_NEAR | FAR_TOO)) : (flags & NOT_NEAR) != 0) ? 2 : !some ? 0 : (all & 63) ? 2 : 1;
         if (r->result == 2) { r->how = IS_OUT; return; }
-        if (tiny_px && tiny(&vf[24], shape)) { r->how = IS_TINY; return; }
     }
+    if (tiny_px && tiny(&vf[24], shape)) { r->how = IS_TINY; return; }
     const int far = r->far;
     if ((flags & LATER) && !far) { r->how = IS_LATER; return; }
     r->how = IS_DRAWN;
@@ -412,21 +406,21 @@ static void judge(R5900Ctx *c, const uint8_t *n, const uint8_t *shape, Found *r,
 }
 static int mate_busy;
 static int exact_too = 1;                                /* 0: once there is a picture. The tests without one compare all of the game's memory */
-static void gone(uint8_t *n)
+static void depth_too(uint8_t *n)
 {
-    Kind k;
-    unused(&k);
-    if (!V.fine || !all_finite((const float *)(n + WORLD), 3)) return;
-    kind_of(&k, (const float *)(n + WORLD));
-    const Exact x = exact(&k, (const float *)(n + WORLD), (const float *)(at(w(n, SHAPE)) + BOX));
+    float kw[3];
+    if (!V.fine || !all_finite((const float *)(n + WORLD), 4)) return;
+    rows_w(kw, (const float *)(n + WORLD));
+    const Exact x = exact(kw, (const float *)(n + WORLD), (const float *)(at(w(n, SHAPE)) + BOX));
     pw(n, DEPTH, x.depth_i); n[FAR] = (uint8_t)(V.far < x.near_i);
 }
 static int put(R5900Ctx *c, uint32_t a, uint8_t *n, const Found *r, const Kept *keep)      /* 0: ask the original (the first part of an object also opens the packet) */
 {
     HLE_FID_SCOPE(9);
-    if (r->how == IS_GONE) {                             /* nothing asks how deep a part is that is not in view: found out with other numbers there */
-        if (exact_too) gone(n);
-        if (h(n, RESULT) != 2) { n[RESULT] = 2; n[RESULT + 1] = 0; }
+    if (r->how >= IS_GONE) {                             /* nothing asks how deep a part is that is not drawn: found out with other numbers there */
+        if (r->how == IS_SPECK) { if (!gw(OPEN)) return 0; drawn.n++; }
+        if (exact_too) depth_too(n);
+        if (h(n, RESULT) != r->result) { n[RESULT] = r->result; n[RESULT + 1] = 0; }
         return 1;
     }
     if (r->result == 2) { note(n, r); return 1; }
@@ -488,7 +482,7 @@ static int one(R5900Ctx *c, uint32_t a, uint8_t *n, const uint8_t *shape, Kind *
     Kept keep;
     const int o = out_of_view(n, (const float *)(n + WORLD), shape, k, loose, &r);
     if (o == 1) { note(n, &r); return 1; }
-    judge(c, n, shape, &r, &keep, o ? k : NULL);
+    judge(c, n, shape, &r, &keep, o);
     return put(c, a, n, &r, &keep);
 }
 
@@ -539,27 +533,21 @@ static inline void sum_of(uint32_t to[4], const float *m)
     for (int i = 0; i < 4; i++) to[i] = (a[(i + 1) & 3] + (a[i] << 5)) ^ (c[(i + 2) & 3] - (c[i] << 11));
 }
 #endif
-static void still_at(struct Still *s, uint32_t i, const float *world, const uint8_t *shape)
+static void still_at(struct Still *s, uint32_t i, const float *world, const float *box)      /* or it has moved: where is it now? */
 {
-    float m[4][4], box[6];
-    memcpy(m, world, 64); memcpy(box, shape + BOX, 24);
-    const int fine = all_finite((const float *)m, 4) && all_finite(box, 1) && all_finite(box + 2, 1);
+    float (*const b)[4] = s->four[i / 4].b, c[4], h[4], big[4];
+    const uint32_t k = i & 3;
+    const V4 m0 = LD(world), m1 = LD(world + 4), m2 = LD(world + 8), m3 = LD(world + 12), lo = LD(box), hi = LAST3(box), mid = TIMES(ADD(lo, hi), .5f), half = ABS(TIMES(SUB(hi, lo), .5f)), sum = ADD(ABS(mid), half);
+    const V4 a0 = ABS(m0), a1 = ABS(m1), a2 = ABS(m2);
+    ST(c, MLA(MLA(MLA(m3, m0, mid, 0), m1, mid, 1), m2, mid, 2)); ST(h, MLA(MLA(MUL(a0, half, 0), a1, half, 1), a2, half, 2));
+    ST(big, MLA(MLA(MLA(ABS(m3), a0, sum, 0), a1, sum, 1), a2, sum, 2));
+    const int fine = all_finite(world, 4) && all_finite(box, 1) && all_finite(box + 2, 1) && big[0] < 1e15f && big[1] < 1e15f && big[2] < 1e15f;
     for (int a = 0; a < 3; a++) {
-        float c = m[3][a], h = 0, big = fabsf(c);
-        for (int j = 0; j < 3; j++) { const float mid = (box[j] + box[j + 3]) * .5f, half = fabsf((box[j + 3] - box[j]) * .5f); c += m[j][a] * mid; h += fabsf(m[j][a]) * half; big += fabsf(m[j][a]) * (fabsf(mid) + half); }
-        if (!fine || !(big < 1e15f)) { h = 1e30f; c = 0; }      /* never out */
-        else if (big > s->most[a]) s->most[a] = big;
-        s->four[i / 4].b[CX + a][i & 3] = c; s->four[i / 4].b[HX + a][i & 3] = h;
+        b[CX + a][k] = fine ? c[a] : 0; b[HX + a][k] = fine ? h[a] : 1e30f;      /* that is neither out nor in */
+        if (fine && big[a] > s->most[a]) s->most[a] = big[a];
     }
-    sum_of(s->four[i / 4].sum[i & 3], (const float *)m);
 }
-#define MOVES 2e30f                                      /* as a side: it was somewhere else the last time; never out */
-static void moves(struct Still *s, uint32_t i, const float *world)
-{
-    s->four[i / 4].b[HX][i & 3] = MOVES;
-    sum_of(s->four[i / 4].sum[i & 3], world);
-}
-static float side_n[3][2][4], side_e[3][2];                   /* for x, y, z of the picture, + w and - w: above 0 both, or below 0 both, is out of view; what may be wrong */
+static float side_n[3][2][4], side_e[3][2], view_w[4], view_a[3][4], far_from, near_to;                   /* for x, y, z of the picture, + w and - w: above 0 both, or below 0 both, is out of view; what may be wrong */
 static void sides_now(const struct Still *s)             /* by the game's core, before the bunches */
 {
     float v[4][4];
@@ -570,13 +558,19 @@ static void sides_now(const struct Still *s)             /* by the game's core, 
         side_n[a][k][3] = k ? v[3][a] - v[3][3] : v[3][a] + v[3][3]; side_e[a][k] = e * (1 / 65536.f);
         if (!V.fine || !(e < 1e30f)) side_e[a][k] = 1e36f;
     }
+    for (int i = 0; i < 4; i++) { view_w[i] = v[i][3]; if (i < 3) for (int a = 0; a < 4; a++) view_a[i][a] = fabsf(v[i][a]); }      /* its w, and how x, y and w grow */
+    /* far: V.far is less than the nearest corner's w * scale + base; surely so, surely not */
+    const float at_far = ((float)V.far - V.base) / V.scale, off = (fabsf((float)V.far) + fabsf(V.base) + 4) / fabsf(V.scale) * (1 / 8192.f) + 2 / fabsf(V.scale) + side_e[0][0];
+    far_from = V.scale > 0 ? at_far + off : 1e36f; near_to = V.scale > 0 ? at_far - off : -1e36f;
+    if (!(fabsf(far_from) < 1e30f && fabsf(near_to) < 1e30f)) { far_from = 1e36f; near_to = -1e36f; }
 }
-static uint32_t gone4(const struct Still *s, uint32_t i)      /* of the parts i to i + 3: a bit for each that is clearly out of view */
+/* of four parts, a bit for each: 0-3 clearly out of view, 4-7 clearly in view, all of it, 8-11 far, 12-15 not far, 16-19 so small that it is not drawn (if it is in view) */
+static uint32_t four(const struct Four *t)
 {
-    const struct Four *t = &s->four[i / 4];
     const V4 x = LD(t->b[CX]), y = LD(t->b[CY]), z = LD(t->b[CZ]), hx = LD(t->b[HX]), hy = LD(t->b[HY]), hz = LD(t->b[HZ]);
+    const float px = tiny_px && drawn.before >= MANY ? (float)tiny_px * .999f : -1;
 #if defined(__arm__) && defined(__ARM_NEON)
-    uint32x4_t out = vdupq_n_u32(0);
+    uint32x4_t out = vdupq_n_u32(0), in = vdupq_n_u32(~0u);
 #pragma GCC unroll 3
     for (int a = 0; a < 3; a++) {
         const float32x4_t p = vld1q_f32(side_n[a][0]), q = vld1q_f32(side_n[a][1]), pa = vabsq_f32(p), qa = vabsq_f32(q);
@@ -584,21 +578,66 @@ static uint32_t gone4(const struct Still *s, uint32_t i)      /* of the parts i 
         d0 = MLA(d0, x, p, 0); d1 = MLA(d1, x, q, 0); r0 = MLA(r0, hx, pa, 0); r1 = MLA(r1, hx, qa, 0);
         d0 = MLA(d0, y, p, 1); d1 = MLA(d1, y, q, 1); r0 = MLA(r0, hy, pa, 1); r1 = MLA(r1, hy, qa, 1);
         d0 = MLA(d0, z, p, 2); d1 = MLA(d1, z, q, 2); r0 = MLA(r0, hz, pa, 2); r1 = MLA(r1, hz, qa, 2);
-        out = vorrq_u32(out, vorrq_u32(vandq_u32(more(d0, r0), more(d1, r1)), vandq_u32(more(vnegq_f32(d0), r0), more(vnegq_f32(d1), r1))));
+        const uint32x4_t over = more(d0, r0), under = more(vnegq_f32(d1), r1);
+        out = vorrq_u32(out, vorrq_u32(vandq_u32(over, more(d1, r1)), vandq_u32(more(vnegq_f32(d0), r0), under)));
+        in = vandq_u32(in, vandq_u32(over, under));
     }
-    const uint16x4_t m = vand_u16(vmovn_u32(out), vcreate_u16(0x0008000400020001ull));
-    return vget_lane_u32(vreinterpret_u32_u16(vpadd_u16(vpadd_u16(m, m), m)), 0) & 15;
+    const V4 v = LD(view_w), a0 = LD(view_a[0]), a1 = LD(view_a[1]), a2 = LD(view_a[2]);
+    V4 w = ALL(v, 3), rw = MUL(hx, a0, 3), rx = MUL(hx, a0, 0), ry = MUL(hx, a0, 1);
+    w = MLA(w, x, v, 0); rw = MLA(rw, hy, a1, 3); rx = MLA(rx, hy, a1, 0); ry = MLA(ry, hy, a1, 1);
+    w = MLA(w, y, v, 1); rw = MLA(rw, hz, a2, 3); rx = MLA(rx, hz, a2, 0); ry = MLA(ry, hz, a2, 1);
+    w = MLA(w, z, v, 2);
+    const V4 least = SUB(w, rw), limit = TIMES(least, px);
+    const uint32x4_t far = more(least, vdupq_n_f32(far_from)), near = more(vdupq_n_f32(near_to), least), speck = vandq_u32(more(limit, TIMES(rx, 960)), more(limit, TIMES(ry, 544)));
+    const uint16x8_t oi = vcombine_u16(vmovn_u32(out), vmovn_u32(in)), fn = vcombine_u16(vmovn_u32(far), vmovn_u32(near));
+    const uint8x16_t all = vcombine_u8(vmovn_u16(oi), vmovn_u16(fn)), bit = vreinterpretq_u8_u64(vdupq_n_u64(0x8040201008040201ull));
+    uint8x16_t m = vandq_u8(all, bit);
+    uint8x8_t s8 = vand_u8(vmovn_u16(vcombine_u16(vmovn_u32(speck), vcreate_u16(0))), vget_low_u8(bit));
+    uint8x8_t b = vpadd_u8(vget_low_u8(m), vget_high_u8(m)), e = vpadd_u8(s8, s8);
+    b = vpadd_u8(b, e); b = vpadd_u8(b, b);
+    return vget_lane_u32(vreinterpret_u32_u8(b), 0) & 0xFFFFFF;
 #else
     uint32_t bits = 0;
-    for (int j = 0; j < 4; j++) for (int a = 0; a < 3; a++) {
-        float d[2], r[2];
-        for (int k = 0; k < 2; k++) {
-            const float *n = side_n[a][k];
-            d[k] = n[3] + x.f[j] * n[0] + y.f[j] * n[1] + z.f[j] * n[2];
-            r[k] = side_e[a][k] + hx.f[j] * fabsf(n[0]) + hy.f[j] * fabsf(n[1]) + hz.f[j] * fabsf(n[2]);
+    for (int j = 0; j < 4; j++) {
+        int out = 0, in = 1;
+        for (int a = 0; a < 3; a++) {
+            float d[2], r[2];
+            for (int k = 0; k < 2; k++) {
+                const float *n = side_n[a][k];
+                d[k] = n[3] + x.f[j] * n[0] + y.f[j] * n[1] + z.f[j] * n[2];
+                r[k] = side_e[a][k] + hx.f[j] * fabsf(n[0]) + hy.f[j] * fabsf(n[1]) + hz.f[j] * fabsf(n[2]);
+            }
+            if ((d[0] > r[0] && d[1] > r[1]) || (-d[0] > r[0] && -d[1] > r[1])) out = 1;
+            if (!(d[0] > r[0] && -d[1] > r[1])) in = 0;
         }
-        if ((d[0] > r[0] && d[1] > r[1]) || (-d[0] > r[0] && -d[1] > r[1])) bits |= 1u << j;
+        const float w = view_w[3] + x.f[j] * view_w[0] + y.f[j] * view_w[1] + z.f[j] * view_w[2];
+        float g[4];
+        for (int a = 0; a < 4; a++) g[a] = hx.f[j] * view_a[0][a] + hy.f[j] * view_a[1][a] + hz.f[j] * view_a[2][a];
+        const float least = w - g[3];
+        bits |= (uint32_t)(out | in << 4 | (least > far_from) << 8 | (least < near_to) << 12 | (g[0] * 960 < least * px && g[1] * 544 < least * px) << 16) << j;
     }
+    return bits;
+#endif
+}
+static uint32_t moved4(const struct Four *t, uint32_t to[4][4], const float *const m[4], uint32_t n)      /* which of the four have another matrix than before; to: the new sums */
+{
+#if defined(__arm__) && defined(__ARM_NEON)
+    uint32x2_t d[4];
+    for (uint32_t k = 0; k < 4; k++) {
+        const uint32_t *q = (const uint32_t *)(const void *)m[k < n ? k : 0];
+        uint32x4_t a = vld1q_u32(q), b = vld1q_u32(q + 4), c = vld1q_u32(q + 8), e = vld1q_u32(q + 12);
+        a = vaddq_u32(vextq_u32(a, a, 1), b); c = vaddq_u32(vextq_u32(c, c, 1), e);
+        const uint32x4_t s = veorq_u32(vaddq_u32(vextq_u32(a, a, 1), vshlq_n_u32(a, 5)), vsubq_u32(vextq_u32(c, c, 2), vshlq_n_u32(c, 11)));
+        vst1q_u32(to[k], s);
+        const uint32x4_t x = veorq_u32(s, vld1q_u32(t->sum[k]));
+        d[k] = vorr_u32(vget_low_u32(x), vget_high_u32(x));
+    }
+    const uint32x4_t any = vcombine_u32(vpmax_u32(d[0], d[1]), vpmax_u32(d[2], d[3]));
+    const uint16x4_t m16 = vand_u16(vmovn_u32(vtstq_u32(any, any)), vcreate_u16(0x0008000400020001ull)), two = vpadd_u16(m16, m16);
+    return vget_lane_u16(vpadd_u16(two, two), 0) & ((1u << n) - 1);
+#else
+    uint32_t bits = 0;
+    for (uint32_t k = 0; k < n; k++) { sum_of(to[k], m[k]); if (memcmp(to[k], t->sum[k], 16)) bits |= 1u << k; }
     return bits;
 #endif
 }
@@ -619,40 +658,59 @@ static void bunch(Exec *x, uint32_t b)
         return;
     }
     struct Still *const st = job.still;
-    const float *m[BUNCH];
-    uint32_t out = 0, moved = 0;
-    for (uint32_t k = 0, i = b * BUNCH; i < end; i++, k++) {
-        if (i + 4 < job.all) { const struct Seen *s = &job.seen[full[i + 4]]; const uint8_t *p = at(s->part); __builtin_prefetch(p + WORLD); __builtin_prefetch(p + WORLD + 32); __builtin_prefetch(p + CHILD); __builtin_prefetch(p + FLAGS); }
-        const struct Seen *s = &job.seen[full[i]];
-        const uint8_t *p = at(s->part);
-        uint32_t sum[4];
-        if (LINKED(p, s)) { x->bad = 1; return; }
-        m[k] = (const float *)(p + WORLD);
-        sum_of(sum, m[k]);
-        const uint32_t *was = st->four[i / 4].sum[i & 3];
-        if (!(k & 3)) for (int l = 0; l < 160; l += 32) __builtin_prefetch((const char *)&st->four[i / 4 + 1] + l);
-        if ((sum[0] ^ was[0]) | (sum[1] ^ was[1]) | (sum[2] ^ was[2]) | (sum[3] ^ was[3])) moved |= 1u << k;
-        if (!((i ^ job.turn) & 7)) {
-            const uint8_t *shape = at(s->shape);
-            if (!h(shape, STRIPS) || memcmp(shape + BOX, st->box[i], 24)) { x->bad = 1; return; }
+    for (uint32_t i = b * BUNCH; i < end; i += 4) {
+        struct Four *t = &st->four[i / 4];
+        const uint32_t some = end - i < 4 ? end - i : 4;
+        const float *m[4];
+        uint32_t sum[4][4], bad = 0;
+        for (int l = 0; l < 160; l += 32) __builtin_prefetch((const char *)(t + 1) + l);
+        for (uint32_t k = 0; k < some; k++) {
+            if (i + k + 4 < job.all) { const struct Seen *s = &job.seen[full[i + k + 4]]; const uint8_t *p = at(s->part); __builtin_prefetch(p + WORLD); __builtin_prefetch(p + WORLD + 32); __builtin_prefetch(p + CHILD); __builtin_prefetch(p + FLAGS); }
+            const struct Seen *s = &job.seen[full[i + k]];
+            const uint8_t *p = at(s->part);
+            bad |= LINKED(p, s);
+            m[k] = (const float *)(p + WORLD);
+            if (!((i + k + job.turn) & 7)) { const uint8_t *shape = at(s->shape); bad |= !h(shape, STRIPS) || memcmp(shape + BOX, st->box[i + k], 24); }
         }
-    }
-    for (uint32_t i = b * BUNCH; i < end; i += 4) out |= gone4(st, i) << (i - b * BUNCH);
-    out &= ~moved;
-    for (uint32_t k = 0, i = b * BUNCH; i < end; i++, k++) {
-        Found *r = &x->found[i];
-        if (out >> k & 1) { r->how = IS_GONE; continue; }
-        const struct Seen *s = &job.seen[full[i]];
-        const uint8_t *p = at(s->part), *shape = at(s->shape);
-        if (moved >> k & 1) moves(st, i, m[k]);
-        else if (st->four[i / 4].b[HX][i & 3] == MOVES) still_at(st, i, m[k], shape);      /* it has come to rest */
-        r->how = IS_OUT;
-        Kind *k2 = &x->kind[job.of[full[i]]];
-        const int o = out_of_view(p, m[k], shape, k2, 0, r);
-        if (o == 1) continue;
-        r->more = x->nkept;
-        judge(&x->c, p, shape, r, &x->kept[x->nkept], o ? k2 : NULL);
-        if (r->how == IS_DRAWN) x->nkept++;
+        if (bad) { x->bad = 1; return; }
+        const uint32_t moved = moved4(t, sum, m, some);
+        for (uint32_t q = moved; q; q &= q - 1) {
+            const uint32_t k = (uint32_t)__builtin_ctz(q);
+            float box[7];
+            memcpy(box, st->box[i + k], 24);
+            still_at(st, i + k, m[k], box);
+            memcpy(t->sum[k], sum[k], 16);
+        }
+        const uint32_t is = four(t);
+        for (uint32_t k = 0; k < some; k++) {
+            Found *r = &x->found[i + k];
+            const uint32_t me = is >> k & 0x11111;
+            r->result = 2; r->how = IS_GONE;
+            if (me & 1) continue;
+            const struct Seen *s = &job.seen[full[i + k]];
+            const uint8_t *p = at(s->part), *shape;
+            int in = 0;
+            if ((me & 0x10) && (me & 0x1100)) {
+                const uint32_t flags = h(p, FLAGS);
+                if (me & 0x100 ? !(flags & (NOT_NEAR | FAR_TOO)) : (flags & NOT_NEAR) != 0) continue;
+                r->result = 0;
+                if (me & 0x10000) { r->how = IS_SPECK; continue; }
+                shape = at(s->shape);
+                float kw[3];
+                rows_w(kw, m[k]);
+                const Exact e = exact(kw, m[k], (const float *)(shape + BOX));
+                if (e.depth < 0x7149F2CAu && e.near < 0x7149F2CAu) { r->depth = e.depth_i; r->far = V.far < e.near_i; in = r->far == (me >> 8 & 1); }
+            }
+            shape = at(s->shape);
+            if (!in) {
+                r->how = IS_OUT;
+                in = out_of_view(p, m[k], shape, &x->kind[job.of[full[i + k]]], 0, r);
+                if (in == 1) continue;
+            }
+            r->more = x->nkept;
+            judge(&x->c, p, shape, r, &x->kept[x->nkept], in);
+            if (r->how == IS_DRAWN) x->nkept++;
+        }
     }
 }
 static void ready(Exec *x, const R5900Ctx *c)
@@ -700,7 +758,10 @@ static int again(R5900Ctx *c, uint32_t first, const uint8_t *now)
         for (uint32_t i = 0; i < tree[t].full; i++) {
             const struct Seen *s = &seen[full[i]];
             memcpy(still[t].box[i], at(s->shape) + BOX, 24);
-            still_at(&still[t], i, (const float *)(at(s->part) + WORLD), at(s->shape));
+            float box[7];
+            memcpy(box, still[t].box[i], 24);
+            still_at(&still[t], i, (const float *)(at(s->part) + WORLD), box);
+            sum_of(still[t].four[i / 4].sum[i & 3], (const float *)(at(s->part) + WORLD));
         }
     }
     job.still = &still[t]; job.turn = walks;
