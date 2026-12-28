@@ -362,3 +362,4 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
   notes about itself is noted when its list is used, so a wrong guess leaves no trace, and of a list that is half done the first half is used. Each packet was made again at the moment of use on the PC:
   83,000, none differs by a byte. Core 0 20.41 to 18.93 ms, core 1 20.5 to 19.5
 - The first try gave the same pictures and did nothing at all: two lists are drawn before the first walk, and the note of the last pass was gone by then. A test has to say how often the new way was taken
+- The time of core 1 in `--each` was noted only when it had nothing to do. It now counts what is going on, too: two runs differ by 0.01 ms, before by up to 2. It is 20.65 ms of a pass of 20.86

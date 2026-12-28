@@ -1943,7 +1943,7 @@ static void each_pass(void)
     gxv_stats(&g);
     SceKernelThreadInfo ti = {.size = sizeof ti};
     sceKernelGetThreadInfo(sceKernelGetThreadId(), &ti);
-    unsigned now = us_now(), v[N] = {us_held, S.us_busy, tl2.us_busy + wk2.us_busy, (unsigned)g.us_wait, S.us_tail, tl2.draws, zd_stats.batches, zd_stats.models, zd_stats.recorded, zd_stats.self, S.tex_new, S.us_tex, (unsigned)ti.runClocks, (unsigned)ti.intrPreemptCount, (unsigned)ti.threadPreemptCount};
+    unsigned now = us_now(), v[N] = {us_held, S.us_busy + (zd_at == ZD_AT_WAIT ? 0 : now - (unsigned)busy_from), tl2.us_busy + wk2.us_busy, (unsigned)g.us_wait, S.us_tail, tl2.draws, zd_stats.batches, zd_stats.models, zd_stats.recorded, zd_stats.self, S.tex_new, S.us_tex, (unsigned)ti.runClocks, (unsigned)ti.intrPreemptCount, (unsigned)ti.threadPreemptCount};
     if (last) {
         char b[200];
         unsigned at = 0;
