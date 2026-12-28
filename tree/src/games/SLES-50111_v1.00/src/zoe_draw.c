@@ -841,7 +841,8 @@ static const uint32_t *qmem(uint32_t a)
 {
     if ((a & 0x80000000u) || (a >> 28) == 7) return (const uint32_t *)(const void *)(hle_spr + (a & 0x3FF0));
     a &= 0x1FFFFFF0;
-    return a < hle_ram_end ? (const uint32_t *)(const void *)(hle_ram + a) : NULL;
+    if (a < hle_ram_end) return (const uint32_t *)(const void *)(hle_ram + a);
+    return zoe_extra && a - ZOE_EXTRA < ZOE_EXTRA_SIZE ? (const uint32_t *)(const void *)(zoe_extra + (a - ZOE_EXTRA)) : NULL;
 }
 /* The state in front of a batch's vertices: tags with registers after each, up to the tag marked as the last (bit 15). The first
  * has the texture and blending, a second one the depth and alpha test. Returns the length in quadwords. */
@@ -1553,6 +1554,7 @@ static void send(int ch, uint32_t a, uint32_t n)
  * the last two are read as everything else is: they leave the VU's memory and the registers as all of them would. */
 enum { SPRITE = ZOE_SPRITE };
 static uint32_t sprite_at;                               /* the one read last */
+static uint32_t run_end;                                 /* packets that lie elsewhere (ZOE_ELSEWHERE): there they end */
 static uint32_t whole;                                   /* the last that was not in the short form (zoe_effects.c) */
 static void fill_in(uint32_t *w)                         /* a short one is made whole, from that */
 {
@@ -1578,7 +1580,7 @@ static uint32_t sprites(uint32_t a)                      /* a run's sprites from
     if (!brief) f = qmem(a - SPRITE);
     uint32_t n = 0, k = 0;
     for (; n < 256 + 2; n++, w += SPRITE / 4) {
-        if (!qmem(a + n * SPRITE + SPRITE - 16)) break;
+        if (a + n * SPRITE == run_end || !qmem(a + n * SPRITE + SPRITE - 16)) break;
         uint32_t at = w[1];
         for (int i = 0; i < 96; i += 32) __builtin_prefetch((const char *)w + 2 * SPRITE + i);
         if (w[0] != ZOE_SHORT) {
@@ -1664,10 +1666,14 @@ void zd_kick(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)
     if (ch != 1 || qwc) lone.at = 0;
     send(ch, madr, qwc);
     if ((chcr >> 2 & 3) != 1) { lone.at = 0; return; }
+    uint32_t back = 0;                                   /* and there the list goes on */
+    run_end = 0;
     uint32_t asked = 0;                                  /* the list is asked for this far ahead of what is read */
     for (int guard = 0; guard < 200000; guard++) {
+        if (run_end && tadr == run_end) { tadr = back; run_end = 0; }
         const uint32_t *w = qmem(tadr);
         if (!w) return;
+        if (w[0] == ZOE_ELSEWHERE) { back = tadr + 16; tadr = w[1]; run_end = tadr + w[2] * SPRITE; lone.at = 0; continue; }
         if (asked - tadr > 320) asked = tadr + 32;
         for (; asked - tadr < 288; asked += 32) __builtin_prefetch((const char *)w + (asked - tadr));
         if (w[0] == ZOE_SHORT || (w[0] == 0x10000012 && w[3] == 0x6C060000 && ch == 1 && !m && (chcr & 0x40))) {

@@ -16,5 +16,11 @@ void zoe_ref_tick(void) __attribute__((weak));
 /* zoe_effects.c: a sprite's packet and the first word of its short form: word 1 is where the corners are, 8-23 the matrix, the rest is as in the packet before */
 enum { ZOE_SPRITE = 0x150 };
 #define ZOE_SHORT 0x10A50012u
+/* A tag of our own: word 2 packets of ZOE_SPRITE bytes each lie at word 1, then the list goes on behind it. Such places are no memory of the game's */
+#define ZOE_ELSEWHERE 0x10A60000u
+enum { ZOE_EXTRA = 0x0A000000, ZOE_EXTRA_SIZE = 3 * 900 * ZOE_SPRITE };
+extern uint8_t *zoe_extra;
+int zoe_effects_ahead(struct R5900Ctx *c);                      /* zoe_effects.c: before the first list of a pass; 1: there is something to do for the fourth core */
+void zoe_effects_mate(void);                             /* and this is it */
 extern int zoe_short_sprites;
 #endif

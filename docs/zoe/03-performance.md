@@ -357,3 +357,8 @@ First level, passes 3000-3500, GPU at 222 MHz; `--draw 3` measures it alone.
 - Each of the 1,560 draws of a pass was handed to core 2 with all that describes it, 240 bytes, most of it as in the draw before. Now core 2 keeps the last one and gets the 16-byte parts that differ, 3.7
   of 15. 1,058 to 797 KB a pass; core 2 18.75 to 18.42 ms, core 1 waits 0.3 instead of 0.9 ms for room, and spends most of that on the comparison. Checked with a sum of all of it on both sides: 1.4
   million draws, none wrong. That core 1 asks for core 2's progress less often gained nothing and is not in
+- Up to 560 single sprites of fire, smoke and dust in a pass, 336 bytes of packet each. Now the fourth core makes the packets of all the lists of the pass before, from the first walk on, in a place of
+  our own; the game's thread writes one tag that says where they are and how many. It is a tag no PS2 knows, the reader of the lists is ours. The fourth core writes nothing of the game's: what a particle
+  notes about itself is noted when its list is used, so a wrong guess leaves no trace, and of a list that is half done the first half is used. Each packet was made again at the moment of use on the PC:
+  83,000, none differs by a byte. Core 0 20.41 to 18.93 ms, core 1 20.5 to 19.5
+- The first try gave the same pictures and did nothing at all: two lists are drawn before the first walk, and the note of the last pass was gone by then. A test has to say how often the new way was taken

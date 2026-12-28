@@ -21,11 +21,9 @@ static inline void pw(uint8_t *p, int o, uint32_t v) { memcpy(p + o, &v, 4); }
 static inline void pd(uint8_t *p, int o, uint32_t lo, uint32_t hi) { pw(p, o, lo); pw(p, o + 4, hi); }
 static inline void pf(uint8_t *p, int o, float v) { memcpy(p + o, &v, 4); }
 
-HLE_FN(zoeMaterial)
+uint32_t zoe_material(R5900Ctx *c, const uint8_t *m, uint8_t *o);
+uint32_t zoe_material(R5900Ctx *c, const uint8_t *m, uint8_t *o)      /* the packet for m to o; its length in quadwords */
 {
-    const uint8_t *m = at((uint32_t)c->r[4].d[0]);
-    HLE_CALL(zoeSprBuffer)(c);
-    uint8_t *o = at((uint32_t)c->r[2].d[0]);
     uint32_t count = w(m, 140), n = count > 47 ? 48 : count, flags = h(m, 2), prim = w(m, 128), extra = h(m, 164);
 
     memcpy(o, at(CONST_A), 16);
@@ -127,6 +125,12 @@ HLE_FN(zoeMaterial)
         done += n;
         if (done < count) RC_BACKEDGE_AT(c, 0x00459E10u);
     }
-    c->r[4].d[0] = quads;
+    return quads;
+}
+HLE_FN(zoeMaterial)
+{
+    const uint8_t *m = at((uint32_t)c->r[4].d[0]);
+    HLE_CALL(zoeSprBuffer)(c);
+    c->r[4].d[0] = zoe_material(c, m, at((uint32_t)c->r[2].d[0]));
     HLE_CALL(zoeSprFlush)(c);
 }

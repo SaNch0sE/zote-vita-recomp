@@ -835,7 +835,7 @@ static void key_now(struct Key *k, const R5900Ctx *c)
     memcpy(k->vf, &c->vu0.vf[16], 128); memcpy(k->scale, hle_spr + 0x100, 8); k->far = V.far; k->camera = gw(CAMERA); memcpy(k->eye, at(k->camera) + 288, 16);
     k->before = drawn.before; k->lamps = lamps_new;
 }
-static void mate_early(void) { for (uint32_t i = 0; i < nearly; i++) take((int)early[i].mate, &early[i], ~0u); __atomic_store_n(&mate_busy, 0, __ATOMIC_RELEASE); }
+static void mate_early(void) { for (uint32_t i = 0; i < nearly; i++) take((int)early[i].mate, &early[i], ~0u); zoe_effects_mate(); __atomic_store_n(&mate_busy, 0, __ATOMIC_RELEASE); }
 int zoe_mate_run(void (*fn)(void)) __attribute__((weak));      /* the Vita's: starts it on core 3; 0: there is none */
 
 static int own_matrices(uint32_t t, const uint8_t *now)  /* of the parts with HAS_NONE; 0: a link has changed */
@@ -884,7 +884,7 @@ static void ahead(R5900Ctx *c)                           /* in the first walk of
         job->mate = 2 + nearly++; job->ok = 1;
         ready(&execs[job->mate], job, c);
     }
-    if (!nearly) return;
+    if (!zoe_effects_ahead(c) && !nearly) return;
     mate_busy = 1;
     __sync_synchronize();
     if (!zoe_mate_run) mate_early();                     /* the PC's: all of it */
