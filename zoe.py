@@ -20,8 +20,8 @@ import subprocess
 import sys
 import zipfile
 
-VERSION = "0.1.0"
-SHOWN = "00.10"                                          # the same as the console wants it
+VERSION = "1.0.0"
+SHOWN = "01.00"                                          # the same as the console wants it
 PACK, TITLE_ID, TITLE = "SLES-50111_v1.00", "ZOEV00001", "Zone of the Enders"
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, "tree", "src")
