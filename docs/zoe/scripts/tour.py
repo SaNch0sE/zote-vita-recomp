@@ -92,6 +92,8 @@ def look(out, place):
     if not any("end of run: exit code 0" in l for l in L):
         bad.append("did not reach its end")
     bad += [l.strip()[:120] for l in L if re.search(r"FATAL|DEADLOCK|not implemented", l)][:2]
+    if halves := sum("a movie's halves at pass" in l for l in L):       # only the Vita's log has these
+        bad.append("half of a movie missing in %d frames or more" % halves)
     S = [s for s in spans(L, n) if s[2] not in ("init", "title", "-")]
     want = place.split("-")[-1]
     want = {"ca": "ca1", "cb": "cb1", "tc": "tc1", "ta": "ta2", "tb": "tb1"}.get(want, want)

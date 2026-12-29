@@ -27,6 +27,8 @@ def test_what_is_wrong(tmp_path):
     assert "did not reach its end" in tour.look(run(tmp_path, "a", end=""), "fa2")[0]
     assert "1 of 1 pictures black" in tour.look(run(tmp_path, "b", light=0), "fa2")[0]
     assert tour.look(str(tmp_path), "ta1")[0] == ["no log"]
+    half = "zd_gxm: a movie's halves at pass 3: drawn 1 of 3\n" * 2 + END
+    assert tour.look(run(tmp_path, "c", end=half), "fa2")[0] == ["half of a movie missing in 2 frames or more"]
 
 
 def test_marks_tell_a_change(tmp_path):

@@ -501,7 +501,7 @@ static void image(const uint8_t *p, uint32_t n)
         uint32_t w[4] = {0};
         if (tx.w == 16 && tx.h == 16 && n == 1024 && tx.psm == P32) memcpy(w, p, 16);
         if (w[0] == ZOE_MOVIE_STAMP && w[3] == ~w[1]) {
-            if (!tx.x0 && !tx.y0) zd_be_picture(at = tx.bp, w[1], w[2] % ZOE_MOVIE_ROWS * 16);
+            if (!tx.x0 && !tx.y0) { zd_be_picture(at = tx.bp, w[1], w[2] % ZOE_MOVIE_ROWS * 16); zd_uploads++; }       /* counted: both halves go to one place */
             tx.on = 0;
             return;
         }
