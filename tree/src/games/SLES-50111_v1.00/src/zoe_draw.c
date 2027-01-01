@@ -869,9 +869,10 @@ static int kind_of(uint32_t prog)
     return -1;
 }
 /* Most come in pairs: the second one clips, and leaves out what shows its back where a batch says so. The game takes one or the other for the same list, by where the thing
- * is in the picture; in all else they are the same, so a kept model serves both, and these two are looked at when it is drawn. */
+ * is in the picture; in all else they are the same, so a kept model serves both, and these two are looked at when it is drawn. So is the point light, which 2d6 and 30e have
+ * and 24f and 27b do not: nothing in the list says which of them it will be. */
 static int clips(uint32_t prog) { return prog == 0x0a5 || prog == 0x106 || prog == 0x27b || prog == 0x30e || prog == 0x3db; }
-static uint32_t family(uint32_t prog) { const int k = kind_of(prog); return k < 0 ? prog : 0x800u + (uint32_t)k; }
+static uint32_t family(uint32_t prog) { const int k = kind_of(prog); return k < 0 ? prog : 0x800u + (uint32_t)(k == ZD_TINT_POINT ? ZD_TINT : k); }
 static float fix(uint32_t v, float s) { return (float)(int32_t)v / s; }
 static int16_t s16(float v) { return (int16_t)(v < -32768 ? -32768 : v > 32767 ? 32767 : lrintf(v)); }
 
@@ -1688,12 +1689,13 @@ static void replay(const Model *m)
     coming(m);
     ZdDraw d;
     memset(&d, 0, sizeof d);
-    const int clip = clips(main_prog);
+    const int clip = clips(main_prog), tint = kind_of(main_prog);
     d.fixed = 1; d.k = &K; d.to_clip = (uint8_t)clip;
     for (const Group *g = groups + m->first; g < groups + m->first + m->n; g++) {
         for (uint32_t i = 0; i < sizeof *g; i += 32) __builtin_prefetch((const char *)(g + 2) + i);      /* the Vita fetches nothing ahead by itself */
         memcpy(d.hdr, g->mat ? (const void *)(hle_ram + g->mat) : g->hdr, sizeof g->hdr);
-        d.kind = g->kind; d.base = g->base; d.bones = g->bones; memcpy(d.bone, g->bone, 2); d.fixed4 = g->fixed4; d.cull = g->one_side && clip; d.lines = g->lines; d.flat = g->flat; memcpy(d.uv_to, g->uv_to, sizeof d.uv_to);
+        d.kind = g->kind; d.base = g->base; d.bones = g->bones; memcpy(d.bone, g->bone, 2);
+        if (g->base == ZD_TINT || g->base == ZD_TINT_POINT) { d.base = (uint8_t)tint; if (g->kind == g->base) d.kind = (uint8_t)tint; } d.fixed4 = g->fixed4; d.cull = g->one_side && clip; d.lines = g->lines; d.flat = g->flat; memcpy(d.uv_to, g->uv_to, sizeof d.uv_to);
         d.nverts = g->nverts; d.nidx = g->nidx;
         while (nk < g->nk) set_const(&consts[m->con + nk++]);
         for (int r = g->prim >> 9 & 1; r < NKEPT; r += 2) if (g->own >> r & 1) gr[KEPT[r]] = g->r[r / 2];
