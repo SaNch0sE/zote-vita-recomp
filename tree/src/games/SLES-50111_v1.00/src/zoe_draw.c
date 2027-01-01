@@ -94,7 +94,7 @@ typedef struct { uint32_t done, ahead, h, h_ahead; uint8_t same, split; uint32_t
 typedef struct { const uint8_t *p; uint32_t n; Check c; } Sent;
 static struct { uint32_t (*of)(const void *); const void *what; Check *c; } jobs[2][8192];
 static uint32_t njobs[2], njobs_out[2];                 /* out: as far as other threads may read them while they are written */
-static int recording;
+static int recording, preparing;                         /* preparing: for later (zoe_prepare.h). Nothing is drawn, and nothing but what is put back changes */
 static volatile uint32_t frame_no = 1;
 static volatile int ahead_busy, ahead_stop, helping;
 static uint32_t hash_part(const void *p, uint32_t n, uint32_t which, uint32_t start)      /* the 64 bytes at every address whose bits 6 and 7 are `which` */
@@ -712,6 +712,7 @@ static int state(ZdDraw *d, uint32_t prim)               /* 0: not to be drawn *
     d->tex0 = gr[6 + cx]; d->clamp = gr[8 + cx]; d->tex1 = gr[0x14 + cx]; d->alpha = gr[0x42 + cx]; d->test = gr[0x47 + cx];
     d->frame = gr[0x4C + cx]; d->zbuf = gr[0x4E + cx]; d->scissor = gr[0x40 + cx]; d->xyoffset = gr[0x18 + cx];
     d->texa = gr[0x3B]; d->fogcol = gr[0x3D]; d->colclamp = gr[0x46]; d->pabe = gr[0x49]; d->fba = gr[0x4A + cx];
+    if (preparing) { d->zbuf &= ~(1ull << 32); return 1; }       /* supposed to write its depth */
     if (holding && !is_picture(d->frame)) held_out();
     return aside || !is_picture(d->frame) ? elsewhere(d) : 1;
 }
@@ -747,12 +748,15 @@ static void gs_vertex(uint32_t x, uint32_t y, uint32_t z, int kick)
     default: pv.n = 0;
     }
 }
+static const uint8_t KEPT[8] = {6, 7, 8, 9, 0x42, 0x43, 0x47, 0x48};         /* TEX0, CLAMP, ALPHA, TEST, of both contexts */
+static void rec_bad(void);
 static void rec_reg(uint32_t r);
 static void shelves(void);
 static void tail_put(void);
 static int models_full;
 static void gsreg(uint32_t r, uint64_t v)
 {
+    if (preparing && !memchr(KEPT, (int)r, sizeof KEPT)) { rec_bad(); return; }
     if (recording) rec_reg(r & 0xFF);
     if (r == 0x4C && (v & 0x1FF) != shown && is_picture(v)) { shown = v & 0x1FF; aside = 0; if (zd_be_flip) zd_be_flip(); shelves(); ahead_begin(); }       /* the other one: a new frame */
     float *uv = pv.cur.uv;
@@ -857,6 +861,7 @@ static void rec_reads(uint32_t at, uint32_t n);
 static void rec_bad(void);
 static void rec_unpack(uint32_t a, uint32_t num, uint32_t whole, int m, const uint8_t *s);
 static void rec_mask(void);
+static uint32_t prepare_as(uint32_t colours);
 static int kind_of(uint32_t prog)
 {
     switch (prog) {
@@ -957,8 +962,9 @@ static void bench(const Q *v, uint32_t type, uint32_t n, uint32_t at)
 static void batch(uint32_t top, int bones, uint32_t b0, uint32_t b1, int morph)
 {
     zd_at = ZD_AT_BATCH;
-    int kind = kind_of(main_prog);
     uint32_t n = vum[top + 2].w[0] & 0x7FFF, at = top + 0xF0 + vum[top + 2].w[1];
+    if (preparing) main_prog = prepare_as(at + 3 * n);
+    int kind = kind_of(main_prog);
     if (kind < 0) { if (!zd_stats.unknown++) LOG("zoe_draw: unknown VU1 program %03x\n", main_prog); return; }
     if (recording) { rec_reads(top, 3); rec_reads(top + 4, 1); rec_reads(at, 3 * n); if (vum[top + 2].w[1]) rec_reads(top + 0xF0, state_packet(top, 0)); if (morph) rec_bad(); }
     const Q *tag = packets(top);
@@ -1068,6 +1074,7 @@ static void start(uint32_t pc, int cont)
 {
     uint32_t top = vif.tops;
     if (pc || cont) tail_put();
+    if (preparing && !cont && pc < 0x517) { rec_bad(); return; }
     vif.dbf ^= 1;
     vif.tops = vif.base + (vif.dbf ? vif.ofst : 0);
     if (cont) { if (skip) skip--; else batch(top, 0, 0, 0, 0); return; }
@@ -1107,7 +1114,7 @@ static void start(uint32_t pc, int cont)
     case 0x6a6: again(top, ZD_ENV_NORMAL); break;
     case 0x6e8: again(top, ZD_BEND); break;
     case 0x72b: again(top, ZD_BEND_EDGE); break;
-    default: if (!zd_stats.unknown++) LOG("zoe_draw: unknown VU1 start %03x\n", pc); return;
+    default: if (preparing) rec_bad(); else if (!zd_stats.unknown++) LOG("zoe_draw: unknown VU1 start %03x\n", pc); return;
     }
     skip = 2;
 }
@@ -1233,6 +1240,7 @@ static void vif_words(const uint32_t *p, uint32_t n)
         if (!*p) { p++; n--; continue; }                 /* a third of the words are NOPs */
         uint32_t w = *p++, l = length(w), cmd = w >> 24 & 0x7F;
         n--;
+        if (preparing && (cmd == 0x50 || cmd == 0x51)) { rec_bad(); return; }
         if (l && (l > n || cmd == 0x50 || cmd == 0x51)) { part.need = l; part.have = 0; part.code = w; part.direct = cmd == 0x50 || cmd == 0x51; continue; }
         if (w & 0x7F000000) command(w, p);
         p += l; n -= l;
@@ -1261,6 +1269,7 @@ typedef struct { uint32_t a, at, n; } Const;             /* n quadwords from the
 typedef struct {                                         /* what every replay reads comes first: three cache lines */
     uint32_t a, family, len, h, first, n, since;         /* since: the frame it was written down in */
     uint8_t state, tries, dbf, cl, wl, skip, wrote[2];   /* state: 1 kept, 2 not possible with these contents. wrote: which of head */
+    uint8_t guess;                                       /* prepared, and not drawn yet */
     uint8_t mask_set, regs_set, shiny;                   /* shiny: its groups are in the order of shiny(), right only while it is not see-through */
     uint32_t con, ncon, mask;
     uint32_t tex[2];                                     /* where TEX0 of both contexts is at its end, if that is read anew; else 0 */
@@ -1279,14 +1288,13 @@ static Const consts[NCON];
 /* What is kept stands on eight shelves, filled one after the other. A model that has changed, or is gone, leaves what it had where it is. Forgetting everything when a table was
  * full took two frames of 66 and 110 ms, with 330 models to be written down anew, and came nine times in an hour of play. So the shelf after the one that is being filled is always
  * emptied in time: what is still in use on it is written down again, one model a frame, and what is left when nothing on it was used for SAFE frames goes */
-enum { SAFE = 4, LONG_AGO = 250, OF_ONE = NMODEL / ZD_SHELVES, GROUPS = NGROUP / ZD_SHELVES, REFS = NREF / ZD_SHELVES, CONSTS = NCON / ZD_SHELVES };
+enum { SAFE = 4, LONG_AGO = 3000, OF_ONE = NMODEL / ZD_SHELVES, GROUPS = NGROUP / ZD_SHELVES, REFS = NREF / ZD_SHELVES, CONSTS = NCON / ZD_SHELVES };
 static struct { uint32_t models, groups, refs, consts, used; } shelf[ZD_SHELVES];       /* used: the frame in which something on it was, last */
 static uint32_t filling, emptied = ZD_SHELVES, moved_in; /* emptied: the shelf being emptied, or ZD_SHELVES */
 static uint8_t stands[NMODEL];                           /* 1 + a model's shelf, 0: the place is free */
 static uint16_t first_of[NMODEL], next_of[NMODEL], places_free[NMODEL];      /* by address: 1 + a model, and the one after it */
-static uint32_t nfree, models_ready;
+static uint32_t nfree, models_ready, waiting;            /* waiting: groups of models that are prepared and not drawn yet */
 int zd_no_models;
-static const uint8_t KEPT[NKEPT] = {6, 7, 8, 9, 0x42, 0x43, 0x47, 0x48};     /* TEX0, CLAMP, ALPHA, TEST, of both contexts */
 static struct {
     int bad;                                             /* why it cannot be kept */
     uint32_t serial, tops, dbf, nb, nv, ni, last_v, mem[1024], src[1024], reg[256];      /* src: where in the game's memory it came from, 0: elsewhere */
@@ -1312,6 +1320,14 @@ static void rec_reg(uint32_t r)
     if (holding && !memchr(KEPT, (int)r, NKEPT)) held_out();       /* it cannot be kept, and this may be about where the next ones are drawn */
 }
 static void rec_from(uint32_t at) { rec.from = recording && rec.mem[at & 1023] == rec.serial ? rec.src[at & 1023] : 0; }      /* the next register comes from there */
+/* With which kind of program will it be drawn? Those with a colour for each vertex come with them, and those lit from the normal never do: so in all 586,000 batches looked at */
+static uint32_t prepare_as(uint32_t colours)
+{
+    const int own = colours < 1024 && rec.mem[colours] == rec.serial;
+    if (!rec.nv) return own ? 0x24f : 0x017;
+    if (!own && main_prog == 0x24f) rec_bad();
+    return main_prog;
+}
 static uint32_t material(uint32_t top)                   /* where the first two constants of a batch came from, if together */
 {
     uint32_t a = rec.src[top & 1023];
@@ -1373,6 +1389,7 @@ static void held_out(void)
     static ZdConst now;
     const uint8_t was_at = zd_at;
     uint32_t c = 0;
+    if (preparing) return;
     holding = 0;
     if (!rec.nb) return;
     now = K;
@@ -1479,12 +1496,14 @@ static int covers(const ZdDraw *d)                       /* but for the model's 
     if ((d->alpha & 0xFF) != 0x44) return 0;             /* (colour - picture) * alpha + picture */
     if (!(d->prim & 0x10) || !(d->tex0 >> 34 & 1)) return 1;                                      /* no texture, or its alpha is not used */
     if (psm != 0x13 && psm != 0x14) return 0;
+    if (preparing) return 1;                             /* supposed to be solid: fits() looks at it */
     n = zd_palette(d->tex0, c);
     const uint32_t least = (d->test & 15) == 11 ? d->test >> 4 & 255 : 0;        /* drawn only if at least so much */
     for (uint32_t i = 0; i < n; i++) if (c[i] >> 24 != 128 && c[i] >> 24 != 127 && (c[i] >> 24 || !least)) return 0;
     return n != 0;
 }
 static int second_pass(uint32_t b) { return rec.d[b].kind == ZD_ENV_POS || rec.d[b].kind == ZD_ENV_NORMAL; }
+static int fits(const Model *m);
 static int shiny(uint16_t *order)                        /* 1: the batches may be drawn in this order */
 {
     static uint8_t is[RB];
@@ -1516,7 +1535,8 @@ static void empty(uint32_t k, int wait)
         uint16_t *p = &first_of[number_of(models[i].a, models[i].family)];
         while (*p != 1 + i) p = &next_of[*p - 1];
         *p = next_of[i];
-        models[i].a = 0; stands[i] = 0; places_free[nfree++] = (uint16_t)i;
+        if (models[i].guess) waiting -= models[i].n;
+        models[i].guess = 0; models[i].a = 0; stands[i] = 0; places_free[nfree++] = (uint16_t)i;
         shelf[k].models--;
     }
     memset(&shelf[k], 0, sizeof shelf[k]);
@@ -1558,6 +1578,7 @@ static void rec_end(Model *m)
 {
     static uint16_t in[RB], first[RB];                   /* a batch's group, a group's first batch */
     recording = 0;
+    zd_stats.new_batches += rec.nb;
     for (int r = 0; r < 256 && !rec.bad; r++) if (rec.reg[r] == rec.serial && !memchr(KEPT, r, NKEPT)) rec.bad = 5;
     if (vif.mode || part.need) rec.bad = 4;
     m->state = 2;
@@ -1786,10 +1807,14 @@ static Model *model(uint32_t a, int *draw)               /* the called list at a
         uint32_t f = frame_no;
         if (m->c.done + 1 == f && m->state == 1 && !due(m, f)) { job(f, &m->c, contents, m); m->c.done = f; zd_stats.trusted++; }     /* c.h is still its h */
         if (m->shiny && K.m[0x39][3] != 128) return NULL;
-        if (check(&m->c, contents, m) == m->h) {
+        const int guess = m->guess, same = check(&m->c, contents, m) == m->h;
+        if (guess) { m->guess = 0; waiting -= m->n; m->since = frame_no; }
+        if (guess && same && !fits(m)) zd_stats.misfit++;
+        else if (same) {
+            zd_stats.used += guess != 0;
             if (stands[i - 1] != 1 + emptied || moved_in == f) { *draw = m->state == 1; return *draw ? m : NULL; }
             moved_in = f; zd_stats.moved++;              /* it is written down again, on another shelf */
-        } else m->tries++;
+        } else if (!guess) m->tries++;
     }
     m->state = 0;
     m->since = frame_no;
@@ -1810,6 +1835,7 @@ static void send(int ch, uint32_t a, uint32_t n)
 /* Smoke is sent as single sprites, up to 240 one behind the other: 0x150 bytes each, the same ten commands, and their corners somewhere
  * else. Where all but the matrix and the corners are the same as in the one before (and word 7, a number no program reads; 24 and 25, which this one does not), they go to the back end together. The first and
  * the last two are read as everything else is: they leave the VU's memory and the registers as all of them would. */
+#include "zoe_prepare.h"
 enum { SPRITE = ZOE_SPRITE };
 static uint32_t sprite_at;                               /* the one read last */
 static uint32_t run_end;                                 /* packets that lie elsewhere (ZOE_ELSEWHERE): there they end */
@@ -2124,7 +2150,7 @@ static uint32_t mesh(uint32_t a, const uint32_t *w)      /* where the list goes 
 static void kick(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr);
 void zd_kick(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)
 {
-    static uint32_t half;
+    static uint32_t half, prepared_in;
     const uint32_t frame = zd_be_frame ? zd_be_frame() : (uint32_t)hle_mainloop_iters, h = (chcr >> 2 & 3 ? tadr : madr) >> 20 & 31;
     const int stays = h == 0x1E || h == 0x1F;            /* a list of a frame: what it says and points to is not written again before the next but one */
     if (ch != 1 || qwc || !stays || (chcr >> 2 & 3) != 1 || h != half || frame != mesh_frame) mesh_leave();
@@ -2134,7 +2160,13 @@ void zd_kick(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)
     kick(ch, chcr, madr, qwc, tadr);
     tail_put();
     if (!stays) { mesh_leave(); mesh_forget(); }
+    if (zd_prepare_here && frame_no != prepared_in) {    /* no other threads: as much as the Vita may come to in a frame */
+        prepared_in = frame_no;
+        zd_find_lists(512 << 10);
+        for (int left = zd_prepare_here, n; left > 0 && (n = zd_prepare()) > 0;) left -= n;
+    }
 }
+
 static void kick(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t tadr)
 {
     uint32_t ret[2];

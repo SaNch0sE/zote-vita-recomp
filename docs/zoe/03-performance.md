@@ -385,6 +385,18 @@ New models are compared in full for 8 frames, not 64: of 5,912 changes counted
 in 1.9 million looks one came later than the first frame. Falling building as
 played: 47.4 to 48.2-48.8 pictures a second, 62 of 64 drawn instead of 60.
 
+## Models written down ahead (2027-01-02)
+
+- Where an encounter begins, hundreds of lists are new in one frame, and writing them down took up to 50 ms. Nearly all have lain in the game's memory for seconds. Now core 3 (2 without the plugin) looks
+  through that memory for what begins like a model's list, and core 1 writes them down while it waits for the next list (`zoe_prepare.h`). Nothing is taken on trust: the contents are compared when it is drawn
+  for the first time, like those of any kept model, and what had to be supposed (solid palettes, depth written) is looked at then
+- Factory 1 (`fa2`), the same game twice (`--snd 2`), passes 2300-5800: pass 3462 50.7 to 24.7 ms, 5567 58.5 to 29.6, 2464 57.6 to 26.2. Town 2 with real sound: the first encounter 35, 32, 33 to 32, 26 ms; what is
+  left there are textures and uploads. The first frame of a place is not helped, the data is too new
+- The search costs all cores 4 % while it runs at 512 KB a frame: it goes through a 2 MB cache that all share. So only for 250 frames after the game has loaded more than 200 KB, which voices do not reach; else
+  32 KB a frame, which cannot be measured
+- PC: `--prepare N` batches a frame (40 by default), 0 for none; `--new N`: a line for each pass with more batches than that written down when drawn. Vita: `--prepare 0`, `--find KB`; the last two numbers of an
+  `EACH` line are those batches and core 1's time for what was prepared
+
 ## All places (2026-12-28)
 Each of the 32 places of `scripts/tour.py` for 50 seconds of play by the robot (its story scenes, `s-`: 94), on the Vita at 444 MHz with sound, 16:9 and
 the effects that read the picture. No crash, and all together **49.9 pictures a second at full speed**, 1.2 % of the passes over 25 ms. The robot flies, shoots and

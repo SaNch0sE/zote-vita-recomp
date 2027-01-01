@@ -34,6 +34,7 @@ static uint32_t disc;                                    /* its status block */
 static uint32_t game_gp;
 static int disc_alarm = -1, disc_stop;
 static struct { uint32_t reads, callbacks, stops, late; uint64_t bytes; } stat;
+volatile uint32_t zoe_files_read;
 
 HLE_FN(sceSifGetSreg) { RET(ARG(0) == 8 ? 1u << CID_JSIFMAN | 1u << CID_SOUND | 1u << CID_DISC : 0); }
 
@@ -114,7 +115,7 @@ static void disc_piece(R5900Ctx *c)
         memcpy(p + n / SECTOR * SECTOR, last, n % SECTOR);
     }
 there:
-    stat.bytes += n;
+    stat.bytes += n; zoe_files_read += n;
     if ((int32_t)limit > 0) sw_(disc + D_LIMIT, limit - n);
     sw_(disc + D_LSN, lsn + (n + SECTOR - 1) / SECTOR);
     sw_(disc + D_DST, dst + n);

@@ -1853,6 +1853,8 @@ static SceUID ck_sema, ck_thread;
 static int ck_on = 1;                                     /* --ahead 2: without the game's thread */
 void zd_be_yield(void) { sceKernelDelayThread(50); }
 void zd_be_check(void) { if (ck_thread > 0) sceKernelSignalSema(ck_sema, 1); else zd_check_none(); }
+static int find_kb = 512;                                /* --find: so much of the game's memory in a frame */
+static unsigned us_prepared;
 static int check_thread(SceSize n, void *a)             /* core 2, or the fourth: models and textures looked at ahead of the drawing */
 {
     (void)n; (void)a;
@@ -1860,6 +1862,7 @@ static int check_thread(SceSize n, void *a)             /* core 2, or the fourth
         sceKernelWaitSema(ck_sema, 1, NULL);
         if (quit) { zd_check_none(); return 0; }
         zd_check_ahead();
+        zd_find_lists((uint32_t)find_kb << 10);          /* in the frame's memory lists are found that core 1 may write down when it has nothing else to do */
     }
 }
 static int only_gpu;                                     /* --draw 3: the GPU's time by itself */
@@ -1926,7 +1929,13 @@ static int draw_thread(SceSize n, void *a)
             zd_at = ZD_AT_WAIT;
             while (q_out == q_in && !quit) {
                 __atomic_store_n(&asleep, 1, __ATOMIC_SEQ_CST);
-                if (q_out == q_in && !quit) sceKernelWaitSema(q_sema, 1, NULL);
+                if (q_out != q_in || quit) break;
+                SceUInt soon = 500;
+                if (!zd_prepare_waits()) { sceKernelWaitSema(q_sema, 1, NULL); continue; }
+                if (sceKernelWaitSema(q_sema, 1, &soon) >= 0 || q_out != q_in) continue;       /* the next list of this frame */
+                SceUInt64 from = sceKernelGetProcessTimeWide();
+                while (q_out == q_in && !quit && zd_prepare()) { }
+                us_prepared += (unsigned)(sceKernelGetProcessTimeWide() - from);
             }
             __atomic_store_n(&asleep, 0, __ATOMIC_SEQ_CST);
             zd_at = ZD_AT_LISTS;
@@ -2055,6 +2064,7 @@ static void report(void)
     LOG("DRAW   per frame: batches %u, vertices %u; models %u in %u groups; sprites in runs %u; so far recorded %u (%u with a changing texture), refused %u, moved %u, all forgotten %u times, %u KB\n", (zd_stats.batches - zb) / f, (zd_stats.verts - zv) / f,
         (zd_stats.models - zm) / f, (zd_stats.groups - zg) / f, (zd_stats.sprites - zr) / f, zd_stats.recorded, zd_stats.moving, zd_stats.refused, zd_stats.moved, zd_stats.forgot, kept_all >> 10);
     zm = zd_stats.models; zg = zd_stats.groups; zr = zd_stats.sprites;
+    LOG("DRAW   models written down ahead %u, in %u batches and %.0f ms; used %u, not as supposed %u; batches written down when drawn %u\n", zd_stats.prepared, zd_stats.prepared_batches, (double)us_prepared / 1000., zd_stats.used, zd_stats.misfit, zd_stats.new_batches);
     static unsigned h0;
     static unsigned uz;
     static unsigned ez, r0, tl, aw;
@@ -2118,22 +2128,24 @@ int zoe_ref_arg(int argc, char **argv, int *i)
     if (!strcmp(argv[*i], "--shiny")) { zd_no_shiny = !atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--sent")) { zd_no_sent = !atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--models")) { zd_no_models = !atoi(argv[++*i]); return 1; }
+    if (!strcmp(argv[*i], "--prepare")) { zd_prepare_on = atoi(argv[++*i]); return 1; }      /* 0: models are written down when they are drawn for the first time */
+    if (!strcmp(argv[*i], "--find")) { find_kb = atoi(argv[++*i]); return 1; }
     if (!strcmp(argv[*i], "--shots")) { zd_gxm_shots(argv[++*i]); return 1; }
     return 0;
 }
 /* --each A-B: one line for each of these passes, us: the pass, core 0 held up by core 1, core 1 and core 2 busy, core 1 waiting for the GPU and for core 2;
  * then draws, batches, models drawn, models recorded, contents checked by core 1, new textures and their time, core 0's
- * running time by the system's count, and how often it was taken off by interrupts and by other threads. Core 1 is up to a frame behind */
+ * running time by the system's count, and how often it was taken off by interrupts and by other threads; batches written down, and core 1's time for models prepared. Core 1 is up to a frame behind */
 static void each_pass(void)
 {
-    enum { N = 15 };
+    enum { N = 17 };
     static unsigned was[N], last;
     if (hle_mainloop_iters < each_from || hle_mainloop_iters > each_to) return;
     GxvStats g;
     gxv_stats(&g);
     SceKernelThreadInfo ti = {.size = sizeof ti};
     sceKernelGetThreadInfo(sceKernelGetThreadId(), &ti);
-    unsigned now = us_now(), v[N] = {us_held, S.us_busy + (zd_at == ZD_AT_WAIT ? 0 : now - (unsigned)busy_from), tl2.us_busy + wk2.us_busy, (unsigned)g.us_wait, S.us_tail, tl2.draws, zd_stats.batches, zd_stats.models, zd_stats.recorded, zd_stats.self, S.tex_new, S.us_tex, (unsigned)ti.runClocks, (unsigned)ti.intrPreemptCount, (unsigned)ti.threadPreemptCount};
+    unsigned now = us_now(), v[N] = {us_held, S.us_busy + (zd_at == ZD_AT_WAIT || zd_preparing ? 0 : now - (unsigned)busy_from), tl2.us_busy + wk2.us_busy, (unsigned)g.us_wait, S.us_tail, tl2.draws, zd_stats.batches, zd_stats.models, zd_stats.recorded, zd_stats.self, S.tex_new, S.us_tex, (unsigned)ti.runClocks, (unsigned)ti.intrPreemptCount, (unsigned)ti.threadPreemptCount, zd_stats.new_batches, us_prepared};
     if (last) {
         char b[200];
         unsigned at = 0;
@@ -2141,9 +2153,9 @@ static void each_pass(void)
         LOG("EACH %u %u%s\n", (unsigned)hle_mainloop_iters, now - last, b);
     }
     if (with_sampler) {                                  /* and what core 1 did in all of them */
-        static unsigned at0[ZD_AT_N];
-        if (hle_mainloop_iters == each_from) memcpy(at0, at_n, sizeof at0);
-        if (hle_mainloop_iters == each_to) for (int i = 0; i < ZD_AT_N; i++) LOG("EACHAT %s %u\n", AT_NAME[i], at_n[i] - at0[i]);
+        static unsigned at0[ZD_AT_N], at20[ZD_AT_N];
+        if (hle_mainloop_iters == each_from) { memcpy(at0, at_n, sizeof at0); memcpy(at20, at2_n, sizeof at20); }
+        if (hle_mainloop_iters == each_to) for (int i = 0; i < ZD_AT_N; i++) LOG("EACHAT %s %u %u\n", AT_NAME[i], at_n[i] - at0[i], at2_n[i] - at20[i]);
     }
     memcpy(was, v, sizeof was);
     last = us_now();
