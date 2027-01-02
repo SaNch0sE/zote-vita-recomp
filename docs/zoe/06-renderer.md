@@ -55,6 +55,9 @@ Three layers, so that each can be checked against the one before:
 - Invisible enemies (`ZD_BEND`, Town 3 with story 26 and the scene of Factory 2) show the picture behind them, moved by their normals. At the end of a frame the game copies the whole picture to block 0x3800, and the
   next frame's enemies are drawn with that. Copied pixel by pixel in the GS's memory it took core 1 up to 200 ms, for a picture that never was there. Now the GPU copies it (`grab_now()`), into a
   texture of 480x272: the frame's scene is split, as for the small picture, so the depth has to be kept, which is decided a frame before. If the game leaves a picture out, the copy before is used
+- The virus (from Factory 2 on) is a black sheet over the picture with a write mask, FRAME's FBMSK, that grows from 010101 to E0E0E0: only the lower bits of each colour are cleared, for 59 frames, again and again.
+  Written whole it was a black screen. The GPU has no such mask, and the shader compiler on the console does not know `FRAGCOLOR`, so the frame's scene is split and each pixel reads itself from the
+  frame's own memory (`bits_now()`)
 - `ZD_BEND_EDGE` is not drawn; it never came
 
 ## Shiny metal

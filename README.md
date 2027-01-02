@@ -10,8 +10,8 @@ to code for the Vita ahead of time, so there is no emulator.
 
 ## State of the port
 
-The game can be played, with sound, saves and movies. An automatic test player has been through every area without a crash, but
-**nobody has finished the game on a Vita yet**.
+The game can be played from start to end, with sound, saves and movies: a player has finished it, without a crash.
+An automatic test player goes through every area before each release.
 
 | | |
 | --- | --- |

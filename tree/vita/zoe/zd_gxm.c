@@ -472,7 +472,7 @@ typedef struct {
     uint8_t fk, tmode, zwrite, cull, lines;
 } __attribute__((aligned(32))) Cmd;                       /* two cache lines */
 _Static_assert(sizeof(Cmd) == 64, "Cmd");
-enum { CMD_CLIP_OFF, CMD_CLIP, CMD_WINDOW, CMD_DONE, CMD_GRAB };   /* CMD_CLIP: the rows from tex to zfunc are drawn; CMD_WINDOW: only what lies in the quad at verts, or all again if that is NULL */
+enum { CMD_CLIP_OFF, CMD_CLIP, CMD_WINDOW, CMD_DONE, CMD_GRAB, CMD_BITS };   /* CMD_CLIP: the rows from tex to zfunc are drawn; CMD_WINDOW: only what lies in the quad at verts, or all again if that is NULL */
 #define NCMD 1024
 static Cmd ring[NCMD] __attribute__((aligned(64)));
 static struct { SceGxmFragmentProgram *fp; float area; } ring_small[NCMD];      /* what may go into the small picture: the program for it, and how many times it covers the screen */
@@ -836,6 +836,7 @@ static void small_init(void)
  * the size (about the PS2's own). That needs the depth kept, which begin() decides: so in the first two frames with such a thing nothing bends. */
 static int grab_kept;                                    /* this frame's depth is */
 static struct { uint32_t at, frame; int tex, bad; SceGxmFragmentProgram *fp; } grab = {.at = ~0u};      /* at: where the game has it; frame: the last one in which it copied it */
+static uint32_t virus = ~0u - 8;                         /* the last frame with it */
 static SceGxmFragmentProgram *own_program(const char *name, const char *fs, const SceGxmProgramParameter **u)        /* for a whole picture */
 {
     SceGxmFragmentProgram *fp = NULL;
@@ -871,6 +872,20 @@ static void grab_now(void)
     sceGxmSetRegionClip(gxvi_ctx(), SCE_GXM_REGION_CLIP_NONE, 0, 0, SW - 1, SH - 1);
     whole_picture(grab.fp, &t, 0);
     on_again();
+}
+/* Of each colour only the bits above a step stay. Each pixel reads itself from the frame's own memory: a tile is written back there when it is done, not before */
+static void bits_now(const float *step)
+{
+    static SceGxmFragmentProgram *fp;
+    static const SceGxmProgramParameter *u;
+    static int bad;
+    SceGxmTexture t;
+    if (bad || !small.quad) return;
+    if (!fp && (!(fp = own_program("bits", "float4 main(float2 uv : TEXCOORD0, uniform sampler2D tex : TEXUNIT0, uniform float4 uStep) : COLOR\n{\n  float4 c = tex2D(tex, uv);\n  return float4(floor(floor(c.rgb * 255.0 + 0.5) / uStep.xyz) * uStep.xyz / 255.0, c.a);\n}\n", &u)) || !u)) { bad = 1; return; }
+    if (!so_far(&t, SCE_GXM_TEXTURE_FILTER_POINT)) return;
+    on_again();
+    const float f[4] = {step[0], step[1], step[2], 1};
+    whole_picture_u(fp, &t, 0, u, f);
 }
 static float covers(const ZdVertF *v, const uint16_t *idx, uint32_t n)         /* corners in clip space: how many screens the triangles come to */
 {
@@ -935,6 +950,7 @@ static void tell_now(const Cmd *c)
         if (c->n == CMD_DONE) C.valid = 0;
         else if (c->n == CMD_WINDOW) window_is(c->verts);
         else if (c->n == CMD_GRAB) grab_now();
+        else if (c->n == CMD_BITS) bits_now(c->test);
         else { clip_now.on = c->n == CMD_CLIP; clip_now.from = (unsigned)c->tex; clip_now.to = (unsigned)c->zfunc; clip_to(0); }
         return;
     }
@@ -1316,6 +1332,16 @@ static const ZdVertF *rows_of(ZdDraw *d, const ZdVertF *v, const uint16_t **idx)
 static void lay(ZdDraw *d, const Found *f, const void *verts, const uint16_t *idx)       /* all the rest: d is written to */
 {
     appended = 0; outlined = NULL;
+    const uint32_t part = (uint32_t)(d->frame >> 32) & 0xFFFFFF;
+    if (part && part != 0xFFFFFF && d->kind == ZD_FLAT && d->nverts == 4 && !(d->prim & 0x50)) {       /* the virus: a black sheet over the picture that leaves the upper bits of each colour as they are. Written whole it was a black screen for a second */
+        virus = S.frames;
+        if (!grab_kept || grab.tex <= 0) return;         /* from the next frame on */
+        Cmd *c = next_cmd();
+        c->fp = NULL; c->n = CMD_BITS;
+        for (int i = 0; i < 3; i++) c->test[i] = (float)(256 - (part >> 8 * i & 255));
+        close_cmd();
+        return;
+    }
     int tex = f->tex;
     if (tex == BEFORE) {
         tex = gxv_shown_tex(); d->clamp = 5; S.behind++;
@@ -1886,7 +1912,7 @@ static void begin(void)
     small.look = small.from > 0 && (small.last >= .5f * small.from || S.frames % 4 == 0);     /* another one, on core 2: far below, every fourth will do */
     if (small.most > small.peak) small.peak = small.most;
     small.most = 0; small.used = 0; clip_now.on = 0; window_now = NO_WINDOW;
-    const int asked = (grab.at != ~0u && S.frames - grab.frame < 4);
+    const int asked = (grab.at != ~0u && S.frames - grab.frame < 4) || S.frames - virus < 4;
     if (asked && !grab.tex) { grab.tex = gxv_rt_create(SW, SH, 0); if (grab.tex <= 0) { LOG("zd_gxm: no copy of the picture: %d\n", grab.tex); grab.bad = 1; } }
     grab_kept = small.kept || asked;
     gxv_rt_keep_depth(grab_kept);
