@@ -77,7 +77,7 @@ Found by running the PC build and reading the modules on the disc. Addresses are
   from pass 4600 on it is fired at, low over the houses (`war-tb1`): encounters, fire, houses that break.
   It goes by 0x48F870 (byte, 1: a scene runs), 0x49C01C (pause menu open), 0x49C884 (GAME OVER) and the player's object at 0x48F814 (energy: float at 0xCAC)
 - **All places at once, before every release and after every bigger change:** `docs/zoe/scripts/tour.py run` plays 32 places on the PC (84 s with 10 cores) and says
-  which stop, stay black or never load; `compare` finds what is no longer the same as in an earlier run, bit by bit; `speed` makes the table of pictures a second
+  which stop, stay black or never load (39 places since 2027-01-02, with invisible enemies, `camo-tc1`, and the virus, `s-fb1`); `compare` finds what is no longer the same as in an earlier run, bit by bit; `speed` makes the table of pictures a second
   from logs of the Vita. Not covered: what only a won mission leads to, and the movies between places
 - Putting another name in 0x48FD20 loads that stage, but the story still plays the first scene: a later fight also needs
   the story state. Stages that expect earlier textures stop at 0x45A2F8 ("Cannot Find Texture")

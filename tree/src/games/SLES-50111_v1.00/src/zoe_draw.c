@@ -778,6 +778,10 @@ static void gsreg(uint32_t r, uint64_t v)
         tx.bp = bb >> 32 & 0x3FFF; tx.bw = bb >> 48 & 63; tx.psm = bb >> 56 & 63;
         if ((v & 3) == 0) tx.on = tx.w && tx.h;
         else if ((v & 3) == 2) {
+            /* the picture so far, for what is invisible and bends what lies behind it. Pixel by pixel it took core 1 50 ms */
+            if (zd_be_grab && !(bb >> 24 & 0x3E) && tx.psm < 2 && !tp && !(tx.bp & 31) && !(bb & 0x37FF) && (bb >> 16 & 63) == 8 && tx.w == 512 && tx.h >= 200) { zd_be_grab(tx.bp, (bb & 0x3FFF) == (shown & 0x1FF) << 5); return; }
+            static uint32_t slow;
+            if (zd_be_grab && tx.w * tx.h > 20000 && slow++ < 20) LOG("zoe_draw: %ux%u copied pixel by pixel, from %x to %x, formats %x %x, pass %u\n", tx.w, tx.h, (unsigned)(bb & 0x3FFF), tx.bp, (unsigned)(bb >> 24 & 63), tx.psm, (unsigned)hle_mainloop_iters);
             for (uint32_t y = 0; y < tx.h; y++) for (uint32_t x = 0; x < tx.w; x++) {
                     settle(block_of(bb >> 24 & 63, bb & 0x3FFF, bb >> 16 & 63, (tp & 0x7FF) + x, (tp >> 16 & 0x7FF) + y));
                     settle(block_of(tx.psm, tx.bp, tx.bw, tx.x0 + x, tx.y0 + y));
@@ -1491,7 +1495,7 @@ int zd_no_shiny;
 static int covers(const ZdDraw *d)                       /* but for the model's alpha */
 {
     uint32_t c[256], n, psm = d->tex0 >> 20 & 63;
-    if (d->kind == ZD_ENV_POS || d->kind == ZD_ENV_NORMAL || d->flat || d->is_float || !(d->test >> 16 & 1) || (d->zbuf >> 32 & 1)) return 0;
+    if (d->kind >= ZD_ENV_POS || d->flat || d->is_float || !(d->test >> 16 & 1) || (d->zbuf >> 32 & 1)) return 0;
     if (!(d->prim & 0x40)) return 1;
     if ((d->alpha & 0xFF) != 0x44) return 0;             /* (colour - picture) * alpha + picture */
     if (!(d->prim & 0x10) || !(d->tex0 >> 34 & 1)) return 1;                                      /* no texture, or its alpha is not used */
@@ -2236,6 +2240,7 @@ static void kick(int ch, uint32_t chcr, uint32_t madr, uint32_t qwc, uint32_t ta
 void zd_alphas(const ZdDraw *d, const void *verts, int *lo, int *hi)
 {
     if (d->kind == ZD_ENV_NORMAL) *lo = *hi = 48;
+    else if (d->kind == ZD_BEND) *lo = *hi = (int)d->k->m[0x1C][3];
     else if (d->is_float) {
         const ZdVertF *f = verts;
         *lo = 255; *hi = 0;

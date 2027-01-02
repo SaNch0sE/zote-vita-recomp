@@ -73,7 +73,7 @@ static const char VS[] =
 "#if COLOUR == 0\n"
 "  uniform float4 uL[3], uniform float4 uLC[4],\n"
 "#endif\n"
-"#if COLOUR == 2\n"
+"#if COLOUR == 2 && UV < 3\n"
 "  uniform float4 uPoint, uniform float4 uPointC,\n"
 "#endif\n"
 "#if UV > 0\n"
@@ -101,7 +101,7 @@ static const char VS[] =
 "#if COLOUR == 0\n"
 "  float4 l = max(uL[0] * n.x + uL[1] * n.y + uL[2] * n.z, 0.0);\n"
 "  float4 c = uAmb + uLC[0] * l.x + uLC[1] * l.y + uLC[2] * l.z + uLC[3] * l.w;\n"
-"#elif COLOUR == 3\n"
+"#elif COLOUR == 3 || UV == 3\n"
 "  float4 c = uAmb;\n"
 "#else\n"
 "  float4 c = float4(uAmb.rgb + aCol.rgb, uAmb.a);\n"
@@ -122,8 +122,13 @@ static const char VS[] =
 "#else\n"
 "  float3 e = rn;\n"
 "#endif\n"
+"#if UV == 3\n"                                          /* the picture at this very place, moved by the normal */
+"  e.z = 1.0;\n"
+"  oUV = uE[3].xy + uE[3].zw * oPos.xy / oPos.w + uE[0].xy * e.x + uE[1].xy * e.y + uE[2].xy * e.z;\n"
+"#else\n"
 "  oUV = uE[3].xy + uE[0].xy * e.x + uE[1].xy * e.y + uE[2].xy * e.z;\n"
 "  oUV *= uTile.xy;\n"
+"#endif\n"
 "#endif\n"
 "}\n"
 "#endif\n";
@@ -467,7 +472,7 @@ typedef struct {
     uint8_t fk, tmode, zwrite, cull, lines;
 } __attribute__((aligned(32))) Cmd;                       /* two cache lines */
 _Static_assert(sizeof(Cmd) == 64, "Cmd");
-enum { CMD_CLIP_OFF, CMD_CLIP, CMD_WINDOW, CMD_DONE };   /* CMD_CLIP: the rows from tex to zfunc are drawn; CMD_WINDOW: only what lies in the quad at verts, or all again if that is NULL */
+enum { CMD_CLIP_OFF, CMD_CLIP, CMD_WINDOW, CMD_DONE, CMD_GRAB };   /* CMD_CLIP: the rows from tex to zfunc are drawn; CMD_WINDOW: only what lies in the quad at verts, or all again if that is NULL */
 #define NCMD 1024
 static Cmd ring[NCMD] __attribute__((aligned(64)));
 static struct { SceGxmFragmentProgram *fp; float area; } ring_small[NCMD];      /* what may go into the small picture: the program for it, and how many times it covers the screen */
@@ -602,6 +607,7 @@ static void uniforms(const ZdDraw *d, const Vs *v, const float *uvs, void *ub)
     if (d->base == ZD_LIT) { uint32_t w; memcpy(&w, &k[8][3], 4); fog[1] = fog[2] = fog[3] = (float)(w >> 4 & 255) * t; }
     else { fog[0] = k[8][3] * t; fog[1] = k[8][2] * t; fog[2] = k[8][0] * t; fog[3] = k[8][1] * t; }
     if (d->kind == ZD_ENV_NORMAL) misc[2] = 48 * t;
+    if (d->kind == ZD_BEND) { for (int j = 0; j < 4; j++) amb[j] = k[0x1C][j] * t; misc[1] = 1; }
     set(ub, v, U_AMB, amb, 4); set(ub, v, U_FOGV, fog, 4); set(ub, v, U_MISC, misc, 4);
     if (d->kind == ZD_ENV_POS) {
         uint32_t w;
@@ -614,6 +620,14 @@ static void uniforms(const ZdDraw *d, const Vs *v, const float *uvs, void *ub)
         float e[4][4] = {{0}};
         for (int r = 0; r < 3; r++) for (int j = 0; j < 2; j++) e[r][j] = k[0x1A][j] * k[1 + r][j] + k[0x1B][j] * k[1 + r][3];
         e[3][0] = e[3][1] = 0.5f;
+        set(ub, v, U_E, e, 16);
+    } else if (d->kind == ZD_BEND) {                     /* clip space back to the GS's pixels, and those to the texture */
+        float e[4][4] = {{0}};
+        int32_t at[2];
+        memcpy(at, k[0x2D], 8);
+        for (int r = 0; r < 3; r++) for (int j = 0; j < 2; j++) e[r][j] = (k[0x1A][j] * k[1 + r][j] + k[0x1B][j] * k[1 + r][3]) * k[0x1E][j];
+        e[3][2] = GW / 2 * k[0x1D][0]; e[3][3] = -GH / 2 * k[0x1D][1];
+        e[3][0] = (ox + GW / 2 - ((float)at[0] / 16 - .5f)) * k[0x1D][0]; e[3][1] = (oy + GH / 2 - ((float)at[1] / 16 - .5f)) * k[0x1D][1];
         set(ub, v, U_E, e, 16);
     }
 }
@@ -734,11 +748,13 @@ static void clip_to(int half)
     else if (half) sceGxmSetRegionClip(gxvi_ctx(), SCE_GXM_REGION_CLIP_OUTSIDE, 0, clip_now.from / 2 & ~31u, SW - 1, ((clip_now.to + 1) / 2 + 31 & ~31u) - 1);
     else sceGxmSetRegionClip(gxvi_ctx(), SCE_GXM_REGION_CLIP_OUTSIDE, 0, clip_now.from, 959, clip_now.to);
 }
-static void whole_picture(SceGxmFragmentProgram *fp, const SceGxmTexture *t, int depth)
+static void whole_picture_u(SceGxmFragmentProgram *fp, const SceGxmTexture *t, int depth, const SceGxmProgramParameter *u, const float *f)      /* u: its only constant, four numbers; or NULL */
 {
     SceGxmContext *ctx = gxvi_ctx();
     sceGxmSetVertexProgram(ctx, vss[VS_PLACED].vp);
     sceGxmSetFragmentProgram(ctx, fp);
+    void *b;
+    if (u && sceGxmReserveFragmentDefaultUniformBuffer(ctx, &b) >= 0) sceGxmSetUniformDataF(b, u, 0, 4, f);
     sceGxmSetFragmentTexture(ctx, 0, t);
     sceGxmSetFrontDepthFunc(ctx, SCE_GXM_DEPTH_FUNC_ALWAYS);
     sceGxmSetFrontDepthWriteEnable(ctx, depth ? SCE_GXM_DEPTH_WRITE_ENABLED : SCE_GXM_DEPTH_WRITE_DISABLED);
@@ -748,6 +764,7 @@ static void whole_picture(SceGxmFragmentProgram *fp, const SceGxmTexture *t, int
     sceGxmDraw(ctx, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, small.quad + 4, 6);
     C.valid = 0;
 }
+static void whole_picture(SceGxmFragmentProgram *fp, const SceGxmTexture *t, int depth) { whole_picture_u(fp, t, depth, NULL, NULL); }
 static void stencil(SceGxmStencilFunc f, SceGxmStencilOp op, unsigned ref)
 {
     sceGxmSetFrontStencilRef(gxvi_ctx(), ref);
@@ -815,6 +832,46 @@ static void small_init(void)
     small.tex = gxv_rt_create(SW, SH, GXV_RT_DEPTH);
     if (small.tex <= 0) { LOG("zd_gxm: no small picture: %d\n", small.tex); small.from = 0; return; }
 }
+/* What is invisible shows the picture behind it, bent: that of the frame before, which the game copies when all but the display is drawn. Here the GPU does, into a texture of half
+ * the size (about the PS2's own). That needs the depth kept, which begin() decides: so in the first two frames with such a thing nothing bends. */
+static int grab_kept;                                    /* this frame's depth is */
+static struct { uint32_t at, frame; int tex, bad; SceGxmFragmentProgram *fp; } grab = {.at = ~0u};      /* at: where the game has it; frame: the last one in which it copied it */
+static SceGxmFragmentProgram *own_program(const char *name, const char *fs, const SceGxmProgramParameter **u)        /* for a whole picture */
+{
+    SceGxmFragmentProgram *fp = NULL;
+    SceGxmShaderPatcherId id;
+    const SceGxmProgram *g = vss[VS_PLACED].vp ? program(name, "", 0, fs) : NULL;
+    if (!g || sceGxmShaderPatcherRegisterProgram(gxvi_patcher(), g, &id) < 0 ||
+        sceGxmShaderPatcherCreateFragmentProgram(gxvi_patcher(), id, SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4, SCE_GXM_MULTISAMPLE_NONE, NULL, vss[VS_PLACED].gxp, &fp) < 0) { LOG("zd_gxm: no program %s\n", name); return NULL; }
+    if (u) *u = sceGxmProgramFindParameterByName(g, "uStep");
+    return fp;
+}
+static int so_far(SceGxmTexture *t, SceGxmTextureFilter f)       /* the frame's scene ends and another is open, to grab.tex: what has been drawn can be read */
+{
+    const int of = gxv_frame_tex();
+    if (of <= 0 || gxvi_tex(of, t) < 0 || gxv_rt_begin(grab.tex, 0, 0) < 0) return 0;
+    sceGxmTextureSetMinFilter(t, f); sceGxmTextureSetMagFilter(t, f);
+    sceGxmTextureSetUAddrMode(t, SCE_GXM_TEXTURE_ADDR_CLAMP); sceGxmTextureSetVAddrMode(t, SCE_GXM_TEXTURE_ADDR_CLAMP);
+    return 1;
+}
+static void on_again(void)
+{
+    gxv_rt_end();
+    sceGxmSetViewport(gxvi_ctx(), 480, 480, 272, -272, 1, -1);
+    clip_to(0);
+    C.valid = 0;
+}
+static void grab_now(void)
+{
+    SceGxmTexture t;
+    if (grab.bad || !small.quad) return;
+    if (!grab.fp && !(grab.fp = own_program("grab", "half4 main(float2 uv : TEXCOORD0, uniform sampler2D tex : TEXUNIT0) : COLOR { return tex2D(tex, uv); }\n", NULL))) { grab.bad = 1; return; }
+    if (!so_far(&t, SCE_GXM_TEXTURE_FILTER_LINEAR)) return;
+    sceGxmSetViewport(gxvi_ctx(), SW / 2, SW / 2, SH / 2, -(SH / 2), 1, -1);
+    sceGxmSetRegionClip(gxvi_ctx(), SCE_GXM_REGION_CLIP_NONE, 0, 0, SW - 1, SH - 1);
+    whole_picture(grab.fp, &t, 0);
+    on_again();
+}
 static float covers(const ZdVertF *v, const uint16_t *idx, uint32_t n)         /* corners in clip space: how many screens the triangles come to */
 {
     float sum = 0;
@@ -877,6 +934,7 @@ static void tell_now(const Cmd *c)
         flush();
         if (c->n == CMD_DONE) C.valid = 0;
         else if (c->n == CMD_WINDOW) window_is(c->verts);
+        else if (c->n == CMD_GRAB) grab_now();
         else { clip_now.on = c->n == CMD_CLIP; clip_now.from = (unsigned)c->tex; clip_now.to = (unsigned)c->zfunc; clip_to(0); }
         return;
     }
@@ -1200,8 +1258,13 @@ static int behind_on = 1;
 static int find(const ZdDraw *d, const void *verts, Found *f)        /* 0: not to be drawn */
 {
     memset(f, 0, sizeof *f);
-    if (d->kind == ZD_BEND || d->kind == ZD_BEND_EDGE) { S.skipped++; return 0; }      /* needs the picture behind: later */
+    if (d->kind == ZD_BEND_EDGE) { S.skipped++; return 0; }      /* never seen */
     if (!(d->prim & 0x10)) return 1;
+    if (d->kind == ZD_BEND) {
+        if ((d->tex0 & 0x3FFF) != grab.at || S.frames - grab.frame > 1 || grab.tex <= 0) { S.skipped++; return 0; }
+        f->tex = grab.tex; f->within = 1; f->uvs[0] = f->uvs[1] = 1;
+        return 1;
+    }
     if ((d->tex0 & 0x3FFF) < 0x1000) {                   /* blur and trails: the picture before this one, whole */
         if (!behind_on || (d->tex0 & 0x3F00000) || (d->tex0 & 0x7FF) || (d->tex0 >> 5 & 0x1FF) == (d->frame & 0x1FF)) { S.skipped++; return 0; }
         f->tex = BEFORE; f->uvs[0] = f->uvs[1] = 1;
@@ -1259,8 +1322,8 @@ static void lay(ZdDraw *d, const Found *f, const void *verts, const uint16_t *id
     }
     if (f->within) d->clamp = 5;                         /* the GPU repeats only powers of two */
     AT(ZD_AT_DRAW);
-    unsigned colour = d->flat ? 3 : d->base == ZD_LIT ? 0 : d->base == ZD_TINT ? 1 : 2;
-    unsigned vkey = d->is_float ? (d->kind == ZD_SCREEN && (d->prim & 0x20) ? VS_FLAT : VS_PLACED) : d->bones | colour << 2 | (d->kind == ZD_ENV_POS ? 1u : d->kind == ZD_ENV_NORMAL ? 2u : 0) << 4;
+    unsigned colour = d->kind == ZD_BEND ? 2 : d->flat ? 3 : d->base == ZD_LIT ? 0 : d->base == ZD_TINT ? 1 : 2;
+    unsigned vkey = d->is_float ? (d->kind == ZD_SCREEN && (d->prim & 0x20) ? VS_FLAT : VS_PLACED) : d->bones | colour << 2 | (d->kind == ZD_ENV_POS ? 1u : d->kind == ZD_ENV_NORMAL ? 2u : d->kind == ZD_BEND ? 3u : 0) << 4;
     Vs *v = vertex_program(vkey);
     if (!v) { S.no_program++; return; }
     const Pal *pal = NULL;
@@ -1479,7 +1542,7 @@ static void lay_sprites(const ZdDraw *d, const Found *f, const ZdSprite *s, uint
  * these functions keep between draws is core 2's while a frame is open and core 1's after carried_out(). */
 typedef struct { uint32_t size; uint8_t what, on, other, pad; uint32_t n, gen; uint64_t rows; uint32_t parts, more; } Job;       /* then what it needs, each part from a multiple of 16 on */
 _Static_assert(sizeof(Job) == 32, "Job");
-enum { JOB_SKIP, JOB_DRAW, JOB_SPRITES, JOB_RUN, JOB_DONE };
+enum { JOB_SKIP, JOB_DRAW, JOB_SPRITES, JOB_RUN, JOB_DONE, JOB_GRAB };
 #define WORK (128u << 10)                                /* not more: it goes round through the second level cache that all share */
 #define UP(x) (((uint32_t)(x) + 15) & ~15u)
 static uint8_t work[WORK] __attribute__((aligned(64)));
@@ -1664,8 +1727,10 @@ static const uint8_t *take_rows(const Job *j, const uint8_t *p, ZdDraw *d)
     d->k = &mine;
     return p;
 }
+static void grab_cmd(void) { Cmd *c = next_cmd(); c->fp = NULL; c->n = CMD_GRAB; close_cmd(); }
 static void job_do(Job *j)
 {
+    if (j->what == JOB_GRAB) { grab_cmd(); return; }
     static ZdDraw sd;                                    /* the sprites' */
     uint8_t *p = (uint8_t *)(j + 1);
     if (j->what == JOB_DRAW) {
@@ -1731,6 +1796,14 @@ static int work_loop(SceSize n, void *a)
         if (work_quit) return 0;
         t = sceKernelGetProcessTimeWide();
     }
+}
+void zd_be_grab(uint32_t at, int now)
+{
+    if (!gxvi_in_frame() || grab.bad) return;
+    grab.at = at; grab.frame = S.frames;
+    if (!grab_kept || grab.tex <= 0 || !now) return;     /* from the next frame on; the one before is there */
+    if (staged != 1) { grab_cmd(); return; }
+    job_end(job_new(JOB_GRAB, sizeof(Job)));
 }
 static void carried_out(void)                            /* until the GPU has been told everything so far */
 {
@@ -1813,7 +1886,10 @@ static void begin(void)
     small.look = small.from > 0 && (small.last >= .5f * small.from || S.frames % 4 == 0);     /* another one, on core 2: far below, every fourth will do */
     if (small.most > small.peak) small.peak = small.most;
     small.most = 0; small.used = 0; clip_now.on = 0; window_now = NO_WINDOW;
-    gxv_rt_keep_depth(small.kept);
+    const int asked = (grab.at != ~0u && S.frames - grab.frame < 4);
+    if (asked && !grab.tex) { grab.tex = gxv_rt_create(SW, SH, 0); if (grab.tex <= 0) { LOG("zd_gxm: no copy of the picture: %d\n", grab.tex); grab.bad = 1; } }
+    grab_kept = small.kept || asked;
+    gxv_rt_keep_depth(grab_kept);
     if (gxv_frame_begin() < 0) return;
     S.frames++;
     sceGxmSetViewport(gxvi_ctx(), 480, 480, 272, -272, 1, -1);

@@ -101,6 +101,7 @@ typedef struct { uint32_t bp, psm, w, h, x, y, n, first; } ZdLost;
 extern ZdLost zd_lost;                                   /* the upload that came to a movie's place */
 void zd_be_picture(uint32_t at, uint32_t picture, uint32_t line) __attribute__((weak));       /* from now on a texture at block `at` is that
                                                          * picture of a movie, from that line on; at = ~0: no more */
+void zd_be_grab(uint32_t at, int now) __attribute__((weak));      /* the picture as it is now becomes a texture at block `at`: what ZD_BEND shows. now 0: the one before, if this one is left out. Without it that is copied in the GS's memory */
 void zd_be_drain(void);                                  /* the game's thread: until all that it has sent is read (the Vita's) */
 void zd_be_draw(const ZdDraw *d, const void *verts, const uint16_t *idx);   /* a list of triangles or lines (ZD_SCREEN: as prim says) */
 #endif

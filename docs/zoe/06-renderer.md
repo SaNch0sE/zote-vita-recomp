@@ -52,7 +52,10 @@ Three layers, so that each can be checked against the one before:
   the lines after the first haze went out as triangles. A test with that ended in a GPU crash that took the console down, most likely by this:
   with it put back, the same place runs through (2026-12-28, never in a release).
   `one_pass()` now leaves out draws whose number of indices does not fit, and says so in the log
-- Two more kinds, `ZD_BEND` and `ZD_BEND_EDGE`, are not drawn; none came in the 32 places
+- Invisible enemies (`ZD_BEND`, Town 3 with story 26 and the scene of Factory 2) show the picture behind them, moved by their normals. At the end of a frame the game copies the whole picture to block 0x3800, and the
+  next frame's enemies are drawn with that. Copied pixel by pixel in the GS's memory it took core 1 up to 200 ms, for a picture that never was there. Now the GPU copies it (`grab_now()`), into a
+  texture of 480x272: the frame's scene is split, as for the small picture, so the depth has to be kept, which is decided a frame before. If the game leaves a picture out, the copy before is used
+- `ZD_BEND_EDGE` is not drawn; it never came
 
 ## Shiny metal
 - Robots are drawn strip by strip, and each strip twice: its own texture, then a reflection laid over it (0x44). In that order no two draws go together:

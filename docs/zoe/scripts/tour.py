@@ -56,6 +56,8 @@ PLACES = {                                               # name: (routine in ini
     "crowd-tb1": ("1a9d", 6000, 3, "Town 2, the first visit, nobody is shot: a crowd", 10),
     "war-tb1": ("1a9d", 6400, 5, "Town 2, the first visit: the crowd is fired at, low over the houses", 10),
     "menu-tb1": ("1a9d", 6400, 4, "Town 2, the first visit: the pause menu in the crowd", 10),
+    "camo-tc1": ("1739", 6000, 1, "Town 3, invisible enemies: what is behind them is bent", 26),
+    "s-fb1": ("17f4", 7000, 2, "Factory 2, with its scenes: something invisible comes"),
     "s-tb1": ("1a9d", 8000, 2, "Town 2, the first visit, with its scene", 10),
 }
 FIRST, STEP = 2500, 500                                  # by then every place is loaded
