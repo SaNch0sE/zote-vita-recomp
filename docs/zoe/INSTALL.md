@@ -24,8 +24,8 @@ at a time. It uses 5 of every 8 threads unless you say otherwise: `--jobs 6` run
 
 | | |
 | --- | --- |
-| `zone-of-the-enders-1.0.0.vpk` | the app |
-| `zoe-vita-data-1.0.0.zip` | the game's files and its movies, 0.9 GB. The disc has 1.9 GB: the old movie pictures are left out, because the movies are converted |
+| `zone-of-the-enders-1.0.1.vpk` | the app |
+| `zoe-vita-data-1.0.1.zip` | the game's files and its movies, 0.9 GB. The disc has 1.9 GB: the old movie pictures are left out, because the movies are converted |
 | `zoe-vita/` | the same files, not packed |
 
 If it stops, start it again: the files it finished are kept. `python3 zoe.py data` and `python3 zoe.py vpk` make one of the two.
